@@ -3,6 +3,10 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safefile"
@@ -20,7 +24,10 @@ var WorkerKinds = []string{"program", "agent", "human"}
 var Harnesses = []string{"claude-code"}
 
 // Schema gives the JSON Schema of the Project Settings, so an editor can check .orka/settings.yaml.
-func Schema() []byte {
+// The Worker names and Step names of project become the lists that a Step's worker and needs take.
+func Schema(project Settings) []byte {
+	workerNames := slices.Sorted(maps.Keys(project.Workers))
+	stepNames := stepNamesOf(project.Steps)
 	worker := object("A Worker that does Steps.", []string{"kind"}, map[string]any{
 		"kind":    enum("program runs a command, agent runs an agent in a Harness, human is a person.", WorkerKinds),
 		"command": text("The shell command that does the Run. Only for kind: program."),
@@ -30,11 +37,11 @@ func Schema() []byte {
 	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
 		"name":   pattern("The name of the Step.", nameRule.String()),
 		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it.", prompt.Kinds),
-		"worker": text("The name of a Worker from workers."),
+		"worker": nameFrom("The name of a Worker from workers.", workerNames),
 		"needs": map[string]any{
 			"description": "The names of the Steps that must be Done before this Step starts. A Step that needs no Step starts first.",
 			"type":        "array",
-			"items":       text("The name of a Step from steps."),
+			"items":       nameFrom("The name of a Step from steps.", stepNames),
 		},
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
@@ -68,7 +75,37 @@ func WriteSchema(projectFolder string) error {
 	if err := safefile.CheckRealFolder(projectFolder, orkaFolder); errors.Is(err, safefile.ErrNotFound) {
 		return nil
 	}
-	return safefile.WriteAtomic(projectFolder, schemaPath, Schema(), 0o644, safefile.Stamp{})
+	return safefile.WriteAtomic(projectFolder, schemaPath, Schema(readNames(projectFolder)), 0o644, safefile.Stamp{})
+}
+
+// readNames reads what it can of the settings with no start-up check, so settings that orka refuses still give their names.
+func readNames(projectFolder string) Settings {
+	var project Settings
+	content, err := safefile.ReadRegular(projectFolder, settingsPath, maxFileSize)
+	if err != nil {
+		return project
+	}
+	// A type error leaves only the bad field empty, so the names around it still arrive.
+	_ = yaml.Unmarshal(content, &project)
+	return project
+}
+
+// stepNamesOf gives each Step name once, sorted.
+func stepNamesOf(steps []Step) []string {
+	names := make([]string, 0, len(steps))
+	for _, step := range steps {
+		names = append(names, step.Name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// nameFrom gives the schema of a string that names one of names, or of any string if there are no names.
+func nameFrom(description string, names []string) map[string]any {
+	if len(names) == 0 {
+		return text(description)
+	}
+	return enum(description, names)
 }
 
 // object gives the schema of a YAML map that holds only the given keys.
