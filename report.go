@@ -13,6 +13,8 @@ import (
 	// main has its own run function.
 	orkarun "github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safetext"
+	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
 
@@ -56,7 +58,17 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	err = opened.UpdateRun(runID, func(changed *orkarun.Run) error {
+	if err := endRun(opened, loaded, runID, reported); err != nil {
+		return refuse(stderr, err)
+	}
+	_, _ = fmt.Fprintln(stdout, "orka: Run "+safetext.Escape(runID)+" ended with the outcome "+string(reported.Outcome))
+	return 0
+}
+
+// endRun writes a checked report to the Run Record, if the Run is Running or is a human Run that waits.
+// orka report and the board's key both end a Run here, so the two give the same Run Record.
+func endRun(opened source.Source, loaded settings.Settings, runID string, reported orkarun.Run) error {
+	return opened.UpdateRun(runID, func(changed *orkarun.Run) error {
 		humanWaits := changed.State == orkarun.Waiting && loaded.HumanStep(changed.Step)
 		switch {
 		case humanWaits:
@@ -68,11 +80,22 @@ func report(args []string, stdout, stderr io.Writer) int {
 		changed.State, changed.Outcome, changed.Summary, changed.Links, changed.Ended = orkarun.Done, reported.Outcome, reported.Summary, reported.Links, time.Now()
 		return nil
 	})
-	if err != nil {
-		return refuse(stderr, err)
+}
+
+// boardReport gives the board a way to end a human Run with an Outcome, through the same checks and writes as orka report.
+// It opens its own Source for each report, as orka report does, so it shares nothing with the loop.
+func boardReport(projectFolder string, loaded settings.Settings) func(runID string, outcome orkarun.Outcome) error {
+	return func(runID string, outcome orkarun.Outcome) error {
+		reported, err := checkReport(runID, string(outcome), "", nil)
+		if err != nil {
+			return err
+		}
+		opened, err := openSource(projectFolder, loaded)
+		if err != nil {
+			return err
+		}
+		return endRun(opened, loaded, runID, reported)
 	}
-	_, _ = fmt.Fprintln(stdout, "orka: Run "+safetext.Escape(runID)+" ended with the outcome "+string(reported.Outcome))
-	return 0
 }
 
 // checkReport checks every part of the report before orka opens the Run Record, and returns every problem at once.
