@@ -1,0 +1,98 @@
+package settings
+
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/safefile"
+)
+
+const schemaPath = ".orka/schema.json"
+
+// SourceKinds are the kinds of Source that this orka reads.
+var SourceKinds = []string{"markdown", "github"}
+
+// WorkerKinds are the kinds of Worker that this orka knows.
+var WorkerKinds = []string{"program", "agent", "human"}
+
+// Harnesses are the Harnesses that an agent Worker can use.
+var Harnesses = []string{"claude-code"}
+
+// Schema gives the JSON Schema of the Project Settings, so an editor can check .orka/settings.yaml.
+func Schema() []byte {
+	worker := object("A Worker that does Steps.", []string{"kind"}, map[string]any{
+		"kind":    enum("program runs a command, agent runs an agent in a Harness, human is a person.", WorkerKinds),
+		"command": text("The shell command that does the Run. Only for kind: program."),
+		"harness": enum("The Harness that runs the agent. Only for kind: agent.", Harnesses),
+		"person":  boolean("true if a person joins the agent. Only for kind: agent, which must give it."),
+	})
+	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
+		"name":   pattern("The name of the Step.", nameRule.String()),
+		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it.", prompt.Kinds),
+		"worker": text("The name of a Worker from workers."),
+	})
+	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
+		"kind": enum("The kind of Source.", SourceKinds),
+		"repo": pattern("owner/name of the GitHub repo. Only for kind: github. If it is empty, orka reads git remote origin.", RepoPattern.String()),
+	})
+	settings := object("The Project Settings of orka.", []string{"version", "source"}, map[string]any{
+		"version":     map[string]any{"description": "The settings format.", "const": FormatVersion},
+		"interval":    text("The time between two passes of the loop, such as 30s or 2m. The minimum is " + MinInterval.String() + "."),
+		"debug":       boolean("true to write a log file of the output of each Run."),
+		"source":      source,
+		"base_branch": pattern("The Base Branch. If it is empty, orka uses the default branch of the repo.", branchName.String()),
+		"workers": map[string]any{
+			"description":          "The Workers, by name.",
+			"type":                 "object",
+			"propertyNames":        map[string]any{"pattern": nameRule.String()},
+			"additionalProperties": worker,
+		},
+		"steps": map[string]any{"description": "The Steps.", "type": "array", "items": step},
+	})
+	settings["$schema"] = "http://json-schema.org/draft-07/schema#"
+	content, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	return append(content, '\n')
+}
+
+// WriteSchema writes Schema to .orka/schema.json. It writes nothing if the project has no orka Folder.
+func WriteSchema(projectFolder string) error {
+	if err := safefile.CheckRealFolder(projectFolder, orkaFolder); errors.Is(err, safefile.ErrNotFound) {
+		return nil
+	}
+	return safefile.WriteAtomic(projectFolder, schemaPath, Schema(), 0o644, safefile.Stamp{})
+}
+
+// object gives the schema of a YAML map that holds only the given keys.
+func object(description string, required []string, properties map[string]any) map[string]any {
+	return map[string]any{
+		"description":          description,
+		"type":                 "object",
+		"required":             required,
+		"properties":           properties,
+		"additionalProperties": false,
+	}
+}
+
+// enum gives the schema of a string that must be one of values.
+func enum(description string, values []string) map[string]any {
+	return map[string]any{"description": description, "type": "string", "enum": values}
+}
+
+// pattern gives the schema of a string that must match a regular expression.
+func pattern(description, expression string) map[string]any {
+	return map[string]any{"description": description, "type": "string", "pattern": expression}
+}
+
+// text gives the schema of any string.
+func text(description string) map[string]any {
+	return map[string]any{"description": description, "type": "string"}
+}
+
+// boolean gives the schema of true or false.
+func boolean(description string) map[string]any {
+	return map[string]any{"description": description, "type": "boolean"}
+}
