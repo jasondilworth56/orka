@@ -20,7 +20,12 @@ import (
 var noon = time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)
 
 // nobody is People for a project with no human Step.
-var nobody = tui.People{HumanStep: func(string) bool { return false }, Report: func(string, run.Outcome) error { return nil }}
+var nobody = tui.People{HumanStep: func(string) bool { return false }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+
+// outcomesOfStep gives the Outcomes of a Step whose name is its Step Kind, as the Project Settings would.
+func outcomesOfStep(step string) []run.Outcome {
+	return run.OutcomesFor(step)
+}
 
 // fed gives a Board after each Event goes through Update, as the Bubble Tea program would send them.
 func fed(t *testing.T, events ...event.Event) tea.Model {
@@ -195,7 +200,8 @@ func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
 	t.Helper()
 	var reports []report
 	people := tui.People{
-		HumanStep: func(step string) bool { return step == "merge" },
+		HumanStep:    func(step string) bool { return step == "merge" },
+		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
 			reports = append(reports, report{runID, outcome})
 			return err
@@ -256,6 +262,31 @@ func TestTheKeyOffersOnlyTheOutcomesThatOrkaReportAccepts(t *testing.T) {
 	pressed(model, keyThree)
 	if len(*reports) != 0 {
 		t.Fatalf("a key after the last Outcome made a report: %v", *reports)
+	}
+}
+
+// TestTheKeyOffersSplitAndPuntedForAHumanTriageRun proves that a person can triage from the board.
+func TestTheKeyOffersSplitAndPuntedForAHumanTriageRun(t *testing.T) {
+	var reports []report
+	people := tui.People{
+		HumanStep:    func(string) bool { return true },
+		StepOutcomes: outcomesOfStep,
+		Report: func(runID string, outcome run.Outcome) error {
+			reports = append(reports, report{runID, outcome})
+			return nil
+		},
+	}
+	model := fedWith(t, people,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/triage-1", TaskID: "a", Step: "triage", Worker: "human", State: run.Waiting}},
+	)
+
+	model = pressed(model, keyR)
+	testproject.AssertContains(t, shown(model), "End the Run a/triage-1 with the outcome: 1 done · 2 split · 3 punted · 4 failed · Esc cancels")
+	pressed(model, keyThree)
+
+	if len(reports) != 1 || reports[0] != (report{"a/triage-1", run.OutcomePunted}) {
+		t.Fatalf("reports = %v", reports)
 	}
 }
 
