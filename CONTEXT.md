@@ -11,8 +11,12 @@ One piece of work that must go from not done to done. A Task lives in a Source.
 _Avoid_: issue, ticket, item
 
 **Source**:
-The place where the Tasks of a project live, such as OneDev issues, GitHub issues or a Markdown file.
+The place where the Tasks of a project live, such as OneDev issues, GitHub issues or the Markdown files in a Tasks folder.
 _Avoid_: tracker, backend, provider
+
+**Tasks folder**:
+The `.tasks` folder in a project, where a Markdown Source keeps one file for each Task. The file name gives the Task its identity.
+_Avoid_: tasks dir, issues folder
 
 **Step**:
 A kind of work that the Project Settings name once, such as "design", "build" or "review". Steps can form loops and branches, so a Step does not have a fixed position in a sequence.
