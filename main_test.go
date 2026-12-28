@@ -201,6 +201,17 @@ func TestEveryStartUpErrorIsNamedOnItsOwnLine(t *testing.T) {
 	}
 }
 
+// TestOrkaWritesTheSchemaEvenWhenItRefusesTheSettings proves that a person has the schema to fix the settings with.
+func TestOrkaWritesTheSchemaEvenWhenItRefusesTheSettings(t *testing.T) {
+	folder := project(t, "version: 1\nsource:\n  kind: onedev\n", nil)
+
+	refusal(t, folder)
+
+	if _, err := os.Stat(filepath.Join(folder, ".orka", "schema.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestAMissingTasksFolderIsRefused proves that the start-up check needs a Tasks folder.
 func TestAMissingTasksFolderIsRefused(t *testing.T) {
 	folder := project(t, validSettings, nil)

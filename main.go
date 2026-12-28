@@ -62,6 +62,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, fmt.Errorf("cannot find the current folder: %w", err))
 	}
+	// The schema comes first, so an editor can help a person fix settings that orka refuses.
+	if err := settings.WriteSchema(projectFolder); err != nil {
+		return refuse(stderr, fmt.Errorf(".orka/schema.json: %w", err))
+	}
 	loaded, err := settings.Load(projectFolder)
 	if err != nil {
 		return refuse(stderr, err)
