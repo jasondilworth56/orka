@@ -17,7 +17,7 @@ func Escape(text string) string {
 			fmt.Fprintf(&escaped, `\x%02x`, text[0])
 		case character < 0x20 || character == 0x7f:
 			fmt.Fprintf(&escaped, `\x%02x`, character)
-		case isC1Control(character) || isBidiControl(character):
+		case IsUnsafe(character):
 			fmt.Fprintf(&escaped, `\u%04x`, character)
 		default:
 			escaped.WriteRune(character)
@@ -25,6 +25,12 @@ func Escape(text string) string {
 		text = text[size:]
 	}
 	return escaped.String()
+}
+
+// IsUnsafe reports whether a character can control a terminal or change the order in which it shows text:
+// C0 and C1 controls, DEL and bidi controls.
+func IsUnsafe(character rune) bool {
+	return character < 0x20 || character == 0x7f || isC1Control(character) || isBidiControl(character)
 }
 
 func isC1Control(character rune) bool {

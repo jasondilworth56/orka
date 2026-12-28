@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/task"
@@ -19,24 +20,39 @@ import (
 // MaxOpenRuns stops a pushed branch with many Ready Tasks from starting a process for each one at once.
 const MaxOpenRuns = 4
 
+// MaxOpenAgentRuns is one, because every Run works in the project folder until each Run gets its own worktree.
+const MaxOpenAgentRuns = 1
+
+// MaxAloneTime is how long an agent with no person can work before orka ends its Run.
+// Such an agent can wait for ever on a permission prompt that nobody sees.
+const MaxAloneTime = 2 * time.Hour
+
 // Config is what the loop needs from the command line.
 type Config struct {
 	Settings      settings.Settings
 	ProjectFolder string
 	// Kill closes when orka must end every process group at once, such as on a second Ctrl-C.
 	Kill <-chan struct{}
+	// Prompts are the prompts of the Step Kinds, read when orka started.
+	Prompts prompt.Prompts
+	// Claude and Orka are the full paths of claude and of this orka, for agent Runs.
+	Claude string
+	Orka   string
 }
 
 // looper holds what one call of Run keeps while it runs.
 type looper struct {
 	taskSource source.Source
 	config     Config
-	processes  map[string]*worker.Process
+	processes  map[string]worker.Handle
 	exits      chan worker.Exit
 	memory     passMemory
 	// earlierCopyEnded is true once the Runs that an earlier copy left Running are ended.
 	earlierCopyEnded bool
 	earlierCopyError string
+	// unwrittenFailures holds each failure that orka could not write, by Run ID, so a later pass tries it again
+	// and the Run does not stay open for ever.
+	unwrittenFailures map[string]string
 }
 
 // Run ends the Runs of an earlier copy, then makes one pass at once and one pass each interval until ctx ends.
@@ -49,7 +65,7 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 	loop := &looper{
 		taskSource: taskSource,
 		config:     config,
-		processes:  map[string]*worker.Process{},
+		processes:  map[string]worker.Handle{},
 		exits:      make(chan worker.Exit, MaxOpenRuns),
 	}
 	defer loop.killOnPanic()
@@ -89,8 +105,11 @@ func send(ctx context.Context, events chan<- event.Event, changes []event.Event)
 // If Kill closes while they stop, every group gets SIGKILL at once.
 func (loop *looper) stopAll(now time.Time) []event.Event {
 	var stopping sync.WaitGroup
-	for _, process := range loop.processes {
-		stopping.Go(process.Stop)
+	for id, process := range loop.processes {
+		stopping.Go(func() {
+			process.Stop()
+			worker.RemovePrompt(loop.config.ProjectFolder, id)
+		})
 	}
 	stopped := make(chan struct{})
 	go func() {
@@ -110,8 +129,8 @@ func (loop *looper) stopAll(now time.Time) []event.Event {
 	for _, id := range slices.Sorted(maps.Keys(loop.processes)) {
 		changes = append(changes, loop.failRun(id, "orka stopped while the Run was running", now)...)
 	}
-	loop.processes = map[string]*worker.Process{}
-	return append(changes, loop.savePIDs(now)...)
+	loop.processes = map[string]worker.Handle{}
+	return append(changes, loop.saveHandles(now)...)
 }
 
 // killOnPanic sends SIGKILL to every process group if the loop panics, so no Worker outlives orka.

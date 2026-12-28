@@ -27,6 +27,9 @@ func Line(received event.Event) string {
 	if received.Message != "" {
 		return prefix + oneLine(received.Message)
 	}
+	if received.Question.Text != "" {
+		return prefix + questionText(received)
+	}
 	if received.Run.ID != "" {
 		return prefix + runText(received.Run)
 	}
@@ -41,6 +44,19 @@ func Line(received event.Event) string {
 		line += " " + safetext.Escape(shown.Title)
 	}
 	return line
+}
+
+// questionText gives the Run and the Question with its options, or the answer.
+func questionText(received event.Event) string {
+	text := safetext.Escape(received.Run.ID) + ": "
+	if received.Kind == event.QuestionAnswered {
+		return text + oneLine(received.Question.Answer)
+	}
+	text += oneLine(received.Question.Text)
+	if len(received.Question.Options) > 0 {
+		text += " (" + oneLine(strings.Join(received.Question.Options, " | ")) + ")"
+	}
+	return text
 }
 
 // runText gives a Run's ID, its Step and Worker or its result, and the summary or the failure.

@@ -1,0 +1,283 @@
+package loop_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/loop"
+	"github.com/jasondilworth56/orka/internal/markdown"
+	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/testproject"
+	"github.com/jasondilworth56/orka/internal/worker"
+)
+
+// withAgent gives settings with one build Step that a Claude Code agent does, with or without a person.
+func withAgent(person bool) settings.Settings {
+	return settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"claude": {Kind: "agent", Harness: "claude-code", Person: &person}},
+		Steps:    []settings.Step{{Name: "build", Kind: "build", Worker: "claude"}},
+	}
+}
+
+// runningAgents starts the loop with an agent Step whose fake claude runs script. It returns the Source and the Events.
+func runningAgents(t *testing.T, project string, loaded settings.Settings, script string) (*markdown.Source, <-chan event.Event) {
+	t.Helper()
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompts, problems := prompt.Load(project, []string{"build"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	config := loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka"}
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan event.Event)
+	go loop.Run(ctx, markdownSource, config, events)
+	t.Cleanup(func() {
+		cancel()
+		for range events {
+		}
+	})
+	return markdownSource, events
+}
+
+// reportDone does what orka report does for a Run.
+func reportDone(t *testing.T, markdownSource *markdown.Source, id string) {
+	t.Helper()
+	if err := markdownSource.UpdateRun(id, func(changed *run.Run) error {
+		changed.State, changed.Outcome, changed.Ended = run.Done, run.OutcomeDone, time.Now()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAnAgentRunEndsInDoneAndItsTabCloses proves the path of a Task through a real agent Step.
+func TestAnAgentRunEndsInDoneAndItsTabCloses(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\nThe body.\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+	if tabs, err := worker.FindTabs(project); err != nil || tabs[started.Run.ID] == "" {
+		t.Fatalf("tabs = %v, %v", tabs, err)
+	}
+	reportDone(t, markdownSource, started.Run.ID)
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+
+	if tabs, err := worker.FindTabs(project); err != nil || len(tabs) != 0 {
+		t.Fatalf("the tab is still open: %v, %v", tabs, err)
+	}
+}
+
+// TestOnlyOneAgentRunIsOpenAtATime proves that two agents never work in the one project folder.
+func TestOnlyOneAgentRunIsOpenAtATime(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a second agent Run started: %+v", received.Run)
+		}
+	}
+	reportDone(t, markdownSource, first.Run.ID)
+
+	if second := waitFor(t, events, event.RunStarted, anyEvent); second.Run.TaskID != "b" {
+		t.Fatalf("second = %+v", second.Run)
+	}
+}
+
+// TestAQuestionAskedAndAnsweredBetweenTwoPassesStillShows proves finding 16.
+func TestAQuestionAskedAndAnsweredBetweenTwoPassesStillShows(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if err := markdownSource.UpdateRun(started.Run.ID, func(changed *run.Run) error {
+		changed.Questions = []run.Question{{Text: "Which?", Options: []string{"a", "b"}, Asked: time.Now(), Answer: "a", Answered: time.Now()}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	asked := waitFor(t, events, event.QuestionAsked, anyEvent)
+	answered := waitFor(t, events, event.QuestionAnswered, anyEvent)
+	if asked.Question.Text != "Which?" || answered.Question.Answer != "a" {
+		t.Fatalf("asked = %+v, answered = %+v", asked.Question, answered.Question)
+	}
+}
+
+// TestAnAgentThatExitsWithNoReportFailsWithWhatItsTabShowed proves that the agent's last words stay in a private local file, not in the Run Record.
+func TestAnAgentThatExitsWithNoReportFailsWithWhatItsTabShowed(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	_, events := runningAgents(t, project, withAgent(false), "echo Do you trust the files in this folder?; exit 1")
+
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+
+	if ended.Run.State != run.Failed || ended.Run.Failure != "the agent exited with code 1 and gave no report. The last lines of the tab are in .orka/logs/fix/build-1.tab.log" {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+	capturePath := filepath.Join(project, ".orka", "logs", "fix", "build-1.tab.log")
+	captured, err := os.ReadFile(capturePath)
+	info, statErr := os.Stat(capturePath)
+	if err != nil || !strings.Contains(string(captured), "Do you trust the files in this folder?") || statErr != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("captured = %q, %v, %v", captured, err, info)
+	}
+	if tabs, _ := worker.FindTabs(project); len(tabs) != 0 {
+		t.Fatalf("the tab is still open: %v", tabs)
+	}
+}
+
+// TestAnAgentWithNoPersonIsStoppedAfterTheMaximumTime proves that an agent that waits on a prompt nobody sees cannot hold the place for ever.
+func TestAnAgentWithNoPersonIsStoppedAfterTheMaximumTime(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(false), "sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if err := markdownSource.UpdateRun(started.Run.ID, func(changed *run.Run) error {
+		changed.Started = time.Now().Add(-loop.MaxAloneTime - time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+	if !strings.HasPrefix(ended.Run.Failure, "the agent worked alone for 2h0m0s and gave no report") {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+}
+
+// TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails proves that a restart ends an agent Run that waited on a Question.
+func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n"+
+		"questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n---\n")
+	earlier := worker.Agent{ProjectFolder: project, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}
+	if _, err := earlier.Start("fix/build-1", "x", make(chan worker.Exit, 1)); err != nil {
+		t.Fatal(err)
+	}
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+
+	if ended.Run.Failure != "orka stopped while the Run was running" {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+	if tabs, _ := worker.FindTabs(project); len(tabs) != 0 {
+		t.Fatalf("the earlier tab is still open: %v", tabs)
+	}
+}
+
+// TestCtrlCDeletesThePromptOfAnOpenAgentRun proves that the Task text does not stay in .orka/run-prompts after a stop.
+func TestCtrlCDeletesThePromptOfAnOpenAgentRun(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompts, _ := prompt.Load(project, []string{"build"})
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan event.Event)
+	go loop.Run(ctx, markdownSource, loop.Config{Settings: withAgent(true), ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}, events)
+	waitFor(t, events, event.RunStarted, anyEvent)
+
+	cancel()
+	for range events {
+	}
+
+	if _, err := os.Stat(filepath.Join(project, ".orka", "run-prompts", "fix", "build-1.md")); !os.IsNotExist(err) {
+		t.Fatalf("the prompt file is still there: %v", err)
+	}
+}
+
+// TestAnEndedRunWithAnOpenQuestionDoesNotShowItAgainAtStart proves that old Questions do not print at each start.
+func TestAnEndedRunWithAnOpenQuestionDoesNotShowItAgainAtStart(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\nstate: not done\nreason: failed\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: failed\nfailure: x\nstarted: 2026-12-28T10:00:00Z\n"+
+		"questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n---\n")
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.QuestionAsked {
+			t.Fatalf("an old Question showed again: %+v", received)
+		}
+	}
+}
+
+// TestNoRunStartsUntilTheEarlierCopysTabsAreFound proves that orka cannot take its own new tab for an old one.
+func TestNoRunStartsUntilTheEarlierCopysTabsAreFound(t *testing.T) {
+	state := testproject.FakeRex(t)
+	down := filepath.Join(state, "down")
+	if err := os.WriteFile(down, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a Run started before the earlier copy's tabs were found: %+v", received.Run)
+		}
+	}
+	if err := os.Remove(down); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, events, event.RunStarted, anyEvent)
+}
+
+// TestAFailureThatCannotBeWrittenIsWrittenLater proves that a Run does not stay open for ever when one write fails.
+func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	_, events := runningAgents(t, project, withAgent(true), `while [ ! -f "$ORKA_PROJECT/go" ]; do sleep 0.01; done; exit 3`)
+	waitFor(t, events, event.RunStarted, anyEvent)
+	// Another local user holds the lock on the runs folder, so the first write of Failed gives up.
+	folder, err := os.Open(filepath.Join(project, ".tasks", ".runs", "fix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+	if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The write gives up only after the 10 s lock wait, which is the whole limit of waitFor.
+	found := false
+	for second := 0; second < 30 && !found; second++ {
+		for _, received := range collectFor(events, time.Second) {
+			found = found || received.Kind == event.SourceNotWritten
+		}
+	}
+	if !found {
+		t.Fatal("no source not written Event within thirty seconds")
+	}
+	if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+
+	if ended := waitFor(t, events, event.RunEnded, anyEvent); ended.Run.State != run.Failed {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+}

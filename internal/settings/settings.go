@@ -10,10 +10,12 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/strictyaml"
 	"github.com/jasondilworth56/orka/internal/task"
@@ -55,16 +57,55 @@ type Settings struct {
 	Steps   []Step            `yaml:"steps"`
 }
 
-// Worker is one named Worker. In this version every Worker is a Program Worker that runs a shell command.
+// Worker is one named Worker: a program that runs a shell command, or an agent in a Harness.
 type Worker struct {
-	Kind    string `yaml:"kind"`
+	Kind string `yaml:"kind"`
+	// Command is for a program Worker only.
 	Command string `yaml:"command"`
+	// Harness is for an agent Worker only.
+	Harness string `yaml:"harness"`
+	// Person says whether a person joins an agent Worker, which makes it a HITL Worker. An agent Worker must give it.
+	Person *bool `yaml:"person"`
+}
+
+// HasPerson reports whether a person joins the Worker.
+func (worker Worker) HasPerson() bool {
+	return worker.Person != nil && *worker.Person
 }
 
 // Step is one Step, with the name of the Worker that does it.
 type Step struct {
-	Name   string `yaml:"name"`
+	Name string `yaml:"name"`
+	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one.
+	Kind   string `yaml:"kind"`
 	Worker string `yaml:"worker"`
+}
+
+// StepWorker gives the Worker of the named Step, from the settings and not from a Run Record, which an agent can edit.
+func (loaded Settings) StepWorker(stepName string) (Worker, bool) {
+	for _, step := range loaded.Steps {
+		if step.Name == stepName {
+			worker, known := loaded.Workers[step.Worker]
+			return worker, known
+		}
+	}
+	return Worker{}, false
+}
+
+// AgentKinds gives the Step Kind of each Step whose Worker is an agent. It is empty when no Step uses an agent.
+func (loaded Settings) AgentKinds() []string {
+	var kinds []string
+	for _, step := range loaded.Steps {
+		if loaded.IsAgent(step.Worker) {
+			kinds = append(kinds, step.Kind)
+		}
+	}
+	return kinds
+}
+
+// IsAgent reports whether the named Worker is an agent.
+func (loaded Settings) IsAgent(workerName string) bool {
+	return loaded.Workers[workerName].Kind == "agent"
 }
 
 // Source names the kind of Source that holds the project's Tasks.
@@ -214,16 +255,56 @@ func checkWorkers(workers map[string]Worker) []error {
 		if !nameRule.MatchString(name) {
 			problems = append(problems, fmt.Errorf("worker name %q: %s", name, nameRuleText))
 		}
-		switch worker.Kind {
-		case "program":
-		case "":
-			problems = append(problems, fmt.Errorf("workers.%s.kind is missing: use program", name))
-		default:
-			problems = append(problems, fmt.Errorf("unknown workers.%s.kind %q: use program", name, worker.Kind))
-		}
+		problems = append(problems, checkWorker(name, worker)...)
+	}
+	return problems
+}
+
+// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one.
+func checkStepKind(index int, step Step, worker Worker) []error {
+	kinds := strings.Join(prompt.Kinds, ", ")
+	switch {
+	case worker.Kind != "agent" && step.Kind != "":
+		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
+	case worker.Kind != "agent":
+		return nil
+	case step.Kind == "":
+		return []error{fmt.Errorf("steps[%d].kind is missing: use %s", index, kinds)}
+	case !prompt.IsKind(step.Kind):
+		return []error{fmt.Errorf("unknown steps[%d].kind %q: use %s", index, step.Kind, kinds)}
+	}
+	return nil
+}
+
+// checkWorker checks the fields of one Worker for its kind.
+func checkWorker(name string, worker Worker) []error {
+	var problems []error
+	switch worker.Kind {
+	case "program":
 		if worker.Command == "" {
 			problems = append(problems, fmt.Errorf("workers.%s.command is missing: give the shell command that does the Run", name))
 		}
+		if worker.Harness != "" || worker.Person != nil {
+			problems = append(problems, fmt.Errorf("workers.%s: harness and person are only for kind: agent", name))
+		}
+	case "agent":
+		switch worker.Harness {
+		case "claude-code":
+		case "":
+			problems = append(problems, fmt.Errorf("workers.%s.harness is missing: use claude-code", name))
+		default:
+			problems = append(problems, fmt.Errorf("unknown workers.%s.harness %q: use claude-code", name, worker.Harness))
+		}
+		if worker.Person == nil {
+			problems = append(problems, fmt.Errorf("workers.%s.person is missing: use true if a person joins the agent, or false", name))
+		}
+		if worker.Command != "" {
+			problems = append(problems, fmt.Errorf("workers.%s.command is only for kind: program", name))
+		}
+	case "":
+		problems = append(problems, fmt.Errorf("workers.%s.kind is missing: use program or agent", name))
+	default:
+		problems = append(problems, fmt.Errorf("unknown workers.%s.kind %q: use program or agent", name, worker.Kind))
 	}
 	return problems
 }
@@ -242,9 +323,12 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 			problems = append(problems, fmt.Errorf("steps[%d].worker is missing: name a Worker from workers", index))
 			continue
 		}
-		if _, known := workers[step.Worker]; !known {
+		worker, known := workers[step.Worker]
+		if !known {
 			problems = append(problems, fmt.Errorf("steps[%d].worker %q is not in workers", index, step.Worker))
+			continue
 		}
+		problems = append(problems, checkStepKind(index, step, worker)...)
 	}
 	return problems
 }

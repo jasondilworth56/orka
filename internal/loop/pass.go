@@ -69,10 +69,16 @@ func (loop *looper) pass(now time.Time) []event.Event {
 	if !ok {
 		return changes
 	}
+	changes = append(changes, loop.writeUnwrittenFailures(now)...)
+	changes = append(changes, loop.closeEndedTabs(runsByTask, now)...)
 	for _, id := range slices.Sorted(maps.Keys(current)) {
 		if !blocked[id] {
 			changes = append(changes, loop.settle(current[id], runsByTask[id], now)...)
 		}
+	}
+	// Until the earlier copy's Runs are ended, a new tab could look like one of them and be closed.
+	if !loop.earlierCopyEnded {
+		return changes
 	}
 	return append(changes, loop.startRuns(current, runsByTask, blocked, now)...)
 }
@@ -108,13 +114,38 @@ func (loop *looper) readRuns(blocked map[string]bool, now time.Time) (map[string
 	for _, readRun := range runs {
 		runsByTask[readRun.TaskID] = append(runsByTask[readRun.TaskID], readRun)
 		runsNow[readRun.ID] = readRun
+		before, known := memory.runs[readRun.ID]
+		changes = append(changes, questionChanges(before, readRun, memory.runsRead && known, now)...)
 		// The first pass only learns the Runs, so the history of a project does not print again at each start.
-		if before, known := memory.runs[readRun.ID]; memory.runsRead && known && !before.State.Ended() && readRun.State.Ended() {
+		if memory.runsRead && known && !before.State.Ended() && readRun.State.Ended() {
 			changes = append(changes, event.Event{Time: now, Kind: event.RunEnded, Run: readRun})
+		}
+	}
+	// Keep the last known Runs of a Task whose Run Record cannot be read now, so an answer or an end in it still shows later.
+	for id, known := range memory.runs {
+		if _, readNow := runsNow[id]; !readNow && blocked[known.TaskID] {
+			runsNow[id] = known
 		}
 	}
 	memory.runs, memory.runsRead = runsNow, true
 	return runsByTask, changes, true
+}
+
+// questionChanges gives an Event for each Question that was asked or answered since the last pass, by its place in the list,
+// so a Question that is asked and answered between two passes still shows. A Run that the loop did not know shows only its open Question.
+func questionChanges(before, after run.Run, known bool, now time.Time) []event.Event {
+	var changes []event.Event
+	for index, question := range after.Questions {
+		seen := known && index < len(before.Questions)
+		if !seen && (known || (question.Answered.IsZero() && !after.State.Ended())) {
+			changes = append(changes, event.Event{Time: now, Kind: event.QuestionAsked, Run: after, Question: question})
+		}
+		wasOpen := !seen || before.Questions[index].Answered.IsZero()
+		if known && wasOpen && !question.Answered.IsZero() {
+			changes = append(changes, event.Event{Time: now, Kind: event.QuestionAnswered, Run: after, Question: question})
+		}
+	}
+	return changes
 }
 
 // compare returns TaskFound, TaskChanged and TaskGone Events in the order of the Task IDs.

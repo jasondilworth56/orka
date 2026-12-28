@@ -1,0 +1,12 @@
+// Package prompt builds the prompt that an agent gets for one Run.
+package prompt
+
+import "slices"
+
+// Kinds are the Step Kinds that have a default prompt in this orka.
+var Kinds = []string{"build", "design", "review", "docs"}
+
+// IsKind reports whether kind is a Step Kind that orka knows.
+func IsKind(kind string) bool {
+	return slices.Contains(Kinds, kind)
+}

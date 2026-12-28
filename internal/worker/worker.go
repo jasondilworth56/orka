@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"sync"
 	"syscall"
 	"time"
@@ -66,6 +67,12 @@ func (program Program) Start(runID string, log *os.File, exits chan<- Exit) (*Pr
 	go func() {
 		err := command.Wait()
 		close(process.done)
+		// Stop marks the process as stopping before it signals it, so this check sees a stop that ended the process.
+		select {
+		case <-process.stopping:
+			return
+		default:
+		}
 		select {
 		case exits <- Exit{RunID: runID, Err: err}:
 		case <-process.stopping:
@@ -127,7 +134,12 @@ func KillGroup(pid int) {
 // Describe gives the reason for a Failed Run whose process ended with no report.
 func (exit Exit) Describe() string {
 	var exitError *exec.ExitError
+	var fromTab tabExit
 	switch {
+	case errors.As(exit.Err, &fromTab):
+		return fmt.Sprintf("the agent exited with code %d and gave no report", fromTab.code)
+	case errors.Is(exit.Err, errTabClosed):
+		return "the tab of the agent closed, and the agent gave no report"
 	case exit.Err == nil:
 		return "the process exited with code 0 and gave no report"
 	case errors.As(exit.Err, &exitError) && exitError.ExitCode() >= 0:
@@ -140,15 +152,14 @@ func (exit Exit) Describe() string {
 
 // OpenLog opens the log file of a Run in .orka/logs, at mode 0600, because a command can print a secret.
 func OpenLog(projectFolder, runID string) (*os.File, error) {
-	taskID, step, number, err := run.ParseID(runID)
+	relative, err := run.FilePath(runID, ".log")
 	if err != nil {
 		return nil, err
 	}
-	folder := LogsFolder + "/" + taskID
-	if err := safefile.MakeFolders(projectFolder, folder); err != nil {
-		return nil, fmt.Errorf("%s: %w", folder, err)
+	logPath := LogsFolder + "/" + relative
+	if err := safefile.MakeFolders(projectFolder, path.Dir(logPath)); err != nil {
+		return nil, fmt.Errorf("%s: %w", path.Dir(logPath), err)
 	}
-	logPath := fmt.Sprintf("%s/%s-%d.log", folder, step, number)
 	file, err := safefile.Open(projectFolder, logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", logPath, err)

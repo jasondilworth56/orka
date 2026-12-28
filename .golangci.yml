@@ -41,6 +41,10 @@ linters:
       - path: _test\.go
         linters:
           - gosec
+      # fakerex stands in for rex in tests, and runs what the tests give it.
+      - path: internal/testtools/
+        linters:
+          - gosec
 
 issues:
   max-issues-per-linter: 0

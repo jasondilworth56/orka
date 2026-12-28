@@ -308,3 +308,79 @@ func TestALockThatAnotherProcessHoldsGivesAnErrorNotAHang(t *testing.T) {
 		t.Fatalf("err = %v after %v", err, time.Since(began))
 	}
 }
+
+// TestQuestionsComeBackFromTheRunRecordAsTheyWereWritten proves that the Run Record holds each Question and its answer.
+func TestQuestionsComeBackFromTheRunRecordAsTheyWereWritten(t *testing.T) {
+	markdownSource, _ := openSource(t)
+	created := createRun(t, markdownSource)
+	asked, answered := started.Add(time.Minute), started.Add(2*time.Minute)
+	questions := []run.Question{
+		{Text: "Which database?", Options: []string{"postgres", "sqlite"}, Asked: asked, Answer: "sqlite", Answered: answered},
+		{Text: "Which port?", Asked: answered},
+	}
+	if err := markdownSource.UpdateRun(created.ID, func(changed *run.Run) error {
+		changed.State, changed.Questions = run.Waiting, questions
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runs, taskErrors := listRuns(t, markdownSource)
+
+	if len(taskErrors) != 0 || len(runs) != 1 || runs[0].State != run.Waiting || len(runs[0].Questions) != 2 {
+		t.Fatalf("runs = %+v, taskErrors = %v", runs, taskErrors)
+	}
+	first := runs[0].Questions[0]
+	if first.Text != "Which database?" || len(first.Options) != 2 || first.Answer != "sqlite" || !first.Answered.Equal(answered) || !runs[0].HasOpenQuestion() {
+		t.Fatalf("questions = %+v", runs[0].Questions)
+	}
+}
+
+// TestARunRecordWhoseStateAndQuestionsDisagreeIsNotRead proves that no Run can be stuck where no command moves it.
+func TestARunRecordWhoseStateAndQuestionsDisagreeIsNotRead(t *testing.T) {
+	head := "---\nversion: 1\nworker: claude\nstarted: 2026-12-28T10:00:00Z\n"
+	open := "questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n"
+	answered := "questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n    answer: a\n    answered: 2026-12-28T10:02:00Z\n"
+	for name, record := range map[string]string{
+		"waiting with no open Question":    head + "state: waiting\n" + answered + "---\n",
+		"running with an open Question":    head + "state: running\n" + open + "---\n",
+		"an open Question before the last": head + "state: waiting\n" + open + "  - text: Next?\n    asked: 2026-12-28T10:03:00Z\n---\n",
+	} {
+		markdownSource, project := openSource(t)
+		testproject.WriteRunRecord(t, project, "fix", "build-1.md", record)
+
+		if runs, taskErrors := listRuns(t, markdownSource); len(runs) != 0 || len(taskErrors) != 1 {
+			t.Errorf("%s: runs = %+v, taskErrors = %v", name, runs, taskErrors)
+		}
+	}
+}
+
+// TestARunRecordThatWouldBeTooLargeIsNotWritten proves that a write cannot make a Run Record that orka can no longer read.
+func TestARunRecordThatWouldBeTooLargeIsNotWritten(t *testing.T) {
+	markdownSource, _ := openSource(t)
+	created := createRun(t, markdownSource)
+
+	err := markdownSource.UpdateRun(created.ID, func(changed *run.Run) error {
+		changed.Summary = strings.Repeat("x", 1<<20)
+		return nil
+	})
+
+	runs, _ := listRuns(t, markdownSource)
+	if err == nil || !strings.Contains(err.Error(), "the maximum is 1048576") || runs[0].Summary != "" {
+		t.Fatalf("err = %v, summary length = %d", err, len(runs[0].Summary))
+	}
+}
+
+// TestTaskBodyGivesTheTextAfterTheFrontmatter proves what an agent gets as the Task.
+func TestTaskBodyGivesTheTextAfterTheFrontmatter(t *testing.T) {
+	markdownSource, _ := openSource(t)
+
+	body, err := markdownSource.TaskBody("fix")
+
+	if err != nil || body != "The body.\n" {
+		t.Fatalf("TaskBody = %q, %v", body, err)
+	}
+	if _, err := markdownSource.TaskBody("../fix"); err == nil {
+		t.Fatal("TaskBody accepted a path")
+	}
+}
