@@ -1,0 +1,42 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - bodyclose
+    - revive
+    - gosec
+    - varnamelen
+  settings:
+    varnamelen:
+      min-name-length: 2
+      ignore-names:
+        - err
+        - ok
+        - id
+        - db
+        - tx
+        - ctx
+      ignore-decls:
+        - i int
+        - j int
+        - k int
+        - n int
+        - w http.ResponseWriter
+        - r *http.Request
+        - t *testing.T
+    revive:
+      severity: warning
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
