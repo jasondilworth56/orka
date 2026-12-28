@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -27,8 +28,8 @@ const recentLines = 5
 var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
 
 // Run shows the board until the events channel closes. On Ctrl-C it calls stop and goes on drawing while orka stops.
-func Run(events <-chan event.Event, stop func(), output io.Writer) error {
-	program := tea.NewProgram(New(events, stop), tea.WithOutput(output), tea.WithoutSignalHandler())
+func Run(events <-chan event.Event, stop func(), people People, output io.Writer) error {
+	program := tea.NewProgram(New(events, stop, people), tea.WithOutput(output), tea.WithoutSignalHandler())
 	_, err := program.Run()
 	return err
 }
@@ -39,21 +40,41 @@ type eventMsg event.Event
 // closedMsg says that the loop closed its Events.
 type closedMsg struct{}
 
+// reportedMsg says how the report on a human Run ended.
+type reportedMsg struct {
+	runID   string
+	outcome run.Outcome
+	err     error
+}
+
+// People is what the board needs to let a person end a human Run.
+type People struct {
+	// HumanStep reports whether a Step has a Human Worker. It comes from the Project Settings, not from the Run Record.
+	HumanStep func(step string) bool
+	// Report ends a human Run with an Outcome, as orka report does.
+	Report func(runID string, outcome run.Outcome) error
+}
+
 // Board is the Bubble Tea model of the board.
 type Board struct {
 	events   <-chan event.Event
 	stop     func()
+	people   People
 	tasks    map[string]task.Task
 	openRuns map[string]run.Run
 	recent   []string
 	stopping bool
+	// selected is the ID of the human Run that the r key ends. If that Run is not waiting, the first one that waits is selected.
+	selected string
+	choosing bool
+	notice   string
 	width    int
 	height   int
 }
 
-// New gives a Board that reads events and calls stop when the person presses Ctrl-C.
-func New(events <-chan event.Event, stop func()) Board {
-	return Board{events: events, stop: stop, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+// New gives a Board that reads events, calls stop when the person presses Ctrl-C, and lets the person end human Runs.
+func New(events <-chan event.Event, stop func(), people People) Board {
+	return Board{events: events, stop: stop, people: people, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -81,12 +102,105 @@ func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		board.width, board.height = typed.Width, typed.Height
 	case tea.KeyPressMsg:
-		if typed.String() == "ctrl+c" {
-			board.stopping = true
-			board.stop()
-		}
+		return board.press(typed.String())
+	case reportedMsg:
+		board.notice = reportNotice(typed)
 	}
 	return board, nil
+}
+
+// press applies one key. While the person chooses an Outcome, only Ctrl-C, Esc and the Outcome numbers do something.
+func (board Board) press(key string) (Board, tea.Cmd) {
+	if key == "ctrl+c" {
+		board.stopping = true
+		board.stop()
+		return board, nil
+	}
+	selected, found := board.selectedRun()
+	if board.choosing {
+		board.choosing = false
+		outcome, chosen := outcomeForKey(key)
+		if !chosen || !found {
+			return board, nil
+		}
+		board.notice = "Ending the Run " + safetext.Escape(selected.ID) + "…"
+		return board, board.reportCmd(selected.ID, outcome)
+	}
+	switch key {
+	case "up", "down":
+		board.selected = board.moveSelection(key == "down")
+	case "r":
+		board.choosing = found
+	}
+	return board, nil
+}
+
+// reportCmd ends the Run away from Update, because a Source such as GitHub can take a while to answer.
+func (board Board) reportCmd(runID string, outcome run.Outcome) tea.Cmd {
+	report := board.people.Report
+	return func() tea.Msg {
+		return reportedMsg{runID: runID, outcome: outcome, err: report(runID, outcome)}
+	}
+}
+
+// reportNotice gives the line that tells the person how their report ended.
+func reportNotice(reported reportedMsg) string {
+	if reported.err != nil {
+		return "Cannot end the Run " + safetext.Escape(reported.runID) + ": " + oneLine(reported.err.Error())
+	}
+	return "Run " + safetext.Escape(reported.runID) + " ended with the outcome " + string(reported.outcome)
+}
+
+// outcomeForKey gives the Outcome that a number key chooses: 1 for the first in run.Outcomes, and so on.
+func outcomeForKey(key string) (run.Outcome, bool) {
+	for index, outcome := range run.Outcomes {
+		if key == strconv.Itoa(index+1) {
+			return outcome, true
+		}
+	}
+	return "", false
+}
+
+// humanWaits gives the open human Runs that wait for a person, in the order of the board.
+func (board Board) humanWaits() []run.Run {
+	var waits []run.Run
+	for _, open := range board.openRuns {
+		if open.State == run.Waiting && board.people.HumanStep(open.Step) {
+			waits = append(waits, open)
+		}
+	}
+	slices.SortFunc(waits, compareRuns)
+	return waits
+}
+
+// selectedRun gives the human Run that the r key ends, if a human Run waits.
+func (board Board) selectedRun() (run.Run, bool) {
+	waits := board.humanWaits()
+	if len(waits) == 0 {
+		return run.Run{}, false
+	}
+	for _, wait := range waits {
+		if wait.ID == board.selected {
+			return wait, true
+		}
+	}
+	return waits[0], true
+}
+
+// moveSelection gives the ID of the human Run after or before the selected one, and stays at the ends of the list.
+func (board Board) moveSelection(forward bool) string {
+	waits := board.humanWaits()
+	current, found := board.selectedRun()
+	if !found {
+		return ""
+	}
+	index := slices.IndexFunc(waits, func(wait run.Run) bool { return wait.ID == current.ID })
+	if forward {
+		index = min(index+1, len(waits)-1)
+	} else {
+		index = max(index-1, 0)
+	}
+	return waits[index].ID
 }
 
 // apply changes the Tasks and open Runs that an Event names, and adds its line to the recent lines.
@@ -164,10 +278,15 @@ func (board Board) card(shown task.Task, width int) []string {
 	if shown.NotDoneReason != "" {
 		lines = append(lines, line(faintStyle.Render(safetext.Escape(shown.NotDoneReason))))
 	}
+	selected, found := board.selectedRun()
 	for _, open := range board.runsOf(shown.ID) {
 		dot := lipgloss.NewStyle().Foreground(lipgloss.Color(runColours[open.State])).Render("●")
 		name := strings.TrimPrefix(open.ID, open.TaskID+"/")
-		lines = append(lines, line(fmt.Sprintf(" %s %s %s", dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
+		pointer := " "
+		if found && open.ID == selected.ID {
+			pointer = warnStyle.Render("▶")
+		}
+		lines = append(lines, line(fmt.Sprintf("%s%s %s %s", pointer, dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
 		if open.HasOpenQuestion() {
 			asked := open.Questions[len(open.Questions)-1].Text
 			lines = append(lines, line(warnStyle.Render("   ? "+oneLine(asked))))
@@ -182,11 +301,28 @@ func (board Board) footer() string {
 	for _, recent := range board.recent {
 		lines = append(lines, faintStyle.Render(ansi.Truncate(recent, board.width, "…")))
 	}
-	help := "Ctrl-C stops orka"
-	if board.stopping {
-		help = "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
+	if board.notice != "" {
+		lines = append(lines, ansi.Truncate(board.notice, board.width, "…"))
 	}
-	return strings.Join(append(lines, warnStyle.Render(help)), "\n")
+	return strings.Join(append(lines, warnStyle.Render(board.help())), "\n")
+}
+
+// help gives the keys that the person can use now.
+func (board Board) help() string {
+	selected, found := board.selectedRun()
+	switch {
+	case board.choosing && found:
+		choices := make([]string, 0, len(run.Outcomes)+1)
+		for index, outcome := range run.Outcomes {
+			choices = append(choices, fmt.Sprintf("%d %s", index+1, outcome))
+		}
+		return "End the Run " + safetext.Escape(selected.ID) + " with the outcome: " + strings.Join(append(choices, "Esc cancels"), " · ")
+	case board.stopping:
+		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
+	case found:
+		return "↑/↓ chooses a human Run · r ends it · Ctrl-C stops orka"
+	}
+	return "Ctrl-C stops orka"
 }
 
 // taskIDsIn gives the IDs of the Tasks in a Task State, in the loop's order.
@@ -211,6 +347,14 @@ func (board Board) runsOf(taskID string) []run.Run {
 	}
 	slices.SortFunc(runs, func(first, second run.Run) int { return strings.Compare(first.ID, second.ID) })
 	return runs
+}
+
+// compareRuns orders Runs as the board shows them: by Task ID, as the loop orders Tasks, then by Run ID.
+func compareRuns(first, second run.Run) int {
+	if byTask := task.CompareIDs(first.TaskID, second.TaskID); byTask != 0 {
+		return byTask
+	}
+	return strings.Compare(first.ID, second.ID)
 }
 
 // oneLine escapes each line of a text and joins them, so a Question with many lines stays on one line.
