@@ -17,7 +17,6 @@ import (
 	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/lock"
 	"github.com/jasondilworth56/orka/internal/loop"
-	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/printer"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safetext"
@@ -38,6 +37,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "question" {
 		return question(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "task" {
+		return task(args[1:], stdout, stderr)
+	}
 	flags := flag.NewFlagSet("orka", flag.ContinueOnError)
 	// The flag package prints the bad flag as it is, so refuse prints the error escaped.
 	flags.SetOutput(io.Discard)
@@ -56,11 +58,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	markdownSource, err := markdown.Open(projectFolder)
+	taskSource, err := openSource(projectFolder, loaded)
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	for _, private := range []string{worker.LogsFolder, worker.PIDsPath, worker.PromptsFolder} {
+	for _, private := range []string{worker.LogsFolder, worker.PIDsPath, worker.PromptsFolder, ".orka/locks"} {
 		if gittrack.Tracked(projectFolder, private) {
 			return refuse(stderr, fmt.Errorf("git tracks %s: run git rm -r --cached %s and add it to .gitignore", private, private))
 		}
@@ -85,7 +87,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		close(printed)
 	}()
 	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka}
-	loop.Run(ctx, markdownSource, config, events)
+	loop.Run(ctx, taskSource, config, events)
 	<-printed
 	return 0
 }

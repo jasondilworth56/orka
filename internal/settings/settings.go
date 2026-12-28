@@ -111,6 +111,17 @@ func (loaded Settings) IsAgent(workerName string) bool {
 // Source names the kind of Source that holds the project's Tasks.
 type Source struct {
 	Kind string `yaml:"kind"`
+	// Repo is owner/name, for a GitHub Source only. If it is empty, orka reads git remote origin.
+	Repo string `yaml:"repo"`
+}
+
+// RepoPattern is the form of a GitHub repo name. orka puts the name into API paths, so nothing else may pass.
+var RepoPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
+
+// IsRepo reports whether name is a GitHub repo name that orka can put into an API path.
+func IsRepo(name string) bool {
+	_, repoName, _ := strings.Cut(name, "/")
+	return RepoPattern.MatchString(name) && repoName != "." && repoName != ".."
 }
 
 // Load reads .orka/settings.yaml in projectFolder and runs the start-up check.
@@ -219,15 +230,23 @@ func check(loaded *Settings) []error {
 	return problems
 }
 
-// checkSource refuses a Source kind that orka does not know.
+// checkSource refuses a Source kind that orka does not know, and a repo that is not owner/name.
 func checkSource(source Source) []error {
 	switch source.Kind {
 	case "markdown":
+		if source.Repo != "" {
+			return []error{errors.New("source.repo is only for kind: github")}
+		}
+		return nil
+	case "github":
+		if source.Repo != "" && !IsRepo(source.Repo) {
+			return []error{fmt.Errorf("source.repo %q is not a GitHub repo: use owner/name", source.Repo)}
+		}
 		return nil
 	case "":
-		return []error{errors.New("source.kind is missing: use markdown")}
+		return []error{errors.New("source.kind is missing: use markdown or github")}
 	}
-	return []error{fmt.Errorf("unknown source.kind %q: use markdown", source.Kind)}
+	return []error{fmt.Errorf("unknown source.kind %q: use markdown or github", source.Kind)}
 }
 
 // readInterval reads IntervalText into Interval, with DefaultInterval when it is empty.

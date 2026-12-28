@@ -432,3 +432,31 @@ func TestAProcessThatGoesOnAfterItsReportStillCountsTowardsTheMaximum(t *testing
 		}
 	}
 }
+
+// TestIssueNumbersStartInNumberOrder proves that Task 5 starts before Task 10, as a person reads issue numbers.
+func TestIssueNumbersStartInNumberOrder(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"10.md": "---\n---\n", "5.md": "---\n---\n", "9.md": "---\n---\n"})
+	_, events, _ := runningWith(t, project, withStep("sleep 30"))
+
+	var order []string
+	for range 3 {
+		order = append(order, waitFor(t, events, event.RunStarted, anyEvent).Run.TaskID)
+	}
+
+	if strings.Join(order, ",") != "5,9,10" {
+		t.Fatalf("order = %v", order)
+	}
+}
+
+// TestAnOpenRunWithNoWorkerIsFailed proves finding C4: a Run Record that no process of this copy holds cannot keep a place.
+func TestAnOpenRunWithNoWorkerIsFailed(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: done\n---\n"})
+	_, events, _ := runningWith(t, project, withStep("sleep 30"))
+	waitFor(t, events, event.TaskFound, anyEvent)
+
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: script\nstate: running\nstarted: 2026-12-28T10:00:00Z\n---\n")
+
+	if ended := waitFor(t, events, event.RunEnded, anyEvent); ended.Run.Failure != "orka has no process or tab for this Run" {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+}

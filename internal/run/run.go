@@ -65,6 +65,22 @@ func (checked Run) HasOpenQuestion() bool {
 // NumberPattern is the rule for the number of a Run. It has no leading zero, so one Run cannot have two file names.
 const NumberPattern = `[1-9][0-9]{0,8}`
 
+// MaxNumber is the highest number that NumberPattern allows.
+const MaxNumber = 999_999_999
+
+// Apply gives a copy of current with change made to it. The copy has its own lists, and keeps the identity of current,
+// so change cannot move the Run to another Task or Step. If change returns an error, Apply returns it.
+func Apply(current Run, change func(*Run) error) (Run, error) {
+	changed := current
+	changed.Links = append([]string(nil), current.Links...)
+	changed.Questions = append([]Question(nil), current.Questions...)
+	if err := change(&changed); err != nil {
+		return Run{}, err
+	}
+	changed.ID, changed.TaskID, changed.Step = current.ID, current.TaskID, current.Step
+	return changed, nil
+}
+
 var runID = regexp.MustCompile(`^(` + task.IDPattern + `)/(` + task.IDPattern + `)-(` + NumberPattern + `)$`)
 
 var errBadID = errors.New("not a Run ID: use <task-id>/<step>-<number>, such as fix-login/build-1")

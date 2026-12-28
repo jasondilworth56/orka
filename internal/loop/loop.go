@@ -3,9 +3,12 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +76,8 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 	var pending []event.Event
 waiting:
 	// The context check comes first, so no pass starts a Run after Ctrl-C.
-	for ctx.Err() == nil && send(ctx, events, append(pending, loop.pass(time.Now())...)) {
+	// The Events of an exit go out before the pass, which can wait on the Source for a while.
+	for ctx.Err() == nil && send(ctx, events, pending) && send(ctx, events, loop.pass(time.Now())) {
 		select {
 		case <-ticker.C:
 			pending = nil
@@ -127,7 +131,7 @@ func (loop *looper) stopAll(now time.Time) []event.Event {
 
 	var changes []event.Event
 	for _, id := range slices.Sorted(maps.Keys(loop.processes)) {
-		changes = append(changes, loop.failRun(id, "orka stopped while the Run was running", now)...)
+		changes = append(changes, loop.failOrRemember(id, "orka stopped while the Run was running", now)...)
 	}
 	loop.processes = map[string]worker.Handle{}
 	return append(changes, loop.saveHandles(now)...)
@@ -145,12 +149,29 @@ func (loop *looper) killOnPanic() {
 
 // sortedIDs returns every Task ID in either map, in order.
 func sortedIDs(previous, current map[string]task.Task) []string {
-	ids := slices.Sorted(maps.Keys(current))
+	ids := slices.Collect(maps.Keys(current))
 	for id := range previous {
 		if _, isThere := current[id]; !isThere {
 			ids = append(ids, id)
 		}
 	}
-	slices.Sort(ids)
+	slices.SortFunc(ids, compareTaskIDs)
 	return ids
+}
+
+// sortedTaskIDs returns the Task IDs of a map in order.
+func sortedTaskIDs(tasks map[string]task.Task) []string {
+	ids := slices.Collect(maps.Keys(tasks))
+	slices.SortFunc(ids, compareTaskIDs)
+	return ids
+}
+
+// compareTaskIDs orders issue numbers as numbers, so Task 5 comes before Task 10, and other IDs as text.
+func compareTaskIDs(first, second string) int {
+	firstNumber, firstErr := strconv.Atoi(first)
+	secondNumber, secondErr := strconv.Atoi(second)
+	if firstErr == nil && secondErr == nil {
+		return cmp.Compare(firstNumber, secondNumber)
+	}
+	return strings.Compare(first, second)
 }

@@ -1,8 +1,6 @@
 package loop
 
 import (
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
@@ -21,6 +19,8 @@ type passMemory struct {
 	runsError     string
 	settleErrors  map[string]string
 	reportedNoRun map[string]bool
+	// waiting holds the waiting state that orka last wrote for each In Progress Task.
+	waiting map[string]bool
 	// startFailed holds each Task whose Run could not start, as it was then. orka tries it again only after it changes.
 	startFailed map[string]task.Task
 }
@@ -71,7 +71,11 @@ func (loop *looper) pass(now time.Time) []event.Event {
 	}
 	changes = append(changes, loop.writeUnwrittenFailures(now)...)
 	changes = append(changes, loop.closeEndedTabs(runsByTask, now)...)
-	for _, id := range slices.Sorted(maps.Keys(current)) {
+	if loop.earlierCopyEnded {
+		changes = append(changes, loop.failRunsWithNoWorker(runsByTask, now)...)
+	}
+	changes = append(changes, loop.syncWaiting(current, runsByTask, now)...)
+	for _, id := range sortedTaskIDs(current) {
 		if !blocked[id] {
 			changes = append(changes, loop.settle(current[id], runsByTask[id], now)...)
 		}
@@ -129,6 +133,35 @@ func (loop *looper) readRuns(blocked map[string]bool, now time.Time) (map[string
 	}
 	memory.runs, memory.runsRead = runsNow, true
 	return runsByTask, changes, true
+}
+
+// syncWaiting gives each In Progress Task its Waiting Label when one of its Runs waits, and removes it when none does.
+// It writes only when the waiting state changes, and on the first pass, so a label left by an earlier copy is put right.
+func (loop *looper) syncWaiting(current map[string]task.Task, runsByTask map[string][]run.Run, now time.Time) []event.Event {
+	memory := &loop.memory
+	if memory.waiting == nil {
+		memory.waiting = map[string]bool{}
+	}
+	var changes []event.Event
+	for _, id := range sortedTaskIDs(current) {
+		if current[id].State != task.InProgress {
+			delete(memory.waiting, id)
+			continue
+		}
+		waiting := false
+		for _, checked := range runsByTask[id] {
+			waiting = waiting || checked.State == run.Waiting
+		}
+		if known, seen := memory.waiting[id]; seen && known == waiting {
+			continue
+		}
+		if err := loop.taskSource.SetWaiting(id, waiting); err != nil {
+			changes = append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
+			continue
+		}
+		memory.waiting[id] = waiting
+	}
+	return changes
 }
 
 // questionChanges gives an Event for each Question that was asked or answered since the last pass, by its place in the list,

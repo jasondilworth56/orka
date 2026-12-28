@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/lock"
 	"github.com/jasondilworth56/orka/internal/testproject"
@@ -202,5 +203,19 @@ func TestAFolderThatLooksLikeARepoCannotRunACommand(t *testing.T) {
 
 	if _, err := os.Lstat(marker); err == nil {
 		t.Fatal("the git check ran the command from the pushed config")
+	}
+}
+
+// TestWaitGivesUpWhenAnotherHolderKeepsTheLock proves that a held lock gives an error, not a hang.
+func TestWaitGivesUpWhenAnotherHolderKeepsTheLock(t *testing.T) {
+	project := t.TempDir()
+	release, err := lock.Wait(project, ".orka/locks/5", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	if _, err := lock.Wait(project, ".orka/locks/5", 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "cannot lock") {
+		t.Fatalf("second Wait = %v", err)
 	}
 }

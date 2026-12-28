@@ -7,8 +7,8 @@ Each slice is one pull request that you can run and see working. Slices 0 to 2 u
 | 0 | **Repo setup**: Go module, `golangci-lint` with `varnamelen`, CI on GitHub Actions, `AGENTS.md` | Push code and see CI check it. | Done (PR #1) |
 | 1 | **Skeleton**: `.orka/settings.yaml` with `version: 1`, the start-up check, the lock file, a Markdown Source that lists Tasks, Events printed as plain lines | Run `orka` in a folder and see its Tasks. A second copy refuses to start. | Done (PR #2) |
 | 2 | **First Run**: one Step, a Program Worker that runs a shell command, `orka report`, Run Records, the interval setting | Run a Task through one Step to Done, with a script as the Worker. | Done (PR #3) |
-| 3 | **Real agents**: Claude Code in Rex tabs, the Step Kinds build, design, review and docs with default prompts, prompt overrides, the Question commands, HITL Workers. One agent Run at a time, because all Runs share the project folder until the git slice. | Give a real Task to a real agent, and answer its Question. | Next |
-| 4 | **GitHub Source**: Task States, Waiting Labels and Not Done Reasons as labels, Run Records as comments with hidden data, creating Tasks | Run orka on a GitHub repo's issues, and on orka itself. | |
+| 3 | **Real agents**: Claude Code in Rex tabs, the Step Kinds build, design, review and docs with default prompts, prompt overrides, the Question commands, HITL Workers. One agent Run at a time, because all Runs share the project folder until the git slice. | Give a real Task to a real agent, and answer its Question. | Done (PR #4) |
+| 4 | **GitHub Source**: Task States, Waiting Labels and Not Done Reasons as labels, Run Records as comments with hidden data, creating Tasks | Run orka on a GitHub repo's issues, and on orka itself. | Next (#5) |
 | 5 | **TUI and humans**: the Bubble Tea screen over Events, Human Workers, the TUI key as a front for `orka report`, `orka waiting` | See the board, and end a human Run from the screen or from another terminal. | |
 | 6 | **More Harnesses and Step Kinds**: Pi and OpenCode in Rex tabs, and default prompts for triage, pull request, merge, unblock and rebase | Give a Task to Pi, and use every built-in Step Kind. | |
 | 7 | **Flow**: `needs`, branches, joins, the maximum of agent Runs as a setting, started Tasks first, the triage Step, the pull request Step | Run a Task through parallel Steps and a join. | |
@@ -38,3 +38,5 @@ The OneDev Source is not in the list. It needs a custom State Mapping. It can co
 - If the orka binary is inside the project folder, an agent can rebuild it, and its code then runs under the allow rule for `orka report` with no prompt.
 - An agent with no person cannot answer Claude Code's trust dialog in a folder that Claude Code has not seen. orka ends such a Run after 2 hours.
 - The person's own Claude Code settings decide what an agent may run beyond `orka report` and `orka question`. In auto mode, they also decide those.
+- orka uses the person's own GitHub account. A comment by that account with orka's hidden block counts as a Run Record, and an agent that runs with the person's GitHub sign-in can write one.
+- The local lock covers one machine. `orka report` on another machine can still write a Run Record at the same time as the loop (ADR 0043).

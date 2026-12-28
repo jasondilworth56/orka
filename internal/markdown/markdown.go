@@ -4,8 +4,11 @@ package markdown
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/frontmatter"
 	"github.com/jasondilworth56/orka/internal/safefile"
@@ -122,4 +125,62 @@ func taskID(fileName string) string {
 		return ""
 	}
 	return match[1]
+}
+
+// SetWaiting does nothing: a Task file has no Waiting Label.
+func (markdownSource *Source) SetWaiting(string, bool) error {
+	return nil
+}
+
+// CreateTask writes a new Task file, named after the title, in Ready.
+func (markdownSource *Source) CreateTask(title, body string) (task.Task, error) {
+	header, err := yaml.Marshal(struct {
+		Title string `yaml:"title"`
+	}{Title: title})
+	if err != nil {
+		return task.Task{}, err
+	}
+	content := "---\n" + string(header) + "---\n" + body
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		content += "\n"
+	}
+	base := slug(title)
+	for attempt := 1; attempt < 100; attempt++ {
+		id := base
+		if attempt > 1 {
+			id = fmt.Sprintf("%s-%d", base[:min(len(base), 60)], attempt)
+		}
+		if !taskFileName.MatchString(id + ".md") {
+			return task.Task{}, fmt.Errorf("orka cannot make a Task ID from the title %q", title)
+		}
+		err := safefile.CreateNew(markdownSource.projectFolder, tasksFolder+"/"+id+".md", []byte(content), 0o644)
+		if err == nil {
+			return task.Task{ID: id, Title: title, State: task.Ready}, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return task.Task{}, fmt.Errorf("%s/%s.md: %w", tasksFolder, id, err)
+		}
+	}
+	return task.Task{}, fmt.Errorf("no free Task file name for %q", title)
+}
+
+// slug turns a title into a Task ID: lower-case letters and digits, with hyphens between words.
+func slug(title string) string {
+	var built strings.Builder
+	for _, character := range strings.ToLower(title) {
+		switch {
+		case (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9'):
+			built.WriteRune(character)
+		case built.Len() > 0 && !strings.HasSuffix(built.String(), "-"):
+			built.WriteByte('-')
+		}
+	}
+	id := strings.Trim(built.String(), "-")
+	if len(id) > 64 {
+		id = strings.TrimRight(id[:64], "-")
+	}
+	if id == "" {
+		return "task"
+	}
+	return id
 }

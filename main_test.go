@@ -193,10 +193,10 @@ func TestANewerSettingsVersionIsRefused(t *testing.T) {
 
 // TestEveryStartUpErrorIsNamedOnItsOwnLine proves acceptance criterion 4.
 func TestEveryStartUpErrorIsNamedOnItsOwnLine(t *testing.T) {
-	message := refusal(t, project(t, "version: 1\nsource:\n  kind: github\nextra: true\n", nil))
+	message := refusal(t, project(t, "version: 1\nsource:\n  kind: onedev\nextra: true\n", nil))
 
 	lines := strings.Split(strings.TrimSpace(message), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[0], `unknown key "extra"`) || !strings.Contains(lines[1], `unknown source.kind "github"`) {
+	if len(lines) != 2 || !strings.Contains(lines[0], `unknown key "extra"`) || !strings.Contains(lines[1], `unknown source.kind "onedev"`) {
 		t.Fatalf("stderr = %q", message)
 	}
 }
