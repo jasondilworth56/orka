@@ -1,0 +1,12 @@
+version: 1
+source:
+  kind: github
+workers:
+  claude:
+    kind: agent
+    harness: claude-code
+    person: true
+steps:
+  - name: build
+    kind: build
+    worker: claude

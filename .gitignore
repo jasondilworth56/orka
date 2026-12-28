@@ -4,3 +4,10 @@
 coverage.txt
 .env
 .DS_Store
+
+# orka's local files: they belong to one machine and can hold secrets.
+/.orka/lock
+/.orka/pids
+/.orka/logs/
+/.orka/run-prompts/
+/.orka/locks/
