@@ -4,7 +4,7 @@ package prompt
 import "slices"
 
 // Kinds are the Step Kinds that have a default prompt in this orka.
-var Kinds = []string{"build", "design", "review", "docs"}
+var Kinds = []string{"triage", "design", "build", "review", "docs", "pull-request", "merge", "unblock", "rebase"}
 
 // IsKind reports whether kind is a Step Kind that orka knows.
 func IsKind(kind string) bool {

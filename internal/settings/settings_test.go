@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
@@ -277,7 +278,7 @@ func TestAnAgentWorkerAndItsStepLoad(t *testing.T) {
 func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
 	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: pi\n    command: x\n" +
 		"  script:\n    kind: program\n    command: x\n    person: true\n" +
-		"steps:\n  - name: build\n    kind: merge\n    worker: pi\n"
+		"steps:\n  - name: build\n    kind: deploy\n    worker: pi\n"
 
 	message := loadError(t, projectWithSettings(t, text))
 
@@ -286,7 +287,16 @@ func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
 		"workers.pi.person is missing",
 		"workers.pi.command is only for kind: program",
 		"workers.script: harness and person are only for kind: agent",
-		`unknown steps[0].kind "merge": use build, design, review, docs`)
+		`unknown steps[0].kind "deploy": use triage, design, build, review, docs, pull-request, merge, unblock, rebase`)
+}
+
+// TestEveryStepKindIsAcceptedOnAnAgentStep proves that the settings check knows each built-in Step Kind.
+func TestEveryStepKindIsAcceptedOnAnAgentStep(t *testing.T) {
+	for _, kind := range prompt.Kinds {
+		if _, err := settings.Load(projectWithSettings(t, strings.Replace(withAgent, "    kind: build\n", "    kind: "+kind+"\n", 1))); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
 }
 
 const withHuman = "version: 1\nsource:\n  kind: markdown\nworkers:\n  human:\n    kind: human\nsteps:\n  - name: merge\n    worker: human\n"
@@ -325,7 +335,7 @@ func TestAScriptStepWithAKindIsRefused(t *testing.T) {
 func TestAnAgentStepWithNoKindIsRefused(t *testing.T) {
 	message := loadError(t, projectWithSettings(t, strings.Replace(withAgent, "    kind: build\n", "", 1)))
 
-	if message != ".orka/settings.yaml: steps[0].kind is missing: use build, design, review, docs" {
+	if message != ".orka/settings.yaml: steps[0].kind is missing: use triage, design, build, review, docs, pull-request, merge, unblock, rebase" {
 		t.Fatalf("message = %q", message)
 	}
 }
