@@ -96,6 +96,10 @@ _Avoid_: state map, translation
 
 ### Code
 
+**Base Branch**:
+The git branch that each Run starts from, and that the work of a Task goes back to, such as `main` or `staging`. The Project Settings can name it. If they do not, it is the repo's default branch.
+_Avoid_: target branch, trunk
+
 **Task Branch**:
 The one git branch that holds the code work of a Task. It has a short name that a person can read.
 _Avoid_: feature branch, issue branch
