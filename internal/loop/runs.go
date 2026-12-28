@@ -88,12 +88,12 @@ func runNumber(numbered run.Run) int {
 }
 
 // startRuns starts a Run for each Step that a Task can start now, up to the maximum of agent Runs in the settings for
-// agents and MaxOpenRuns for programs. Human Runs have no maximum.
+// agents and MaxOpenRuns for programs. Human Runs have no maximum. In Progress Tasks come before Ready Tasks.
 func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
 	maxAgents := loop.config.Settings.AgentRunMaximum()
 	var changes []event.Event
-	for _, id := range sortedTaskIDs(current) {
+	for _, id := range startedFirst(current) {
 		candidate := current[id]
 		if blocked[id] {
 			continue

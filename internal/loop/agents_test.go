@@ -120,6 +120,23 @@ func TestTheSettingsCanLetTwoAgentRunsBeOpenAtATime(t *testing.T) {
 	}
 }
 
+// TestAStartedTaskGetsAFreePlaceBeforeAReadyTask proves that started work comes before new work, whatever the Task IDs.
+func TestAStartedTaskGetsAFreePlaceBeforeAReadyTask(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, project, "b", "design-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	loaded := withAgent(true)
+	loaded.Steps = []settings.Step{
+		{Name: "design", Kind: "build", Worker: "claude"},
+		{Name: "build", Kind: "build", Worker: "claude", Needs: []string{"design"}},
+	}
+	_, events := runningAgents(t, project, loaded, "sleep 30")
+
+	if started := waitFor(t, events, event.RunStarted, anyEvent); started.Run.ID != "b/build-1" {
+		t.Fatalf("started = %+v", started.Run)
+	}
+}
+
 // TestAQuestionAskedAndAnsweredBetweenTwoPassesStillShows proves finding 16.
 func TestAQuestionAskedAndAnsweredBetweenTwoPassesStillShows(t *testing.T) {
 	testproject.FakeRex(t)

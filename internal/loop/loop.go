@@ -155,6 +155,20 @@ func sortedIDs(previous, current map[string]task.Task) []string {
 	return ids
 }
 
+// startedFirst returns the Task IDs of a map with the In Progress Tasks first, so that started work gets a free place
+// before a Ready Task. Inside each group, the IDs stay in order.
+func startedFirst(tasks map[string]task.Task) []string {
+	var started, others []string
+	for _, id := range sortedTaskIDs(tasks) {
+		if tasks[id].State == task.InProgress {
+			started = append(started, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	return append(started, others...)
+}
+
 // sortedTaskIDs returns the Task IDs of a map in order.
 func sortedTaskIDs(tasks map[string]task.Task) []string {
 	ids := slices.Collect(maps.Keys(tasks))
