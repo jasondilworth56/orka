@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/task"
 )
 
@@ -23,16 +25,38 @@ const (
 	Failed  State = "failed"
 )
 
-// Outcome is the result that ends a Run. In this version every Step has the same two.
+// Outcome is the result that ends a Run. In this version the Step Kind decides which Outcomes a Step has.
 type Outcome string
 
 const (
 	OutcomeDone   Outcome = "done"
+	OutcomeSplit  Outcome = "split"
+	OutcomePunted Outcome = "punted"
 	OutcomeFailed Outcome = "failed"
 )
 
-// Outcomes are the Outcomes that ParseOutcome accepts, in the order that a person sees them.
-var Outcomes = []Outcome{OutcomeDone, OutcomeFailed}
+// Outcomes are the Outcomes that ParseOutcome accepts: each Outcome of each Step Kind.
+var Outcomes = []Outcome{OutcomeDone, OutcomeSplit, OutcomePunted, OutcomeFailed}
+
+// OutcomesFor gives the Outcomes that a Run of a Step with the Step Kind can end with, in the order that a person sees them.
+func OutcomesFor(kind string) []Outcome {
+	if kind == prompt.Triage {
+		return []Outcome{OutcomeDone, OutcomeSplit, OutcomePunted, OutcomeFailed}
+	}
+	return []Outcome{OutcomeDone, OutcomeFailed}
+}
+
+// ListOutcomes gives the Outcomes as words for a person, such as "done or failed".
+func ListOutcomes(outcomes []Outcome) string {
+	words := make([]string, len(outcomes))
+	for index, outcome := range outcomes {
+		words[index] = string(outcome)
+	}
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
+}
 
 // Run is one time that a Worker does a Step on a Task.
 type Run struct {
@@ -131,7 +155,7 @@ func ParseOutcome(text string) (Outcome, error) {
 	if outcome := Outcome(text); slices.Contains(Outcomes, outcome) {
 		return outcome, nil
 	}
-	return "", fmt.Errorf("unknown outcome %q: use done or failed", text)
+	return "", fmt.Errorf("unknown outcome %q: use %s", text, ListOutcomes(Outcomes))
 }
 
 // String gives the name of the Run State from the glossary.

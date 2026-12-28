@@ -96,7 +96,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	events := make(chan event.Event)
 	shown := make(chan struct{})
 	go func() {
-		show(events, press, tui.People{HumanStep: loaded.HumanStep, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
+		show(events, press, tui.People{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
 		close(shown)
 	}()
 	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base}

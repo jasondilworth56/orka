@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/strictyaml"
 	"github.com/jasondilworth56/orka/internal/task"
@@ -90,7 +91,8 @@ func (worker Worker) HasPerson() bool {
 // Step is one Step, with the name of the Worker that does it.
 type Step struct {
 	Name string `yaml:"name"`
-	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one.
+	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one,
+	// except triage, which any Step can have.
 	Kind   string `yaml:"kind"`
 	Worker string `yaml:"worker"`
 	// Needs names the Steps that must be Done before this Step starts.
@@ -106,6 +108,16 @@ func (loaded Settings) StepWorker(stepName string) (Worker, bool) {
 		}
 	}
 	return Worker{}, false
+}
+
+// StepOutcomes gives the Outcomes that a Run of the named Step can end with, from the Step Kind in the settings.
+func (loaded Settings) StepOutcomes(stepName string) []run.Outcome {
+	for _, step := range loaded.Steps {
+		if step.Name == stepName {
+			return run.OutcomesFor(step.Kind)
+		}
+	}
+	return run.OutcomesFor("")
 }
 
 // AgentKinds gives the Step Kind of each Step whose Worker is an agent. It is empty when no Step uses an agent.
@@ -325,11 +337,12 @@ func checkWorkers(workers map[string]Worker) []error {
 	return problems
 }
 
-// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one.
+// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage.
+// A human or a program can triage (ADR 0003), so triage is not only for agents.
 func checkStepKind(index int, step Step, worker Worker) []error {
 	kinds := strings.Join(prompt.Kinds, ", ")
 	switch {
-	case worker.Kind != "agent" && step.Kind != "":
+	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage:
 		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
 	case worker.Kind != "agent":
 		return nil
@@ -408,8 +421,31 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 			}
 		}
 	}
+	problems = append(problems, checkTriage(steps)...)
 	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
 		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
+	}
+	return problems
+}
+
+// checkTriage checks that a triage Step is the only Step with no needs, so each other Step needs it.
+func checkTriage(steps []Step) []error {
+	triageIndex := slices.IndexFunc(steps, func(step Step) bool { return step.Kind == prompt.Triage })
+	if triageIndex < 0 {
+		return nil
+	}
+	var problems []error
+	if len(steps[triageIndex].Needs) > 0 {
+		problems = append(problems, fmt.Errorf("steps[%d].needs: the triage Step comes first, so it needs no Step", triageIndex))
+	}
+	for index, step := range steps {
+		switch {
+		case index == triageIndex:
+		case step.Kind == prompt.Triage:
+			problems = append(problems, fmt.Errorf("steps[%d]: only one Step can have the kind triage", index))
+		case len(step.Needs) == 0:
+			problems = append(problems, fmt.Errorf("steps[%d].needs is missing: only the triage Step can have no needs", index))
+		}
 	}
 	return problems
 }
