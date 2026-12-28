@@ -51,10 +51,12 @@ type Settings struct {
 	IntervalText string        `yaml:"interval"`
 	Interval     time.Duration `yaml:"-"`
 	// Debug makes orka write a log file of each Run's output.
-	Debug   bool              `yaml:"debug"`
-	Source  Source            `yaml:"source"`
-	Workers map[string]Worker `yaml:"workers"`
-	Steps   []Step            `yaml:"steps"`
+	Debug  bool   `yaml:"debug"`
+	Source Source `yaml:"source"`
+	// BaseBranch is the Base Branch. If it is empty, orka uses the repo's default branch.
+	BaseBranch string            `yaml:"base_branch"`
+	Workers    map[string]Worker `yaml:"workers"`
+	Steps      []Step            `yaml:"steps"`
 }
 
 // Worker is one named Worker: a program that runs a shell command, an agent in a Harness, or a human.
@@ -232,6 +234,11 @@ func check(loaded *Settings) []error {
 	var problems []error
 	problems = append(problems, checkSource(loaded.Source)...)
 	problems = append(problems, readInterval(loaded)...)
+	if loaded.BaseBranch != "" {
+		if err := CheckBranchName(loaded.BaseBranch); err != nil {
+			problems = append(problems, fmt.Errorf("base_branch: %w", err))
+		}
+	}
 	problems = append(problems, checkWorkers(loaded.Workers)...)
 	problems = append(problems, checkSteps(loaded.Steps, loaded.Workers)...)
 	return problems
@@ -254,6 +261,21 @@ func checkSource(source Source) []error {
 		return []error{errors.New("source.kind is missing: use markdown or github")}
 	}
 	return []error{fmt.Errorf("unknown source.kind %q: use markdown or github", source.Kind)}
+}
+
+// branchName is a safe part of git's rules for a branch name. The name goes into an agent's prompt as a command
+// argument, so it holds no spaces and no characters that a shell treats in a special way.
+var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
+// CheckBranchName refuses a branch name that git would not accept, or that could do harm in a command line.
+// orka checks every Base Branch with it, from the settings, from GitHub or from git, because git itself accepts names
+// such as $(id).
+func CheckBranchName(name string) error {
+	if !branchName.MatchString(name) || strings.Contains(name, "..") || strings.Contains(name, "//") ||
+		strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".") || strings.HasSuffix(name, ".lock") {
+		return fmt.Errorf("%q is not a branch name that orka can use", name)
+	}
+	return nil
 }
 
 // readInterval reads IntervalText into Interval, with DefaultInterval when it is empty.
