@@ -25,6 +25,8 @@ type Source interface {
 	// ListTasks returns the Tasks that it can read and one TaskError for each Task that it cannot.
 	// The error is for a Source that it cannot read at all.
 	ListTasks() ([]task.Task, []TaskError, error)
+	// TaskBody returns the text of a Task, which an agent gets in its prompt.
+	TaskBody(id string) (string, error)
 	// SetTaskState gives a Task a new Task State. The reason is for Not Done only.
 	// It refuses if the Task changed in the Source since ListTasks returned current.
 	SetTaskState(current task.Task, state task.State, reason string) error

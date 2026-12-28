@@ -42,8 +42,24 @@ type Run struct {
 	Links   []string
 	// Failure says why the Run is Failed. Only orka writes it, never a Worker.
 	Failure string
-	Started time.Time
-	Ended   time.Time
+	// Questions are the Questions that the Worker asked a person, in order. Only the last one can be open.
+	Questions []Question
+	Started   time.Time
+	Ended     time.Time
+}
+
+// Question is something that a Worker asked a person during a Run, with its options and the answer.
+type Question struct {
+	Text     string
+	Options  []string
+	Asked    time.Time
+	Answer   string
+	Answered time.Time
+}
+
+// HasOpenQuestion reports whether the last Question has no answer yet.
+func (checked Run) HasOpenQuestion() bool {
+	return len(checked.Questions) > 0 && checked.Questions[len(checked.Questions)-1].Answered.IsZero()
 }
 
 // NumberPattern is the rule for the number of a Run. It has no leading zero, so one Run cannot have two file names.
@@ -69,6 +85,16 @@ func ParseID(id string) (taskID, step string, number int, err error) {
 		return "", "", 0, errBadID
 	}
 	return match[1], match[2], number, nil
+}
+
+// FilePath gives "<task-id>/<step>-<number><extension>" for a Run, from the parsed parts of its ID only,
+// so the path cannot leave the folder that the caller puts in front of it.
+func FilePath(id, extension string) (string, error) {
+	taskID, step, number, err := ParseID(id)
+	if err != nil {
+		return "", err
+	}
+	return taskID + "/" + step + "-" + strconv.Itoa(number) + extension, nil
 }
 
 // ParseState reads a Run State from its written name.

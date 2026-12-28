@@ -65,6 +65,23 @@ func (markdownSource *Source) ListTasks() ([]task.Task, []source.TaskError, erro
 	return tasks, taskErrors, nil
 }
 
+// TaskBody reads the body of one Task file, the text after its frontmatter.
+func (markdownSource *Source) TaskBody(id string) (string, error) {
+	relativePath := tasksFolder + "/" + id + ".md"
+	if taskID(id+".md") != id {
+		return "", fmt.Errorf("%s: not a Task ID", id)
+	}
+	content, err := safefile.ReadRegular(markdownSource.projectFolder, relativePath, maxFileSize)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", relativePath, err)
+	}
+	_, body, err := frontmatter.Split(string(content))
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", relativePath, err)
+	}
+	return body, nil
+}
+
 // readTask reads one Task file and checks it.
 func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task, error) {
 	id := taskID(fileName)
