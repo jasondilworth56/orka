@@ -13,14 +13,34 @@ import (
 	"github.com/jasondilworth56/orka/internal/settings"
 )
 
-// publishedSchema gives the schema as an editor reads it.
+// publishedSchema gives the schema of a project with no Workers and no Steps, as an editor reads it.
 func publishedSchema(t *testing.T) map[string]any {
 	t.Helper()
+	return parseSchema(t, settings.Schema(settings.Settings{}))
+}
+
+// parseSchema parses the JSON of a schema.
+func parseSchema(t *testing.T, content []byte) map[string]any {
+	t.Helper()
 	var schema map[string]any
-	if err := json.Unmarshal(settings.Schema(), &schema); err != nil {
+	if err := json.Unmarshal(content, &schema); err != nil {
 		t.Fatal(err)
 	}
 	return schema
+}
+
+// writtenSchema writes the schema of the project with text as its settings, and gives the schema that an editor reads.
+func writtenSchema(t *testing.T, text string) map[string]any {
+	t.Helper()
+	project := projectWithSettings(t, text)
+	if err := settings.WriteSchema(project); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(filepath.Join(project, ".orka", "schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parseSchema(t, written)
 }
 
 // child gives the part of a schema at key, and fails the test if it is not a schema.
@@ -80,10 +100,15 @@ func assertSchemaMatchesType(t *testing.T, path string, schema map[string]any, g
 	}
 }
 
-// enumValues gives the values that the schema allows at a path of property names.
+// enumValues gives the values that the published schema allows at a path of property names.
 func enumValues(t *testing.T, path ...string) []string {
 	t.Helper()
-	schema := publishedSchema(t)
+	return enumAt(t, publishedSchema(t), path...)
+}
+
+// enumAt gives the values that schema allows at a path of property names.
+func enumAt(t *testing.T, schema map[string]any, path ...string) []string {
+	t.Helper()
 	for _, key := range path {
 		switch key {
 		case "*":
@@ -166,7 +191,7 @@ func TestWriteSchemaWritesTheSchemaIntoTheOrkaFolder(t *testing.T) {
 	}
 
 	written, err := os.ReadFile(filepath.Join(project, ".orka", "schema.json"))
-	if err != nil || string(written) != string(settings.Schema()) {
+	if err != nil || string(written) != string(settings.Schema(settings.Settings{})) {
 		t.Fatalf("schema.json = %q, %v", written, err)
 	}
 }
@@ -181,5 +206,50 @@ func TestWriteSchemaMakesNoOrkaFolder(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(project, ".orka")); !os.IsNotExist(err) {
 		t.Fatalf("Stat .orka = %v", err)
+	}
+}
+
+const settingsWithNames = "version: 1\nsource:\n  kind: markdown\nworkers:\n  writer:\n    kind: human\n  checker:\n    kind: human\n" +
+	"steps:\n  - name: build\n    worker: writer\n  - name: review\n    worker: checker\n    needs: [build]\n"
+
+// TestTheWrittenSchemaListsTheWorkerNamesOfTheProject proves that an editor offers the project's Workers for the worker of a Step.
+func TestTheWrittenSchemaListsTheWorkerNamesOfTheProject(t *testing.T) {
+	workers := enumAt(t, writtenSchema(t, settingsWithNames), "steps", "[]", "worker")
+
+	if !slices.Equal(workers, []string{"checker", "writer"}) {
+		t.Fatalf("worker enum = %v", workers)
+	}
+}
+
+// TestTheWrittenSchemaListsTheStepNamesOfTheProject proves that an editor offers the project's Steps for the needs of a Step.
+func TestTheWrittenSchemaListsTheStepNamesOfTheProject(t *testing.T) {
+	steps := enumAt(t, writtenSchema(t, settingsWithNames), "steps", "[]", "needs", "[]")
+
+	if !slices.Equal(steps, []string{"build", "review"}) {
+		t.Fatalf("needs enum = %v", steps)
+	}
+}
+
+// TestTheWrittenSchemaListsTheNamesOfSettingsThatOrkaRefuses proves that an editor still offers the names while a person fixes the settings.
+func TestTheWrittenSchemaListsTheNamesOfSettingsThatOrkaRefuses(t *testing.T) {
+	refused := "debug: maybe\n" + settingsWithNames
+	if _, err := settings.Load(projectWithSettings(t, refused)); err == nil {
+		t.Fatal("Load accepted the settings")
+	}
+
+	workers := enumAt(t, writtenSchema(t, refused), "steps", "[]", "worker")
+
+	if !slices.Equal(workers, []string{"checker", "writer"}) {
+		t.Fatalf("worker enum = %v", workers)
+	}
+}
+
+// TestASchemaWithNoWorkersLetsAStepNameAnyWorker proves that the schema gives no empty list, which no value could match.
+func TestASchemaWithNoWorkersLetsAStepNameAnyWorker(t *testing.T) {
+	steps := child(t, child(t, publishedSchema(t), "settings", "properties"), "settings", "steps")
+	worker := child(t, child(t, child(t, steps, "steps", "items"), "steps[]", "properties"), "steps[]", "worker")
+
+	if _, hasEnum := worker["enum"]; hasEnum {
+		t.Fatalf("worker = %v", worker)
 	}
 }
