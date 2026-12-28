@@ -15,7 +15,7 @@ import (
 func startAgent(t *testing.T, project, script string) (*worker.Tab, chan worker.Exit) {
 	t.Helper()
 	exits := make(chan worker.Exit, 1)
-	agent := worker.Agent{ProjectFolder: project, Claude: testproject.FakeClaude(t, script), Orka: "/usr/local/bin/orka"}
+	agent := worker.Agent{ProjectFolder: project, Folder: project, Claude: testproject.FakeClaude(t, script), Orka: "/usr/local/bin/orka"}
 	tab, err := agent.Start("fix/build-1", "Do the Task.", exits)
 	if err != nil {
 		t.Fatal(err)

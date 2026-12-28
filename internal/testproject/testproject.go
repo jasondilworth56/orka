@@ -141,3 +141,11 @@ func FakeClaude(t *testing.T, script string) string {
 	}
 	return path
 }
+
+// GitRepo makes the project a git repo with one empty commit on main, so an agent Run can have a Task Branch.
+func GitRepo(t *testing.T, project string) {
+	t.Helper()
+	Git(t, project, "init", "--quiet", "--initial-branch=main")
+	Git(t, project, "-c", "user.name=orka", "-c", "user.email=orka@example.com", "-c", "commit.gpgsign=false",
+		"commit", "--quiet", "--allow-empty", "--message", "start")
+}

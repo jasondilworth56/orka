@@ -34,8 +34,10 @@ type Input struct {
 	Person bool
 	// Orka is the command that runs this orka, so the agent runs the same version.
 	Orka string
-	// BaseBranch is the Base Branch that the agent starts its work from.
+	// BaseBranch is the Base Branch that the Task Branch starts from.
 	BaseBranch string
+	// TaskBranch is the Task Branch that the agent's Worktree checks out.
+	TaskBranch string
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -89,8 +91,8 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if body := strings.TrimSpace(clean(input.Body)); body != "" {
 		built.WriteString("\n" + body + "\n")
 	}
-	if input.BaseBranch != "" {
-		built.WriteString(startText(input.BaseBranch))
+	if input.TaskBranch != "" {
+		built.WriteString(startText(input.TaskBranch, input.BaseBranch))
 	}
 	built.WriteString(endingText(input.Orka))
 	if input.Person {
@@ -101,12 +103,13 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	return built.String(), nil
 }
 
-// startText tells the agent where its work starts. How to commit, branch and open a pull request is left to the
-// person's own rules and the repository's rules, which the agent's Harness loads.
-func startText(base string) string {
-	return "\n## Where to start\n\nThe Base Branch is " + base + ". If this work needs a new branch, fetch " + base + " and make the new branch from it. " +
-		"Do not start from another branch that has work which is not merged.\n" +
-		"Follow your own rules and the repository's rules for commits, branches and pull requests.\n"
+// startText tells the agent that it works in a Worktree of the Task Branch. How to commit, push and open a pull request
+// is left to the person's own rules and the repository's rules, which the agent's Harness loads.
+func startText(taskBranch, base string) string {
+	return "\n## Where to start\n\nYou work in a Worktree of the Task Branch " + taskBranch + ". It starts from the Base Branch, " + base + ".\n" +
+		"Commit your work on the Task Branch. Do not change to another branch, and do not make a branch for this Task.\n" +
+		"Commit all of your changes before you report. orka removes the Worktree when the Run ends.\n" +
+		"Follow your own rules and the repository's rules for commits, pushes and pull requests.\n"
 }
 
 // endingText tells the agent how to end its Run with orka report.

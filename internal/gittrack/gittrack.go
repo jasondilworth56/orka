@@ -1,7 +1,11 @@
-// Package gittrack asks git whether it tracks a path, for files that orka keeps out of the repo.
+// Package gittrack runs git for orka, and asks git whether it tracks a path, for files that orka keeps out of the repo.
 package gittrack
 
-import "os/exec"
+import (
+	"fmt"
+	"os/exec"
+	"strings"
+)
 
 // Command gives a git command in projectFolder that cannot run a command from a hostile repo config.
 func Command(projectFolder string, args ...string) *exec.Cmd {
@@ -14,4 +18,16 @@ func Command(projectFolder string, args ...string) *exec.Cmd {
 func Tracked(projectFolder, relativePath string) bool {
 	// macOS sees .orka/Logs and .orka/logs as one folder, but git does not, so the pathspec ignores the case.
 	return Command(projectFolder, "ls-files", "--error-unmatch", "--", ":(icase)"+relativePath).Run() == nil
+}
+
+// Run runs a git command in projectFolder and gives its output with no space at the ends.
+// An error holds what git printed, so a person can see why git refused.
+func Run(projectFolder string, args ...string) (string, error) {
+	var stdout, stderr strings.Builder
+	command := Command(projectFolder, args...)
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
 }

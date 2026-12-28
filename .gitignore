@@ -11,3 +11,4 @@ coverage.txt
 /.orka/logs/
 /.orka/run-prompts/
 /.orka/locks/
+/.orka/worktrees/

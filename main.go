@@ -26,6 +26,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/tui"
 	"github.com/jasondilworth56/orka/internal/worker"
+	"github.com/jasondilworth56/orka/internal/worktree"
 )
 
 func main() {
@@ -74,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	for _, private := range []string{worker.LogsFolder, worker.PIDsPath, worker.PromptsFolder, ".orka/locks"} {
+	for _, private := range []string{worker.LogsFolder, worker.PIDsPath, worker.PromptsFolder, ".orka/locks", worktree.Folder} {
 		if gittrack.Tracked(projectFolder, private) {
 			return refuse(stderr, fmt.Errorf("git tracks %s: run git rm -r --cached %s and add it to .gitignore", private, private))
 		}

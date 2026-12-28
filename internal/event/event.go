@@ -26,6 +26,9 @@ const (
 	SourceNotWritten Kind = "source not written"
 	// TaskHasNoRun is for an In Progress Task that has no Run, so nothing will move it.
 	TaskHasNoRun Kind = "task has no run"
+	// WorktreeKept is for the Worktree of an ended Run that orka could not remove, such as one with changes that are not committed.
+	// The next agent Run of its Task cannot start until a person deals with it.
+	WorktreeKept Kind = "worktree kept"
 
 	QuestionAsked    Kind = "question asked"
 	QuestionAnswered Kind = "question answered"
