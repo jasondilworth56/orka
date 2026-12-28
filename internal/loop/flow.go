@@ -6,81 +6,104 @@ import (
 	"github.com/jasondilworth56/orka/internal/task"
 )
 
-// stepToStart gives the Step that a Task starts now: the first Step for a Ready Task, or the next Step for an
-// In Progress Task whose latest Run is Done. It reports false when the Task has nothing to start.
-func (loop *looper) stepToStart(candidate task.Task, runs []run.Run) (settings.Step, bool) {
+// stepsToStart gives the Steps that a Task starts now: the first Step for a Ready Task, or each Step of an In Progress
+// Task whose needs are Done and that has no Run yet. A Task with a failed Step starts nothing.
+func (loop *looper) stepsToStart(candidate task.Task, runs []run.Run) []settings.Step {
 	switch candidate.State {
 	case task.Ready:
 		if hasOpenRun(runs) {
-			return settings.Step{}, false
+			return nil
 		}
-		return loop.config.Settings.FirstStep()
+		if first, found := loop.config.Settings.FirstStep(); found {
+			return []settings.Step{first}
+		}
 	case task.InProgress:
-		latest, found := latestRun(runs)
-		if !found || !isDoneWithDone(latest) {
-			return settings.Step{}, false
-		}
-		return nextStep(loop.config.Settings.Steps, runs)
-	}
-	return settings.Step{}, false
-}
-
-// nextStep gives the first Step that is not Done and whose needs are all Done, or false when every Step is Done.
-func nextStep(steps []settings.Step, runs []run.Run) (settings.Step, bool) {
-	done := doneSteps(steps, runs)
-	for _, step := range steps {
-		if !done[step.Name] && allDone(step.Needs, done) {
-			return step, true
+		progress := readFlow(loop.config.Settings, runs)
+		if !progress.anyFailed() {
+			return progress.startable(loop.config.Settings.Steps)
 		}
 	}
-	return settings.Step{}, false
+	return nil
 }
 
-// allDone reports whether each named Step is Done.
-func allDone(names []string, done map[string]bool) bool {
-	for _, name := range names {
-		if !done[name] {
-			return false
-		}
-	}
-	return true
+// flow is where each Step of one Task is, from the Runs of this time through the Steps.
+type flow struct {
+	// ran holds each Step with a Run that counts: an open Run, or an ended one whose Outcome decides the Step.
+	ran    map[string]bool
+	done   map[string]bool
+	failed map[string]bool
 }
 
-// doneSteps gives each Step whose latest Run is Done with the Outcome done, whose needs are Done, and whose Run started
-// after the Runs of its needs ended. When a needed Step runs again, the Steps after it are no longer Done.
-func doneSteps(steps []settings.Step, runs []run.Run) map[string]bool {
+// readFlow finds the Run that counts for each Step. That is the latest Run of the Step, if it started after the Runs of
+// its needs ended and not before the latest Run of the first Step. Older Runs belong to an earlier time through the Steps.
+func readFlow(loaded settings.Settings, runs []run.Run) flow {
 	latest := map[string]run.Run{}
 	for _, candidate := range runs {
 		if known, seen := latest[candidate.Step]; !seen || isLater(candidate, known) {
 			latest[candidate.Step] = candidate
 		}
 	}
-	needsOf := make(map[string][]string, len(steps))
-	for _, step := range steps {
+	first, _ := loaded.FirstStep()
+	since := latest[first.Name].Started
+	needsOf := make(map[string][]string, len(loaded.Steps))
+	for _, step := range loaded.Steps {
 		needsOf[step.Name] = step.Needs
 	}
 
-	done := map[string]bool{}
+	progress := flow{ran: map[string]bool{}, done: map[string]bool{}, failed: map[string]bool{}}
 	checked := map[string]bool{}
 	// The settings check refuses a loop of needs, so this recursion ends.
-	var isDone func(name string) bool
-	isDone = func(name string) bool {
+	var check func(name string)
+	check = func(name string) {
 		if checked[name] {
-			return done[name]
+			return
 		}
 		checked[name] = true
 		stepRun, ran := latest[name]
-		result := ran && isDoneWithDone(stepRun)
+		counts := ran && !stepRun.Started.Before(since)
 		for _, need := range needsOf[name] {
-			result = result && isDone(need) && !stepRun.Started.Before(latest[need].Ended)
+			check(need)
+			counts = counts && progress.done[need] && !stepRun.Started.Before(latest[need].Ended)
 		}
-		done[name] = result
-		return result
+		progress.ran[name] = counts
+		progress.done[name] = counts && isDoneWithDone(stepRun)
+		progress.failed[name] = counts && stepRun.State.Ended() && !isDoneWithDone(stepRun)
 	}
+	for _, step := range loaded.Steps {
+		check(step.Name)
+	}
+	return progress
+}
+
+// startable gives each Step with no Run that counts and whose needs are all Done, in the order of the settings.
+func (progress flow) startable(steps []settings.Step) []settings.Step {
+	var found []settings.Step
 	for _, step := range steps {
-		isDone(step.Name)
+		if !progress.ran[step.Name] && progress.allDone(step.Needs) {
+			found = append(found, step)
+		}
 	}
-	return done
+	return found
+}
+
+// allDone reports whether each named Step is Done.
+func (progress flow) allDone(names []string) bool {
+	for _, name := range names {
+		if !progress.done[name] {
+			return false
+		}
+	}
+	return true
+}
+
+// anyFailed reports whether a Step ended with an Outcome other than done.
+func (progress flow) anyFailed() bool {
+	for _, failed := range progress.failed {
+		if failed {
+			return true
+		}
+	}
+	return false
 }
 
 // isDoneWithDone reports whether the Run is Done with the Outcome done.

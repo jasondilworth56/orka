@@ -23,16 +23,15 @@ var errAlreadyEnded = errors.New("the Run has already ended")
 
 const noRunMessage = "is In Progress, but has no Run: set its state to ready to start one"
 
-// settle gives an In Progress Task the result of its latest Run, once that Run has ended.
-// If that Run is Done and another Step is still to do, the Task stays In Progress for startRuns.
+// settle gives an In Progress Task its result, once all of its Runs have ended.
+// If no Step failed and another Step is still to do, the Task stays In Progress for startRuns.
 func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []event.Event {
 	memory := &loop.memory
 	if settled.State != task.InProgress {
 		delete(memory.reportedNoRun, settled.ID)
 		return nil
 	}
-	latest, found := latestRun(runs)
-	if !found {
+	if len(runs) == 0 {
 		if memory.reportedNoRun[settled.ID] {
 			return nil
 		}
@@ -43,13 +42,13 @@ func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []e
 		return []event.Event{{Time: now, Kind: event.TaskHasNoRun, Ref: settled.ID, Message: noRunMessage}}
 	}
 	delete(memory.reportedNoRun, settled.ID)
-	if !latest.State.Ended() {
+	if hasOpenRun(runs) {
 		return nil
 	}
 
 	state, reason := task.NotDone, "failed"
-	if isDoneWithDone(latest) {
-		if _, more := nextStep(loop.config.Settings.Steps, runs); more {
+	if progress := readFlow(loop.config.Settings, runs); !progress.anyFailed() {
+		if len(progress.startable(loop.config.Settings.Steps)) > 0 {
 			return nil
 		}
 		state, reason = task.Done, ""
@@ -76,17 +75,6 @@ func (loop *looper) taskMoved(moved task.Task, state task.State, reason string, 
 	return event.Event{Time: now, Kind: event.TaskChanged, Task: moved}
 }
 
-// latestRun gives the Run with the newest start, then the highest number.
-func latestRun(runs []run.Run) (run.Run, bool) {
-	var latest run.Run
-	for index, candidate := range runs {
-		if index == 0 || isLater(candidate, latest) {
-			latest = candidate
-		}
-	}
-	return latest, len(runs) > 0
-}
-
 // isLater reports whether candidate started after other, or at the same time with a higher number.
 func isLater(candidate, other run.Run) bool {
 	return candidate.Started.After(other.Started) ||
@@ -99,7 +87,7 @@ func runNumber(numbered run.Run) int {
 	return number
 }
 
-// startRuns starts the next Run of each Task that has no open Run, up to MaxOpenAgentRuns for agents and MaxOpenRuns
+// startRuns starts a Run for each Step that a Task can start now, up to MaxOpenAgentRuns for agents and MaxOpenRuns
 // for programs. Human Runs have no maximum.
 func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
@@ -109,20 +97,25 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 		if blocked[id] {
 			continue
 		}
-		step, found := loop.stepToStart(candidate, runsByTask[id])
-		if !found || loop.startFailedBefore(candidate) {
+		if loop.startFailedBefore(candidate) {
 			continue
 		}
-		human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
-		if (agent && openAgents >= MaxOpenAgentRuns) || (!agent && !human && openPrograms >= MaxOpenRuns) {
-			continue
-		}
-		started, startChanges := loop.startRun(candidate, step, now)
-		changes = append(changes, startChanges...)
-		if started && agent {
-			openAgents++
-		} else if started && !human {
-			openPrograms++
+		for _, step := range loop.stepsToStart(candidate, runsByTask[id]) {
+			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
+			if (agent && openAgents >= MaxOpenAgentRuns) || (!agent && !human && openPrograms >= MaxOpenRuns) {
+				continue
+			}
+			started, startChanges := loop.startRun(candidate, step, now)
+			changes = append(changes, startChanges...)
+			if !started {
+				break
+			}
+			candidate.State = task.InProgress
+			if agent {
+				openAgents++
+			} else if !human {
+				openPrograms++
+			}
 		}
 	}
 	return changes
