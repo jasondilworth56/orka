@@ -34,6 +34,7 @@ orka question answer --text sqlite &&
 orka report --outcome done --summary "Agent done."
 sleep 30`)
 	folder := project(t, agentSettings("true"), map[string]string{"fix.md": "---\ntitle: Fix it\n---\nUse a cache.\n"})
+	testproject.GitRepo(t, folder)
 	orka := start(t, folder)
 
 	orka.waitForLine(t, "Run started: fix/build-1 (build by claude)")
@@ -50,6 +51,7 @@ sleep 30`)
 func TestAnAgentWithNoPersonCannotAskAQuestion(t *testing.T) {
 	withFakeAgent(t, `orka question ask --text "Which?" > "$ORKA_PROJECT/ask.out" 2>&1; sleep 30`)
 	folder := project(t, agentSettings("false"), map[string]string{"fix.md": "---\n---\n"})
+	testproject.GitRepo(t, folder)
 	orka := start(t, folder)
 	orka.waitForLine(t, "Run started: fix/build-1")
 
@@ -189,30 +191,33 @@ func TestAskReadsWhetherAPersonJoinsFromTheSettingsNotTheRunRecord(t *testing.T)
 	}
 }
 
-// TestTheAgentsPromptNamesTheBaseBranch proves that every agent Run is told to start from the Base Branch.
-func TestTheAgentsPromptNamesTheBaseBranch(t *testing.T) {
+// TestTheAgentsPromptNamesTheTaskBranchAndTheBaseBranch proves that every agent Run is told where its work goes.
+func TestTheAgentsPromptNamesTheTaskBranchAndTheBaseBranch(t *testing.T) {
 	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
 	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main", "base_branch: staging", 1), map[string]string{"fix.md": "---\n---\n"})
+	testproject.GitRepo(t, folder)
+	testproject.Git(t, folder, "branch", "staging")
 	orka := start(t, folder)
 	orka.waitForLine(t, "Run started: fix/build-1")
 
 	seen := waitForFile(t, filepath.Join(folder, "prompt.seen"))
 
-	testproject.AssertContains(t, seen, "The Base Branch is staging. If this work needs a new branch, fetch staging and make the new branch from it.",
-		"Follow your own rules and the repository's rules for commits, branches and pull requests.")
+	testproject.AssertContains(t, seen, "You work in a Worktree of the Task Branch orka/fix. It starts from the Base Branch, staging.",
+		"Follow your own rules and the repository's rules for commits, pushes and pull requests.")
 }
 
 // TestTheBaseBranchComesFromOriginWhenTheSettingsGiveNone proves the default for a Markdown Source.
 func TestTheBaseBranchComesFromOriginWhenTheSettingsGiveNone(t *testing.T) {
 	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
 	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main\n", "", 1), map[string]string{"fix.md": "---\n---\n"})
-	testproject.Git(t, folder, "init", "-q")
+	testproject.GitRepo(t, folder)
+	testproject.Git(t, folder, "update-ref", "refs/remotes/origin/trunk", "HEAD")
 	testproject.Git(t, folder, "remote", "add", "origin", "https://github.com/owner/project.git")
 	testproject.Git(t, folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	orka := start(t, folder)
 	orka.waitForLine(t, "Run started: fix/build-1")
 
-	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "The Base Branch is trunk.")
+	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "It starts from the Base Branch, trunk.")
 }
 
 // TestABaseBranchFromGitThatIsNotASafeNameIsRefused proves that a remote cannot put a command into the agent's prompt.
@@ -242,7 +247,7 @@ func TestALocalBranchWithTheSameShortNameDoesNotChangeTheBaseBranch(t *testing.T
 	orka := start(t, folder)
 	orka.waitForLine(t, "Run started: fix/build-1")
 
-	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "The Base Branch is trunk.")
+	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "It starts from the Base Branch, trunk.")
 }
 
 // TestAnAgentStepWithNoBaseBranchIsRefused proves that orka never lets an agent guess where to start.

@@ -43,6 +43,8 @@ type Handle interface {
 // Agent is an agent Worker: Claude Code in a Rex tab.
 type Agent struct {
 	ProjectFolder string
+	// Folder is where the tab starts: the Worktree of the Run.
+	Folder string
 	// Claude is the full path of the claude command, because rex runs it with no shell.
 	Claude string
 	// Orka is the full path of this orka, for the rule that lets the agent run orka report and orka question.
@@ -76,7 +78,7 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 	}
 	label := Label(agent.ProjectFolder, runID)
 	output, err := rex("run", "--focus=false", "--json", "--shell=none", "--keep-open",
-		"-c", agent.ProjectFolder, "--env", RunVariable+"="+runID, "--env", ProjectVariable+"="+agent.ProjectFolder, "--label", label,
+		"-c", agent.Folder, "--env", RunVariable+"="+runID, "--env", ProjectVariable+"="+agent.ProjectFolder, "--label", label,
 		"--", agent.Claude,
 		"--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
 		"--", "Read the file "+promptPath+" and do what it says. It is your whole task in this session.")

@@ -40,7 +40,8 @@ func runningAgents(t *testing.T, project string, loaded settings.Settings, scrip
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	config := loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka"}
+	testproject.GitRepo(t, project)
+	config := loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka", BaseBranch: "main"}
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan event.Event)
 	go loop.Run(ctx, markdownSource, config, events)
@@ -206,7 +207,7 @@ func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails(t *testing.T) {
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
 	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n"+
 		"questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n---\n")
-	earlier := worker.Agent{ProjectFolder: project, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}
+	earlier := worker.Agent{ProjectFolder: project, Folder: project, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}
 	if _, err := earlier.Start("fix/build-1", "x", make(chan worker.Exit, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -231,9 +232,10 @@ func TestCtrlCDeletesThePromptOfAnOpenAgentRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompts, _ := prompt.Load(project, []string{"build"})
+	testproject.GitRepo(t, project)
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan event.Event)
-	go loop.Run(ctx, markdownSource, loop.Config{Settings: withAgent(true), ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}, events)
+	go loop.Run(ctx, markdownSource, loop.Config{Settings: withAgent(true), ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka", BaseBranch: "main"}, events)
 	waitFor(t, events, event.RunStarted, anyEvent)
 
 	cancel()
@@ -342,6 +344,63 @@ func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
 	}
 }
 
+// TestAnAgentRunStartsInItsOwnWorktreeOfTheTaskBranch proves that the agent works on the Task Branch, not in the project folder.
+func TestAnAgentRunStartsInItsOwnWorktreeOfTheTaskBranch(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	_, events := runningAgents(t, project, withAgent(true), `{ pwd -P; git branch --show-current; } > "$ORKA_PROJECT/where.seen"; sleep 30`)
+	waitFor(t, events, event.RunStarted, anyEvent)
+
+	seen := waitForContent(t, filepath.Join(project, "where.seen"))
+
+	resolved, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(resolved, ".orka", "worktrees", "fix", "build-1") + "\norka/fix\n"; seen != want {
+		t.Fatalf("where.seen = %q, want %q", seen, want)
+	}
+}
+
+// TestTheWorktreeIsRemovedWhenTheRunEnds proves that an ended Run leaves no folder behind.
+func TestTheWorktreeIsRemovedWhenTheRunEnds(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+	folder := filepath.Join(project, ".orka", "worktrees", "fix", "build-1")
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatal(err)
+	}
+
+	reportDone(t, markdownSource, started.Run.ID)
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("the Worktree is still there: %v", err)
+	}
+}
+
+// TestAWorktreeWithChangesThatAreNotCommittedIsKeptAndNamed proves that orka never deletes an agent's work.
+func TestAWorktreeWithChangesThatAreNotCommittedIsKeptAndNamed(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), "echo work > work.txt; sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+	work := filepath.Join(project, ".orka", "worktrees", "fix", "build-1", "work.txt")
+	waitForContent(t, work)
+
+	reportDone(t, markdownSource, started.Run.ID)
+	kept := waitFor(t, events, event.WorktreeKept, anyEvent)
+
+	if kept.Ref != ".orka/worktrees/fix/build-1" {
+		t.Fatalf("kept = %+v", kept)
+	}
+	if _, err := os.Stat(work); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestATaskHasOneAgentRunOpenAtATime proves that two parallel agent Steps of one Task take turns on the Task Branch.
 func TestATaskHasOneAgentRunOpenAtATime(t *testing.T) {
 	testproject.FakeRex(t)
@@ -362,4 +421,16 @@ func TestATaskHasOneAgentRunOpenAtATime(t *testing.T) {
 	if second := waitFor(t, events, event.RunStarted, anyEvent); second.Run.ID != "fix/docs-1" {
 		t.Fatalf("second = %+v", second.Run)
 	}
+}
+
+// waitForContent waits up to fifteen seconds until a file has content, and returns it.
+func waitForContent(t *testing.T, path string) string {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if content, err := os.ReadFile(path); err == nil && len(content) > 0 { //nolint:gosec // The test gives the path.
+			return string(content)
+		}
+	}
+	t.Fatalf("%s has no content after fifteen seconds", path)
+	return ""
 }
