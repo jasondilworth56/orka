@@ -243,7 +243,7 @@ func TestNoStepsIsValid(t *testing.T) {
 
 // TestEveryWorkerAndStepProblemIsNamedAtOnce proves that the start-up check reports all of them, not the first only.
 func TestEveryWorkerAndStepProblemIsNamedAtOnce(t *testing.T) {
-	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  Bad_Name:\n    kind: human\n" +
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  Bad_Name:\n    kind: human\n  no-command:\n    kind: program\n" +
 		"steps:\n  - name: ../x\n  - name: build\n    worker: nobody\n"
 
 	message := loadError(t, projectWithSettings(t, text))
@@ -251,9 +251,58 @@ func TestEveryWorkerAndStepProblemIsNamedAtOnce(t *testing.T) {
 	testproject.AssertContains(t, message,
 		`worker name "Bad_Name"`,
 		`unknown workers.Bad_Name.kind "human": use program`,
-		"workers.Bad_Name.command is missing",
+		"workers.no-command.command is missing",
 		"steps has 2 Steps: this orka runs only one Step",
 		`steps[0].name "../x"`,
 		"steps[0].worker is missing",
 		`steps[1].worker "nobody" is not in workers`)
+}
+
+const withAgent = "version: 1\nsource:\n  kind: markdown\nworkers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: true\n" +
+	"steps:\n  - name: build\n    kind: build\n    worker: claude\n"
+
+// TestAnAgentWorkerAndItsStepLoad proves the settings shape of a Step that Claude Code does with a person.
+func TestAnAgentWorkerAndItsStepLoad(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withAgent))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.IsAgent("claude") || !loaded.Workers["claude"].HasPerson() || loaded.Steps[0].Kind != "build" {
+		t.Fatalf("Load = %+v", loaded)
+	}
+}
+
+// TestEveryAgentProblemIsNamedAtOnce proves the start-up check of an agent Worker and its Step.
+func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: pi\n    command: x\n" +
+		"  script:\n    kind: program\n    command: x\n    person: true\n" +
+		"steps:\n  - name: build\n    kind: merge\n    worker: pi\n"
+
+	message := loadError(t, projectWithSettings(t, text))
+
+	testproject.AssertContains(t, message,
+		`unknown workers.pi.harness "pi": use claude-code`,
+		"workers.pi.person is missing",
+		"workers.pi.command is only for kind: program",
+		"workers.script: harness and person are only for kind: agent",
+		`unknown steps[0].kind "merge": use build, design, review, docs`)
+}
+
+// TestAScriptStepWithAKindIsRefused proves that a Step Kind belongs only to an agent Step.
+func TestAScriptStepWithAKindIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withOneStep, "  - name: build\n", "  - name: build\n    kind: build\n", 1)))
+
+	if message != ".orka/settings.yaml: steps[0].kind is only for a Step whose Worker is an agent" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAnAgentStepWithNoKindIsRefused proves that an agent always knows which prompt it gets.
+func TestAnAgentStepWithNoKindIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withAgent, "    kind: build\n", "", 1)))
+
+	if message != ".orka/settings.yaml: steps[0].kind is missing: use build, design, review, docs" {
+		t.Fatalf("message = %q", message)
+	}
 }
