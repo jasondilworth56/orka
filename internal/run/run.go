@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -29,6 +30,9 @@ const (
 	OutcomeDone   Outcome = "done"
 	OutcomeFailed Outcome = "failed"
 )
+
+// Outcomes are the Outcomes that ParseOutcome accepts, in the order that a person sees them.
+var Outcomes = []Outcome{OutcomeDone, OutcomeFailed}
 
 // Run is one time that a Worker does a Step on a Task.
 type Run struct {
@@ -124,8 +128,7 @@ func ParseState(text string) (State, error) {
 
 // ParseOutcome reads an Outcome from its written name.
 func ParseOutcome(text string) (Outcome, error) {
-	switch outcome := Outcome(text); outcome {
-	case OutcomeDone, OutcomeFailed:
+	if outcome := Outcome(text); slices.Contains(Outcomes, outcome) {
 		return outcome, nil
 	}
 	return "", fmt.Errorf("unknown outcome %q: use done or failed", text)

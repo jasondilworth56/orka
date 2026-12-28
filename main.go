@@ -90,7 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	events := make(chan event.Event)
 	shown := make(chan struct{})
 	go func() {
-		show(events, press, stdout, stderr, *plain)
+		show(events, press, tui.People{HumanStep: loaded.HumanStep, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
 		close(shown)
 	}()
 	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka}
@@ -101,13 +101,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // show draws the board on a terminal, and prints plain lines when plain is set or stdout is not a terminal.
 // If the board fails, orka stops and prints the rest of the Events as plain lines.
-func show(events <-chan event.Event, press func(), stdout, stderr io.Writer, plain bool) {
+func show(events <-chan event.Event, press func(), people tui.People, stdout, stderr io.Writer, plain bool) {
 	file, isFile := stdout.(*os.File)
 	if plain || !isFile || !term.IsTerminal(file.Fd()) {
 		printer.Print(stdout, events)
 		return
 	}
-	if err := tui.Run(events, press, stdout); err != nil {
+	if err := tui.Run(events, press, people, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "orka: the board failed, so orka stops: "+safetext.Escape(err.Error()))
 		press()
 		printer.Print(stdout, events)
