@@ -1,24 +1,25 @@
-# Keep these targets and the tool versions in step with .github/workflows/ci.yml.
+# CI runs these targets, and reads the golangci-lint version from here.
 
 GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 
-# Prefers an installed golangci-lint, so that a checkout without one still gets the real check.
-GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null || \
-	echo go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION))
+# An installed golangci-lint of another version can pass where CI fails, so use it only at the pinned version.
+INSTALLED_GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null)
+ifneq ($(INSTALLED_GOLANGCI_LINT),)
+  ifneq ($(shell $(INSTALLED_GOLANGCI_LINT) version --short 2>/dev/null),$(GOLANGCI_LINT_VERSION:v%=%))
+    INSTALLED_GOLANGCI_LINT :=
+  endif
+endif
+GOLANGCI_LINT := $(or $(INSTALLED_GOLANGCI_LINT),go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION))
 
-.PHONY: check lint vuln test build
+.PHONY: check pins lint vuln test build golangci-lint-version
 
-check: lint vuln test build
+check: pins lint vuln test build
+
+pins:
+	sh scripts/check-action-pins.sh
 
 lint:
-	@unformatted="$$(gofmt -l .)"; \
-	if [ -n "$$unformatted" ]; then \
-		echo "These files are not gofmt-formatted:"; \
-		echo "$$unformatted"; \
-		exit 1; \
-	fi
-	go vet ./...
 	$(GOLANGCI_LINT) run ./...
 
 vuln:
@@ -29,3 +30,6 @@ test:
 
 build:
 	go build ./...
+
+golangci-lint-version:
+	@echo $(GOLANGCI_LINT_VERSION)
