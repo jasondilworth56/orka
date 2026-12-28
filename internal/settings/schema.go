@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 
 	"go.yaml.in/yaml/v3"
 
@@ -49,9 +50,14 @@ func Schema(project Settings) []byte {
 		"repo": pattern("owner/name of the GitHub repo. Only for kind: github. If it is empty, orka reads git remote origin.", RepoPattern.String()),
 	})
 	settings := object("The Project Settings of orka.", []string{"version", "source"}, map[string]any{
-		"version":     map[string]any{"description": "The settings format.", "const": FormatVersion},
-		"interval":    text("The time between two passes of the loop, such as 30s or 2m. The minimum is " + MinInterval.String() + "."),
-		"debug":       boolean("true to write a log file of the output of each Run."),
+		"version":  map[string]any{"description": "The settings format.", "const": FormatVersion},
+		"interval": text("The time between two passes of the loop, such as 30s or 2m. The minimum is " + MinInterval.String() + "."),
+		"debug":    boolean("true to write a log file of the output of each Run."),
+		"max_agent_runs": map[string]any{
+			"description": "The maximum of agent Runs at the same time. Human Runs do not count. The default is " + strconv.Itoa(DefaultMaxAgentRuns) + ".",
+			"type":        "integer",
+			"minimum":     1,
+		},
 		"source":      source,
 		"base_branch": pattern("The Base Branch. If it is empty, orka uses the default branch of the repo.", branchName.String()),
 		"workers": map[string]any{

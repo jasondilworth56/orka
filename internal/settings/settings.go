@@ -29,6 +29,8 @@ const (
 	DefaultInterval = 30 * time.Second
 	// MinInterval stops a typo such as 30ms from making orka read the Source without a pause.
 	MinInterval = 5 * time.Second
+	// DefaultMaxAgentRuns is one, because every Run works in the project folder until each Run gets its own worktree.
+	DefaultMaxAgentRuns = 1
 )
 
 // A Worker or Step name becomes part of a Run ID and a file name, so it follows the Task ID rule.
@@ -51,12 +53,22 @@ type Settings struct {
 	IntervalText string        `yaml:"interval"`
 	Interval     time.Duration `yaml:"-"`
 	// Debug makes orka write a log file of each Run's output.
-	Debug  bool   `yaml:"debug"`
-	Source Source `yaml:"source"`
+	Debug bool `yaml:"debug"`
+	// MaxAgentRuns is the maximum of agent Runs at the same time. If it is nil, AgentRunMaximum gives the default.
+	MaxAgentRuns *int   `yaml:"max_agent_runs"`
+	Source       Source `yaml:"source"`
 	// BaseBranch is the Base Branch. If it is empty, orka uses the repo's default branch.
 	BaseBranch string            `yaml:"base_branch"`
 	Workers    map[string]Worker `yaml:"workers"`
 	Steps      []Step            `yaml:"steps"`
+}
+
+// AgentRunMaximum gives the maximum of agent Runs at the same time, or DefaultMaxAgentRuns if the settings give none.
+func (loaded Settings) AgentRunMaximum() int {
+	if loaded.MaxAgentRuns == nil {
+		return DefaultMaxAgentRuns
+	}
+	return *loaded.MaxAgentRuns
 }
 
 // Worker is one named Worker: a program that runs a shell command, an agent in a Harness, or a human.
@@ -236,6 +248,9 @@ func check(loaded *Settings) []error {
 	var problems []error
 	problems = append(problems, checkSource(loaded.Source)...)
 	problems = append(problems, readInterval(loaded)...)
+	if loaded.MaxAgentRuns != nil && *loaded.MaxAgentRuns < 1 {
+		problems = append(problems, fmt.Errorf("max_agent_runs %d is less than 1: use 1 or more", *loaded.MaxAgentRuns))
+	}
 	if loaded.BaseBranch != "" {
 		if err := CheckBranchName(loaded.BaseBranch); err != nil {
 			problems = append(problems, fmt.Errorf("base_branch: %w", err))

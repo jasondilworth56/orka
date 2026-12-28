@@ -20,9 +20,6 @@ import (
 // MaxOpenRuns stops a pushed branch with many Ready Tasks from starting a process for each one at once.
 const MaxOpenRuns = 4
 
-// MaxOpenAgentRuns is one, because every Run works in the project folder until each Run gets its own worktree.
-const MaxOpenAgentRuns = 1
-
 // MaxAloneTime is how long an agent with no person can work before orka ends its Run.
 // Such an agent can wait for ever on a permission prompt that nobody sees.
 const MaxAloneTime = 2 * time.Hour
@@ -156,6 +153,20 @@ func sortedIDs(previous, current map[string]task.Task) []string {
 	}
 	slices.SortFunc(ids, task.CompareIDs)
 	return ids
+}
+
+// startedFirst returns the Task IDs of a map with the In Progress Tasks first, so that started work gets a free place
+// before a Ready Task. Inside each group, the IDs stay in order.
+func startedFirst(tasks map[string]task.Task) []string {
+	var started, others []string
+	for _, id := range sortedTaskIDs(tasks) {
+		if tasks[id].State == task.InProgress {
+			started = append(started, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	return append(started, others...)
 }
 
 // sortedTaskIDs returns the Task IDs of a map in order.
