@@ -38,6 +38,8 @@ type Config struct {
 	// Claude and Orka are the full paths of claude and of this orka, for agent Runs.
 	Claude string
 	Orka   string
+	// BaseBranch is the Base Branch, which each agent Run starts from.
+	BaseBranch string
 }
 
 // looper holds what one call of Run keeps while it runs.

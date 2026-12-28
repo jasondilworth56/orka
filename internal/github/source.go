@@ -97,6 +97,7 @@ type Source struct {
 	repo          string
 	projectFolder string
 	login         string
+	defaultBranch string
 	started       time.Time
 
 	pages        map[string]page
@@ -117,8 +118,15 @@ func Open(projectFolder, repo string, client Client) (*Source, error) {
 		pages: map[string]page{}, issues: map[int]issue{}, comments: map[int64]comment{}, fullReads: map[int]time.Time{}, lastOpenRuns: map[string]bool{},
 		missing: map[string]bool{}, access: map[string]bool{},
 	}
-	if _, err := client.Do("GET", "repos/"+repo, nil, ""); err != nil {
+	repoReply, err := client.Do("GET", "repos/"+repo, nil, "")
+	if err != nil {
 		return nil, fmt.Errorf("cannot reach the GitHub repo %s: %w", repo, err)
+	}
+	var repoFields struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if json.Unmarshal(repoReply.Body, &repoFields) == nil {
+		githubSource.defaultBranch = repoFields.DefaultBranch
 	}
 	reply, err := client.Do("GET", "user", nil, "")
 	if err != nil {
@@ -132,6 +140,11 @@ func Open(projectFolder, repo string, client Client) (*Source, error) {
 	}
 	githubSource.login = user.Login
 	return githubSource, nil
+}
+
+// DefaultBranch gives the repo's default branch, as GitHub gave it when orka opened the Source.
+func (githubSource *Source) DefaultBranch() string {
+	return githubSource.defaultBranch
 }
 
 // list reads every page of a list. With cache, a page that gives 304 comes from the cache with its Next link, because a

@@ -23,6 +23,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safetext"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/tui"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
@@ -74,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return refuse(stderr, fmt.Errorf("git tracks %s: run git rm -r --cached %s and add it to .gitignore", private, private))
 		}
 	}
-	agents, err := checkAgents(projectFolder, loaded)
+	agents, err := checkAgents(projectFolder, loaded, taskSource)
 	if err != nil {
 		return refuse(stderr, err)
 	}
@@ -93,7 +94,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		show(events, press, stdout, stderr, *plain)
 		close(shown)
 	}()
-	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka}
+	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base}
 	loop.Run(ctx, taskSource, config, events)
 	<-shown
 	return 0
@@ -119,11 +120,12 @@ type agentSetup struct {
 	prompts prompt.Prompts
 	claude  string
 	orka    string
+	base    string
 }
 
 // checkAgents is the part of the start-up check for agent Steps: rex reaches its server, claude is installed,
 // and every prompt override can be used. A project with no agent Step needs none of them.
-func checkAgents(projectFolder string, loaded settings.Settings) (agentSetup, error) {
+func checkAgents(projectFolder string, loaded settings.Settings, opened source.Source) (agentSetup, error) {
 	kinds := loaded.AgentKinds()
 	if len(kinds) == 0 {
 		return agentSetup{}, nil
@@ -138,8 +140,12 @@ func checkAgents(projectFolder string, loaded settings.Settings) (agentSetup, er
 	if err != nil {
 		problems = append(problems, fmt.Errorf("cannot find the path of this orka: %w", err))
 	}
+	base, err := baseBranch(projectFolder, loaded, opened)
+	if err != nil {
+		problems = append(problems, err)
+	}
 	prompts, promptProblems := prompt.Load(projectFolder, kinds)
-	setup.prompts, setup.claude, setup.orka = prompts, claude, orka
+	setup.prompts, setup.claude, setup.orka, setup.base = prompts, claude, orka, base
 	return setup, errors.Join(append(problems, promptProblems...)...)
 }
 

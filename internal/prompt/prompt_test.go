@@ -136,3 +136,13 @@ func TestControlCharactersFromTheTaskAreRemoved(t *testing.T) {
 		t.Fatalf("prompt = %q", built)
 	}
 }
+
+// TestThePromptSaysWhereToStartAndLeavesStyleToTheRules proves that orka names the Base Branch and gives no commit style of its own.
+func TestThePromptSaysWhereToStartAndLeavesStyleToTheRules(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", BaseBranch: "staging"})
+
+	testproject.AssertContains(t, built, "## Where to start", "If this work needs a new branch, fetch staging and make the new branch from it.", "Follow your own rules and the repository's rules")
+	if strings.Contains(built, "commit your work") {
+		t.Fatalf("the prompt says how to commit: %q", built)
+	}
+}

@@ -512,3 +512,12 @@ func TestAnAPIBaseWithoutHTTPSIsRefused(t *testing.T) {
 		t.Fatalf("NewClient = %v", err)
 	}
 }
+
+// TestTheSourceKnowsTheReposDefaultBranch proves where a GitHub Source finds the default Base Branch.
+func TestTheSourceKnowsTheReposDefaultBranch(t *testing.T) {
+	_, opened := openFake(t)
+
+	if opened.DefaultBranch() != "main" {
+		t.Fatalf("DefaultBranch = %q", opened.DefaultBranch())
+	}
+}
