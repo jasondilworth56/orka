@@ -123,6 +123,18 @@ func TestAReadyTaskGoesThroughOneStepToDoneWithAScriptWorker(t *testing.T) {
 	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/build-1.md"), "version: 1\n", "state: done\n", "outcome: done\n", "All good.\n")
 }
 
+// TestAReadyTaskGoesThroughTwoStepsInOrderToDone proves that a Step that needs another starts after it, from start to end.
+func TestAReadyTaskGoesThroughTwoStepsInOrderToDone(t *testing.T) {
+	settingsText := settingsWithCommand(reportCommand(`--outcome done --summary "All good."`), "") +
+		"  - name: check\n    worker: script\n    needs: [build]\n"
+	orka := start(t, project(t, settingsText, map[string]string{"fix.md": "---\ntitle: Fix it\n---\n"}))
+
+	orka.waitForLine(t, "Run ended: fix/build-1 (Done: done) All good.")
+	orka.waitForLine(t, "Run started: fix/check-1 (check by script)")
+	orka.waitForLine(t, "Run ended: fix/check-1 (Done: done) All good.")
+	orka.waitForLine(t, "Task changed: fix (Done) Fix it")
+}
+
 // TestARunWithNoReportFailsAndItsTaskIsNotDone proves acceptance criterion 5.
 func TestARunWithNoReportFailsAndItsTaskIsNotDone(t *testing.T) {
 	orka := start(t, project(t, settingsWithCommand("exit 2", ""), map[string]string{"fix.md": "---\ntitle: Fix it\n---\n"}))
