@@ -1,0 +1,124 @@
+package prompt_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/testproject"
+)
+
+var fixLogin = task.Task{ID: "fix-login", Title: "Fix the login"}
+
+// writeOverride writes .orka/prompts/<kind>.md in the project.
+func writeOverride(t *testing.T, project, kind, content string) {
+	t.Helper()
+	folder := filepath.Join(project, ".orka", "prompts")
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, kind+".md"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// build loads the prompts of the project for the build kind and builds one prompt.
+func build(t *testing.T, project string, input prompt.Input) string {
+	t.Helper()
+	prompts, problems := prompt.Load(project, []string{"build"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	built, err := prompts.Build(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return built
+}
+
+// TestThePromptHoldsTheKindTheTaskAndTheReportCommands proves what an agent with a person gets.
+func TestThePromptHoldsTheKindTheTaskAndTheReportCommands(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Body: "The body.", Person: true, Orka: "/bin/orka"})
+
+	testproject.AssertContains(t, built,
+		"You do the build Step",
+		"Task ID: fix-login\nTitle: Fix the login\n\nThe body.\n",
+		`/bin/orka report --outcome done --summary`,
+		`/bin/orka report --outcome failed --summary`,
+		`/bin/orka question ask --text`,
+		`/bin/orka question answer --text`)
+}
+
+// TestAnAgentWithNoPersonIsToldNotToAsk proves decision 6a in the prompt.
+func TestAnAgentWithNoPersonIsToldNotToAsk(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"})
+
+	if strings.Contains(built, "question ask") || !strings.Contains(built, "You work alone.") {
+		t.Fatalf("prompt = %q", built)
+	}
+}
+
+// TestAnOverrideReplacesTheDefaultPrompt proves ADR 0018.
+func TestAnOverrideReplacesTheDefaultPrompt(t *testing.T) {
+	project := t.TempDir()
+	writeOverride(t, project, "build", "Use the house style.\n")
+
+	built := build(t, project, prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"})
+
+	if !strings.HasPrefix(built, "Use the house style.\n\n## The Task") {
+		t.Fatalf("prompt = %q", built)
+	}
+}
+
+// TestAnOverrideIsReadOnlyWhenOrkaStarts proves that a later change to the file cannot reach an agent unchecked.
+func TestAnOverrideIsReadOnlyWhenOrkaStarts(t *testing.T) {
+	project := t.TempDir()
+	writeOverride(t, project, "build", "First.\n")
+	prompts, problems := prompt.Load(project, []string{"build"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	writeOverride(t, project, "build", "Second.\n")
+
+	built, err := prompts.Build(prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"})
+
+	if err != nil || !strings.HasPrefix(built, "First.") {
+		t.Fatalf("prompt = %q, %v", built, err)
+	}
+}
+
+// TestAnOverrideThatOrkaCannotUseIsRefused proves the start-up check of ADR 0018.
+func TestAnOverrideThatOrkaCannotUseIsRefused(t *testing.T) {
+	cases := map[string]func(project string){
+		"empty":     func(project string) { writeOverride(t, project, "build", "  \n") },
+		"not UTF-8": func(project string) { writeOverride(t, project, "build", "\xff\xfe") },
+		"symlink": func(project string) {
+			writeOverride(t, project, "review", "x")
+			if err := os.Symlink("review.md", filepath.Join(project, ".orka", "prompts", "build.md")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, makeOverride := range cases {
+		project := t.TempDir()
+		makeOverride(project)
+
+		if _, problems := prompt.Load(project, []string{"build"}); len(problems) != 1 {
+			t.Errorf("%s: problems = %v", name, problems)
+		}
+	}
+}
+
+// TestControlCharactersFromTheTaskAreRemoved proves that a Task cannot send escape sequences to the person's terminal.
+func TestControlCharactersFromTheTaskAreRemoved(t *testing.T) {
+	hostile := task.Task{ID: "fix-login", Title: "a\x1b]52;c;eA==\x07b"}
+
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: hostile, Body: "line\u009bone\n\tindented\x00", Orka: "orka"})
+
+	if strings.ContainsAny(built, "\x1b\x07\x00\u009b") || !strings.Contains(built, "Title: a]52;c;eA==b") || !strings.Contains(built, "lineone\n\tindented") {
+		t.Fatalf("prompt = %q", built)
+	}
+}
