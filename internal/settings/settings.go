@@ -81,6 +81,8 @@ type Step struct {
 	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one.
 	Kind   string `yaml:"kind"`
 	Worker string `yaml:"worker"`
+	// Needs names the Steps that must be Done before this Step starts.
+	Needs []string `yaml:"needs"`
 }
 
 // StepWorker gives the Worker of the named Step, from the settings and not from a Run Record, which an agent can edit.
@@ -364,13 +366,15 @@ func checkWorker(name string, worker Worker) []error {
 // checkSteps checks each Step and that it names a Worker that exists.
 func checkSteps(steps []Step, workers map[string]Worker) []error {
 	var problems []error
-	if len(steps) > 1 {
-		problems = append(problems, fmt.Errorf("steps has %d Steps: this orka runs only one Step", len(steps)))
-	}
+	names := map[string]bool{}
 	for index, step := range steps {
 		if !nameRule.MatchString(step.Name) {
 			problems = append(problems, fmt.Errorf("steps[%d].name %q: %s", index, step.Name, nameRuleText))
 		}
+		if names[step.Name] {
+			problems = append(problems, fmt.Errorf("steps[%d].name %q is the name of an earlier Step", index, step.Name))
+		}
+		names[step.Name] = true
 		if step.Worker == "" {
 			problems = append(problems, fmt.Errorf("steps[%d].worker is missing: name a Worker from workers", index))
 			continue
@@ -382,5 +386,59 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 		}
 		problems = append(problems, checkStepKind(index, step, worker)...)
 	}
+	for index, step := range steps {
+		for _, need := range step.Needs {
+			if !names[need] {
+				problems = append(problems, fmt.Errorf("steps[%d].needs %q is not a Step", index, need))
+			}
+		}
+	}
+	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
+		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
+	}
 	return problems
+}
+
+// findNeedsLoop gives the names of the Steps in a loop of needs, with the first name again at the end, or nil if there is none.
+func findNeedsLoop(steps []Step) []string {
+	needsOf := make(map[string][]string, len(steps))
+	for _, step := range steps {
+		needsOf[step.Name] = step.Needs
+	}
+	finished := map[string]bool{}
+	var path []string
+	var visit func(name string) []string
+	visit = func(name string) []string {
+		if start := slices.Index(path, name); start >= 0 {
+			return append(slices.Clone(path[start:]), name)
+		}
+		if finished[name] {
+			return nil
+		}
+		path = append(path, name)
+		for _, need := range needsOf[name] {
+			if found := visit(need); found != nil {
+				return found
+			}
+		}
+		path = path[:len(path)-1]
+		finished[name] = true
+		return nil
+	}
+	for _, step := range steps {
+		if found := visit(step.Name); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// FirstStep gives the first Step in the settings that needs no other Step.
+func (loaded Settings) FirstStep() (Step, bool) {
+	for _, step := range loaded.Steps {
+		if len(step.Needs) == 0 {
+			return step, true
+		}
+	}
+	return Step{}, false
 }

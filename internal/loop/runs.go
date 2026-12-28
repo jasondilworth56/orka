@@ -24,6 +24,7 @@ var errAlreadyEnded = errors.New("the Run has already ended")
 const noRunMessage = "is In Progress, but has no Run: set its state to ready to start one"
 
 // settle gives an In Progress Task the result of its latest Run, once that Run has ended.
+// If that Run is Done and another Step is still to do, the Task stays In Progress for startRuns.
 func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []event.Event {
 	memory := &loop.memory
 	if settled.State != task.InProgress {
@@ -47,7 +48,10 @@ func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []e
 	}
 
 	state, reason := task.NotDone, "failed"
-	if latest.State == run.Done && latest.Outcome == run.OutcomeDone {
+	if isDoneWithDone(latest) {
+		if _, more := nextStep(loop.config.Settings.Steps, runs); more {
+			return nil
+		}
 		state, reason = task.Done, ""
 	}
 	err := loop.taskSource.SetTaskState(settled, state, reason)
@@ -76,12 +80,17 @@ func (loop *looper) taskMoved(moved task.Task, state task.State, reason string, 
 func latestRun(runs []run.Run) (run.Run, bool) {
 	var latest run.Run
 	for index, candidate := range runs {
-		if index == 0 || candidate.Started.After(latest.Started) ||
-			(candidate.Started.Equal(latest.Started) && runNumber(candidate) > runNumber(latest)) {
+		if index == 0 || isLater(candidate, latest) {
 			latest = candidate
 		}
 	}
 	return latest, len(runs) > 0
+}
+
+// isLater reports whether candidate started after other, or at the same time with a higher number.
+func isLater(candidate, other run.Run) bool {
+	return candidate.Started.After(other.Started) ||
+		(candidate.Started.Equal(other.Started) && runNumber(candidate) > runNumber(other))
 }
 
 // runNumber gives the number in a Run ID, or 0 if the ID breaks the rule.
@@ -90,31 +99,30 @@ func runNumber(numbered run.Run) int {
 	return number
 }
 
-// startRuns starts a Run of the one Step for each Ready Task that has no open Run, up to MaxOpenRuns.
+// startRuns starts the next Run of each Task that has no open Run, up to MaxOpenAgentRuns for agents and MaxOpenRuns
+// for programs. Human Runs have no maximum.
 func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
-	if len(loop.config.Settings.Steps) == 0 {
-		return nil
-	}
-	agentStep := loop.config.Settings.IsAgent(loop.config.Settings.Steps[0].Worker)
-	limit := MaxOpenRuns
-	if agentStep {
-		limit = MaxOpenAgentRuns
-	}
-	open := loop.openRuns(runsByTask, agentStep)
-
+	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
 	var changes []event.Event
 	for _, id := range sortedTaskIDs(current) {
 		candidate := current[id]
-		if open >= limit {
-			break
-		}
-		if candidate.State != task.Ready || blocked[id] || hasOpenRun(runsByTask[id]) || loop.startFailedBefore(candidate) {
+		if blocked[id] {
 			continue
 		}
-		started, startChanges := loop.startRun(candidate, now)
+		step, found := loop.stepToStart(candidate, runsByTask[id])
+		if !found || loop.startFailedBefore(candidate) {
+			continue
+		}
+		human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
+		if (agent && openAgents >= MaxOpenAgentRuns) || (!agent && !human && openPrograms >= MaxOpenRuns) {
+			continue
+		}
+		started, startChanges := loop.startRun(candidate, step, now)
 		changes = append(changes, startChanges...)
-		if started {
-			open++
+		if started && agent {
+			openAgents++
+		} else if started && !human {
+			openPrograms++
 		}
 	}
 	return changes
@@ -162,8 +170,7 @@ func hasOpenRun(runs []run.Run) bool {
 
 // startRun writes the Run Record, moves the Task to In Progress and starts the process, in that order.
 // If a step after the Run Record fails, the Run is Failed at once, so it does not stay Running with no process.
-func (loop *looper) startRun(ready task.Task, now time.Time) (bool, []event.Event) {
-	step := loop.config.Settings.Steps[0]
+func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time) (bool, []event.Event) {
 	state := run.Running
 	if loop.config.Settings.HumanStep(step.Name) {
 		state = run.Waiting
@@ -184,7 +191,11 @@ func (loop *looper) startRun(ready task.Task, now time.Time) (bool, []event.Even
 	}
 	loop.memory.runs[created.ID] = created
 
-	changes := []event.Event{loop.taskMoved(ready, task.InProgress, "", now), {Time: now, Kind: event.RunStarted, Run: created}}
+	var changes []event.Event
+	if ready.State != task.InProgress {
+		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
+	}
+	changes = append(changes, event.Event{Time: now, Kind: event.RunStarted, Run: created})
 	return true, append(changes, loop.saveHandles(now)...)
 }
 
@@ -206,8 +217,10 @@ func (loop *looper) saveHandles(now time.Time) []event.Event {
 // startWorker moves the Task to In Progress and starts its Worker: an agent in a tab, or a program.
 // For a Human Worker it starts nothing and returns no Handle.
 func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
-	if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
-		return nil, err
+	if ready.State != task.InProgress {
+		if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
+			return nil, err
+		}
 	}
 	if loop.config.Settings.HumanStep(step.Name) {
 		return nil, nil
