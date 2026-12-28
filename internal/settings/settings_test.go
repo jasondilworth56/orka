@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/testproject"
@@ -172,4 +173,87 @@ func TestEveryStartUpErrorIsGivenAtOnce(t *testing.T) {
 	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: github\nextra: true\n"))
 
 	testproject.AssertContains(t, message, `unknown key "extra"`, `unknown source.kind "github"`)
+}
+
+const withOneStep = "version: 1\nsource:\n  kind: markdown\nworkers:\n  script:\n    kind: program\n    command: ./do.sh\nsteps:\n  - name: build\n    worker: script\n"
+
+// TestAWorkerAndAStepLoad proves the settings shape of a project with one Step.
+func TestAWorkerAndAStepLoad(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOneStep))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Workers["script"].Command != "./do.sh" || len(loaded.Steps) != 1 || loaded.Steps[0] != (settings.Step{Name: "build", Worker: "script"}) {
+		t.Fatalf("Load = %+v", loaded)
+	}
+}
+
+// TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone proves the default interval.
+func TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOneStep))
+
+	if err != nil || loaded.Interval != 30*time.Second {
+		t.Fatalf("Interval = %v, %v", loaded.Interval, err)
+	}
+}
+
+// TestTheIntervalIsReadAsADuration proves that the settings can change the interval.
+func TestTheIntervalIsReadAsADuration(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\ninterval: 2m\nsource:\n  kind: markdown\n"))
+
+	if err != nil || loaded.Interval != 2*time.Minute {
+		t.Fatalf("Interval = %v, %v", loaded.Interval, err)
+	}
+}
+
+// TestAnIntervalWithNoUnitIsRefusedInOrkasWords proves that a bare number gets a clear message.
+func TestAnIntervalWithNoUnitIsRefusedInOrkasWords(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\ninterval: 30\nsource:\n  kind: markdown\n"))
+
+	if message != `.orka/settings.yaml: interval "30" is not a duration: use a number and a unit, such as 30s or 2m` {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAnIntervalBelowTheMinimumIsRefused proves that a typo such as 30ms cannot make orka read the Source without a pause.
+func TestAnIntervalBelowTheMinimumIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\ninterval: 30ms\nsource:\n  kind: markdown\n"))
+
+	if message != ".orka/settings.yaml: interval 30ms is shorter than the minimum: use 5s or more" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAStepThatNamesAWorkerThatDoesNotExistIsRefused proves the rule of ADR 0015.
+func TestAStepThatNamesAWorkerThatDoesNotExistIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withOneStep, "worker: script", "worker: scrpit", 1)))
+
+	if message != `.orka/settings.yaml: steps[0].worker "scrpit" is not in workers` {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestNoStepsIsValid proves that a project with no Steps still starts, and only lists its Tasks.
+func TestNoStepsIsValid(t *testing.T) {
+	if _, err := settings.Load(projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestEveryWorkerAndStepProblemIsNamedAtOnce proves that the start-up check reports all of them, not the first only.
+func TestEveryWorkerAndStepProblemIsNamedAtOnce(t *testing.T) {
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  Bad_Name:\n    kind: human\n" +
+		"steps:\n  - name: ../x\n  - name: build\n    worker: nobody\n"
+
+	message := loadError(t, projectWithSettings(t, text))
+
+	testproject.AssertContains(t, message,
+		`worker name "Bad_Name"`,
+		`unknown workers.Bad_Name.kind "human": use program`,
+		"workers.Bad_Name.command is missing",
+		"steps has 2 Steps: this orka runs only one Step",
+		`steps[0].name "../x"`,
+		"steps[0].worker is missing",
+		`steps[1].worker "nobody" is not in workers`)
 }
