@@ -10,7 +10,7 @@ orka reads Tasks from a Source and gives each Step of each Task to a Worker. The
 
 ## Rules
 
-Jason's global rules apply. On his machines they are in `~/.claude/CLAUDE.md`. These rules matter most in this repo:
+Jason's global rules apply. On his machines they are in `~/.claude/CLAUDE.md`. If they and this file disagree, the global rules win. These rules matter most in this repo:
 
 - Write prose in Simplified Technical English, with British spelling.
 - Give variables descriptive names. `varnamelen` checks this.
@@ -24,10 +24,11 @@ Jason's global rules apply. On his machines they are in `~/.claude/CLAUDE.md`. T
 
 | Command | What it does |
 |---|---|
-| `make lint` | Checks `gofmt`, runs `go vet` and runs `golangci-lint`. |
+| `make pins` | Checks that every third-party action in `.github/workflows` is pinned to a commit SHA. |
+| `make lint` | Runs `golangci-lint`, which also checks `gofmt` and runs `go vet`. |
 | `make vuln` | Runs `govulncheck`. |
 | `make test` | Runs `go test ./...`. |
 | `make build` | Runs `go build ./...`. |
 | `make check` | Runs all of the above. |
 
-Run `make check` before every push. CI runs the same steps.
+Run `make check` before every push. CI runs the same targets on each pull request.
