@@ -4,6 +4,7 @@ package event
 import (
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/task"
 )
 
@@ -16,16 +17,25 @@ const (
 	TaskGone        Kind = "task gone"
 	TaskFileNotRead Kind = "task file not read"
 	SourceNotRead   Kind = "source not read"
+
+	RunStarted       Kind = "run started"
+	RunEnded         Kind = "run ended"
+	RunRecordNotRead Kind = "run record not read"
+	SourceNotWritten Kind = "source not written"
+	// TaskHasNoRun is for an In Progress Task that has no Run, so nothing will move it.
+	TaskHasNoRun Kind = "task has no run"
 )
 
 // Event is a report from the loop that something changed.
 type Event struct {
 	Time time.Time
 	Kind Kind
-	// Task is the Task that changed. It is empty for TaskFileNotRead and SourceNotRead.
+	// Task is the Task that changed, for the Task Kinds.
 	Task task.Task
-	// Ref is the place in the Source for TaskFileNotRead, such as a file path.
+	// Run is the Run that started or ended, for RunStarted and RunEnded.
+	Run run.Run
+	// Ref is the place in the Source that the Message is about, such as a file path or a Task ID.
 	Ref string
-	// Message is the reason for TaskFileNotRead and SourceNotRead.
+	// Message is the reason for the Kinds that report a problem.
 	Message string
 }

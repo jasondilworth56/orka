@@ -215,7 +215,7 @@ func TestAMissingTasksFolderIsRefused(t *testing.T) {
 
 // TestArgumentsAreRefused proves that orka does not ignore a command that it does not know yet.
 func TestArgumentsAreRefused(t *testing.T) {
-	if message := refusal(t, project(t, validSettings, nil), "report"); !strings.Contains(message, "no arguments") {
+	if message := refusal(t, project(t, validSettings, nil), "status"); !strings.Contains(message, "no arguments") {
 		t.Fatalf("stderr = %q", message)
 	}
 }
