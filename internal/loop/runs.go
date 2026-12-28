@@ -13,6 +13,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
@@ -102,7 +103,7 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 	open := loop.openRuns(runsByTask, agentStep)
 
 	var changes []event.Event
-	for _, id := range slices.Sorted(maps.Keys(current)) {
+	for _, id := range sortedTaskIDs(current) {
 		candidate := current[id]
 		if open >= limit {
 			break
@@ -280,8 +281,9 @@ func (loop *looper) endTab(id, failure string) string {
 
 // failOrRemember marks the Run Failed, or keeps the failure to write it on a later pass if the write fails now.
 func (loop *looper) failOrRemember(id, failure string, now time.Time) []event.Event {
-	changes := loop.failRun(id, failure, now)
-	if len(changes) == 1 && changes[0].Kind == event.SourceNotWritten {
+	changes, err := loop.failRun(id, failure, now)
+	// A Run Record that is gone can never be written, so orka does not try it again.
+	if err != nil && !errors.Is(err, source.ErrRunGone) {
 		if loop.unwrittenFailures == nil {
 			loop.unwrittenFailures = map[string]string{}
 		}
@@ -299,6 +301,45 @@ func (loop *looper) writeUnwrittenFailures(now time.Time) []event.Event {
 		changes = append(changes, loop.failOrRemember(id, failure, now)...)
 	}
 	return changes
+}
+
+// failRunsWithNoWorker fails each open Run whose process or tab this copy does not hold, such as a Run whose Run Record
+// GitHub made although orka got no reply. Only one copy runs for a Source (ADR 0006), so no other copy holds it.
+func (loop *looper) failRunsWithNoWorker(runsByTask map[string][]run.Run, now time.Time) []event.Event {
+	var changes []event.Event
+	for _, id := range sortedRunIDs(runsByTask) {
+		checked := findRun(runsByTask, id)
+		_, held := loop.processes[id]
+		_, retried := loop.unwrittenFailures[id]
+		if held || retried || checked.State.Ended() {
+			continue
+		}
+		changes = append(changes, loop.failOrRemember(id, "orka has no process or tab for this Run", now)...)
+	}
+	return changes
+}
+
+// sortedRunIDs gives the ID of every Run, in order.
+func sortedRunIDs(runsByTask map[string][]run.Run) []string {
+	var ids []string
+	for _, runs := range runsByTask {
+		for _, each := range runs {
+			ids = append(ids, each.ID)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// findRun gives the Run with the ID.
+func findRun(runsByTask map[string][]run.Run, id string) run.Run {
+	taskID, _, _, _ := run.ParseID(id)
+	for _, each := range runsByTask[taskID] {
+		if each.ID == id {
+			return each
+		}
+	}
+	return run.Run{}
 }
 
 // closeEndedTabs closes the tab of each agent Run that has ended, such as after its report.
@@ -325,7 +366,7 @@ func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Tim
 
 // failRun marks an open Run with no Outcome as Failed, and returns its RunEnded Event.
 // It writes nothing if a report or another writer ended the Run first.
-func (loop *looper) failRun(id, failure string, now time.Time) []event.Event {
+func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, error) {
 	var failed run.Run
 	err := loop.taskSource.UpdateRun(id, func(changed *run.Run) error {
 		if changed.State.Ended() || changed.Outcome != "" {
@@ -337,15 +378,15 @@ func (loop *looper) failRun(id, failure string, now time.Time) []event.Event {
 	})
 	switch {
 	case errors.Is(err, errAlreadyEnded):
-		return nil
+		return nil, nil
 	case err != nil:
-		return []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: fmt.Sprintf("cannot mark Run %s Failed: %v", id, err)}}
+		return []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: fmt.Sprintf("cannot mark Run %s Failed: %v", id, err)}}, err
 	}
 	if known, ok := loop.memory.runs[id]; ok {
 		known.State = run.Failed
 		loop.memory.runs[id] = known
 	}
-	return []event.Event{{Time: now, Kind: event.RunEnded, Run: failed}}
+	return []event.Event{{Time: now, Kind: event.RunEnded, Run: failed}}, nil
 }
 
 // endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left open, once it can read what it needs.
@@ -384,7 +425,7 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		}
 		pid := pids[left.ID]
 		if pid == 0 && !hasTab {
-			ended := loop.failRun(left.ID, "orka stopped before the process started", now)
+			ended, _ := loop.failRun(left.ID, "orka stopped before the process started", now)
 			changes = append(changes, ended...)
 			if owner, known := byID[left.TaskID]; len(ended) == 1 && ended[0].Kind == event.RunEnded && known && owner.State == task.InProgress {
 				changes = append(changes, loop.backToReady(owner, now)...)

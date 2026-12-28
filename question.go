@@ -7,10 +7,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/jasondilworth56/orka/internal/markdown"
 	orkarun "github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safetext"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/source"
 )
 
 // These limits keep a Run Record well under the 1 MiB that orka reads, whatever an agent asks.
@@ -53,19 +53,15 @@ func question(args []string, stdout, stderr io.Writer) int {
 	if err := checkQuestion(*text, options); err != nil {
 		return refuse(stderr, err)
 	}
-	projectFolder, err := reportProject()
-	if err != nil {
-		return refuse(stderr, err)
-	}
-	markdownSource, err := markdown.Open(projectFolder)
+	_, loaded, opened, err := commandSource()
 	if err != nil {
 		return refuse(stderr, err)
 	}
 
 	if asking {
-		err = ask(projectFolder, markdownSource, runID, orkarun.Question{Text: *text, Options: options, Asked: time.Now()})
+		err = ask(loaded, opened, runID, orkarun.Question{Text: *text, Options: options, Asked: time.Now()})
 	} else {
-		err = answer(markdownSource, runID, *text)
+		err = answer(opened, runID, *text)
 	}
 	if err != nil {
 		return refuse(stderr, err)
@@ -96,12 +92,8 @@ func checkQuestion(text string, options []string) error {
 
 // ask records a Question and sets the Run to Waiting. It reads from the Project Settings whether a person joins the Worker,
 // because the Run Record is in the Source, where the agent itself can write.
-func ask(projectFolder string, markdownSource *markdown.Source, runID string, asked orkarun.Question) error {
-	loaded, err := settings.Load(projectFolder)
-	if err != nil {
-		return err
-	}
-	return markdownSource.UpdateRun(runID, func(changed *orkarun.Run) error {
+func ask(loaded settings.Settings, opened source.Source, runID string, asked orkarun.Question) error {
+	return opened.UpdateRun(runID, func(changed *orkarun.Run) error {
 		stepWorker, _ := loaded.StepWorker(changed.Step)
 		switch {
 		case !stepWorker.HasPerson():
@@ -120,8 +112,8 @@ func ask(projectFolder string, markdownSource *markdown.Source, runID string, as
 }
 
 // answer records the answer to the open Question and sets the Run back to Running.
-func answer(markdownSource *markdown.Source, runID, text string) error {
-	return markdownSource.UpdateRun(runID, func(changed *orkarun.Run) error {
+func answer(opened source.Source, runID, text string) error {
+	return opened.UpdateRun(runID, func(changed *orkarun.Run) error {
 		if changed.State != orkarun.Waiting || !changed.HasOpenQuestion() {
 			return fmt.Errorf("the Run %s has no open Question: ask one first with orka question ask", changed.ID)
 		}

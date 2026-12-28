@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jasondilworth56/orka/internal/markdown"
 	// main has its own run function.
 	orkarun "github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safetext"
@@ -53,15 +52,11 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	projectFolder, err := reportProject()
+	_, _, opened, err := commandSource()
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	markdownSource, err := markdown.Open(projectFolder)
-	if err != nil {
-		return refuse(stderr, err)
-	}
-	err = markdownSource.UpdateRun(runID, func(changed *orkarun.Run) error {
+	err = opened.UpdateRun(runID, func(changed *orkarun.Run) error {
 		if changed.State == orkarun.Waiting {
 			return fmt.Errorf("the Run %s waits for the answer to its Question: record the answer first with orka question answer", changed.ID)
 		}
@@ -140,8 +135,8 @@ func resolveRun(runFlag string) (string, error) {
 	return "", errors.New("no Run: give --run, or run the command from the Worker, where ORKA_RUN is set")
 }
 
-// reportProject gives ORKA_PROJECT, so a command that changed folder still finds its project, or else the current folder.
-func reportProject() (string, error) {
+// commandProject gives ORKA_PROJECT, so a command that changed folder still finds its project, or else the current folder.
+func commandProject() (string, error) {
 	if projectFolder := os.Getenv(worker.ProjectVariable); projectFolder != "" {
 		return projectFolder, nil
 	}
