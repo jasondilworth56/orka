@@ -243,14 +243,14 @@ func TestNoStepsIsValid(t *testing.T) {
 
 // TestEveryWorkerAndStepProblemIsNamedAtOnce proves that the start-up check reports all of them, not the first only.
 func TestEveryWorkerAndStepProblemIsNamedAtOnce(t *testing.T) {
-	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  Bad_Name:\n    kind: human\n  no-command:\n    kind: program\n" +
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  Bad_Name:\n    kind: robot\n  no-command:\n    kind: program\n" +
 		"steps:\n  - name: ../x\n  - name: build\n    worker: nobody\n"
 
 	message := loadError(t, projectWithSettings(t, text))
 
 	testproject.AssertContains(t, message,
 		`worker name "Bad_Name"`,
-		`unknown workers.Bad_Name.kind "human": use program`,
+		`unknown workers.Bad_Name.kind "robot": use program, agent or human`,
 		"workers.no-command.command is missing",
 		"steps has 2 Steps: this orka runs only one Step",
 		`steps[0].name "../x"`,
@@ -287,6 +287,29 @@ func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
 		"workers.pi.command is only for kind: program",
 		"workers.script: harness and person are only for kind: agent",
 		`unknown steps[0].kind "merge": use build, design, review, docs`)
+}
+
+const withHuman = "version: 1\nsource:\n  kind: markdown\nworkers:\n  human:\n    kind: human\nsteps:\n  - name: merge\n    worker: human\n"
+
+// TestAHumanWorkerAndItsStepLoad proves the settings shape of a Step that a person does alone.
+func TestAHumanWorkerAndItsStepLoad(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withHuman))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.HumanStep("merge") || len(loaded.AgentKinds()) != 0 {
+		t.Fatalf("Load = %+v", loaded)
+	}
+}
+
+// TestAHumanWorkerWithACommandHarnessOrPersonIsRefused proves that orka starts nothing for a Human Worker.
+func TestAHumanWorkerWithACommandHarnessOrPersonIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withHuman, "    kind: human\n", "    kind: human\n    command: x\n", 1)))
+
+	if message != ".orka/settings.yaml: workers.human: a human Worker takes no command, harness or person" {
+		t.Fatalf("message = %q", message)
+	}
 }
 
 // TestAScriptStepWithAKindIsRefused proves that a Step Kind belongs only to an agent Step.

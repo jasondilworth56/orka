@@ -174,10 +174,10 @@ func TestARunRecordFromANewerOrkaSaysToUpgrade(t *testing.T) {
 	testproject.AssertContains(t, taskErrors[0].Error(), ".tasks/.runs/fix/build-1.md", "this Run Record was written by a newer orka (version 2): upgrade orka")
 }
 
-// TestARunRecordInAStateThatThisOrkaCannotMoveIsNotRead proves that queued and waiting Runs cannot sit open for ever.
+// TestARunRecordInAStateThatThisOrkaCannotMoveIsNotRead proves that queued Runs cannot sit open for ever.
 func TestARunRecordInAStateThatThisOrkaCannotMoveIsNotRead(t *testing.T) {
 	markdownSource, project := openSource(t)
-	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: script\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: script\nstate: queued\nstarted: 2026-12-28T10:00:00Z\n---\n")
 
 	_, taskErrors := listRuns(t, markdownSource)
 
@@ -340,9 +340,7 @@ func TestQuestionsComeBackFromTheRunRecordAsTheyWereWritten(t *testing.T) {
 func TestARunRecordWhoseStateAndQuestionsDisagreeIsNotRead(t *testing.T) {
 	head := "---\nversion: 1\nworker: claude\nstarted: 2026-12-28T10:00:00Z\n"
 	open := "questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n"
-	answered := "questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n    answer: a\n    answered: 2026-12-28T10:02:00Z\n"
 	for name, record := range map[string]string{
-		"waiting with no open Question":    head + "state: waiting\n" + answered + "---\n",
 		"running with an open Question":    head + "state: running\n" + open + "---\n",
 		"an open Question before the last": head + "state: waiting\n" + open + "  - text: Next?\n    asked: 2026-12-28T10:03:00Z\n---\n",
 	} {

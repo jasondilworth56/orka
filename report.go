@@ -23,7 +23,7 @@ const (
 	maxLinkLength = 2 << 10
 )
 
-// report ends one Run: orka report --run <id> --outcome done|failed [--summary <text>] [--link <url>]...
+// report ends one Run, of a Worker or of a person: orka report --run <id> --outcome done|failed [--summary <text>] [--link <url>]...
 // The Worker's command finds its Run in ORKA_RUN and the project in ORKA_PROJECT, so it can leave out --run and run from any folder.
 // It reads only the Run Record and takes no lock file, so it works while the loop runs and when it does not.
 func report(args []string, stdout, stderr io.Writer) int {
@@ -52,16 +52,18 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	_, _, opened, err := commandSource()
+	_, loaded, opened, err := commandSource()
 	if err != nil {
 		return refuse(stderr, err)
 	}
 	err = opened.UpdateRun(runID, func(changed *orkarun.Run) error {
-		if changed.State == orkarun.Waiting {
+		humanWaits := changed.State == orkarun.Waiting && loaded.HumanStep(changed.Step)
+		switch {
+		case humanWaits:
+		case changed.State == orkarun.Waiting:
 			return fmt.Errorf("the Run %s waits for the answer to its Question: record the answer first with orka question answer", changed.ID)
-		}
-		if changed.State != orkarun.Running {
-			return fmt.Errorf("the Run %s has already ended (%s): orka report ends only a Running Run", changed.ID, changed.State)
+		case changed.State != orkarun.Running:
+			return fmt.Errorf("the Run %s has already ended (%s): orka report ends only a Running Run or a waiting human Run", changed.ID, changed.State)
 		}
 		changed.State, changed.Outcome, changed.Summary, changed.Links, changed.Ended = orkarun.Done, reported.Outcome, reported.Summary, reported.Links, time.Now()
 		return nil

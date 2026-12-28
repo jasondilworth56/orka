@@ -57,7 +57,7 @@ type Settings struct {
 	Steps   []Step            `yaml:"steps"`
 }
 
-// Worker is one named Worker: a program that runs a shell command, or an agent in a Harness.
+// Worker is one named Worker: a program that runs a shell command, an agent in a Harness, or a human.
 type Worker struct {
 	Kind string `yaml:"kind"`
 	// Command is for a program Worker only.
@@ -106,6 +106,13 @@ func (loaded Settings) AgentKinds() []string {
 // IsAgent reports whether the named Worker is an agent.
 func (loaded Settings) IsAgent(workerName string) bool {
 	return loaded.Workers[workerName].Kind == "agent"
+}
+
+// HumanStep reports whether the Worker of the named Step is a Human Worker, for whom orka starts nothing.
+// It reads the settings and not a Run Record, which anyone with access to the Source can edit.
+func (loaded Settings) HumanStep(stepName string) bool {
+	stepWorker, _ := loaded.StepWorker(stepName)
+	return stepWorker.Kind == "human"
 }
 
 // Source names the kind of Source that holds the project's Tasks.
@@ -320,10 +327,14 @@ func checkWorker(name string, worker Worker) []error {
 		if worker.Command != "" {
 			problems = append(problems, fmt.Errorf("workers.%s.command is only for kind: program", name))
 		}
+	case "human":
+		if worker.Command != "" || worker.Harness != "" || worker.Person != nil {
+			problems = append(problems, fmt.Errorf("workers.%s: a human Worker takes no command, harness or person", name))
+		}
 	case "":
-		problems = append(problems, fmt.Errorf("workers.%s.kind is missing: use program or agent", name))
+		problems = append(problems, fmt.Errorf("workers.%s.kind is missing: use program, agent or human", name))
 	default:
-		problems = append(problems, fmt.Errorf("unknown workers.%s.kind %q: use program or agent", name, worker.Kind))
+		problems = append(problems, fmt.Errorf("unknown workers.%s.kind %q: use program, agent or human", name, worker.Kind))
 	}
 	return problems
 }
