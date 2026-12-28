@@ -36,6 +36,11 @@ linters:
     generated: lax
     presets:
       - std-error-handling
+    rules:
+      # Tests make their own files in t.TempDir() and run git on them.
+      - path: _test\.go
+        linters:
+          - gosec
 
 issues:
   max-issues-per-linter: 0
