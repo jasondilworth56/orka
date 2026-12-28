@@ -1,0 +1,55 @@
+// Package printer draws Events as plain lines.
+package printer
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/safetext"
+)
+
+// Print writes one line for each Event until the channel closes.
+func Print(writer io.Writer, events <-chan event.Event) {
+	for received := range events {
+		_, _ = fmt.Fprintln(writer, Line(received))
+	}
+}
+
+// Line gives the one line for an Event. Text from the Source goes through safetext, so it cannot control the terminal.
+func Line(received event.Event) string {
+	prefix := received.Time.Format("15:04:05") + " " + label(received.Kind) + ": "
+	if received.Ref != "" {
+		prefix += safetext.Escape(received.Ref) + ": "
+	}
+	if received.Message != "" {
+		return prefix + oneLine(received.Message)
+	}
+
+	shown := received.Task
+	state := shown.State.String()
+	if shown.NotDoneReason != "" {
+		state += ": " + shown.NotDoneReason
+	}
+	line := prefix + safetext.Escape(shown.ID) + " (" + safetext.Escape(state) + ")"
+	if shown.Title != "" {
+		line += " " + safetext.Escape(shown.Title)
+	}
+	return line
+}
+
+// label gives the Event Kind with a capital first letter.
+func label(kind event.Kind) string {
+	text := string(kind)
+	return strings.ToUpper(text[:1]) + text[1:]
+}
+
+// oneLine escapes each line of a message and joins them, so joined errors stay on one line.
+func oneLine(message string) string {
+	parts := strings.Split(message, "\n")
+	for index, part := range parts {
+		parts[index] = safetext.Escape(part)
+	}
+	return strings.Join(parts, " | ")
+}

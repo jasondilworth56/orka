@@ -1,0 +1,175 @@
+package settings_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/testproject"
+)
+
+// projectWithSettings makes a project folder whose .orka/settings.yaml holds the given text.
+func projectWithSettings(t *testing.T, text string) string {
+	t.Helper()
+	project := t.TempDir()
+	testproject.WriteSettings(t, project, text)
+	return project
+}
+
+// loadError loads the settings of the project and fails the test if they load with no error.
+func loadError(t *testing.T, project string) string {
+	t.Helper()
+	_, err := settings.Load(project)
+	if err == nil {
+		t.Fatal("Load gave no error")
+	}
+	return err.Error()
+}
+
+// TestValidSettingsLoadWithAMarkdownSource proves the smallest settings file that orka accepts.
+func TestValidSettingsLoadWithAMarkdownSource(t *testing.T) {
+	project := projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n")
+
+	loaded, err := settings.Load(project)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Version != 1 || loaded.Source.Kind != "markdown" {
+		t.Fatalf("Load = %+v", loaded)
+	}
+}
+
+// TestAMissingSettingsFileSaysWhereOrkaLooked proves the message when a folder has no Project Settings.
+func TestAMissingSettingsFileSaysWhereOrkaLooked(t *testing.T) {
+	message := loadError(t, t.TempDir())
+
+	if message != ".orka/settings.yaml: not found" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestADocumentMarkerAloneIsEmpty proves that a file with only --- gets the empty-file message.
+func TestADocumentMarkerAloneIsEmpty(t *testing.T) {
+	testproject.AssertContains(t, loadError(t, projectWithSettings(t, "---\n")), "empty", "version: 1")
+}
+
+// TestAnOrkaFolderThatIsASymlinkIsRefused proves that orka reads Project Settings only from a real folder.
+func TestAnOrkaFolderThatIsASymlinkIsRefused(t *testing.T) {
+	elsewhere := projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n")
+	project := t.TempDir()
+	if err := os.Symlink(filepath.Join(elsewhere, ".orka"), filepath.Join(project, ".orka")); err != nil {
+		t.Fatal(err)
+	}
+
+	testproject.AssertContains(t, loadError(t, project), ".orka", "symlink")
+}
+
+// TestASettingsFileThatIsASymlinkIsRefused proves that a settings file cannot point at a file outside the project.
+func TestASettingsFileThatIsASymlinkIsRefused(t *testing.T) {
+	elsewhere := projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n")
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".orka"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, ".orka", "settings.yaml"), filepath.Join(project, ".orka", "settings.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	testproject.AssertContains(t, loadError(t, project), ".orka/settings.yaml", "symlink")
+}
+
+// TestAnEmptySettingsFileSaysToAddTheVersion proves the message for a file with only comments.
+func TestAnEmptySettingsFileSaysToAddTheVersion(t *testing.T) {
+	testproject.AssertContains(t, loadError(t, projectWithSettings(t, "# nothing yet\n")), "empty", "version: 1")
+}
+
+// TestAMissingVersionIsRefused proves that orka does not guess the format of settings with no version.
+func TestAMissingVersionIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "source:\n  kind: markdown\n"))
+
+	testproject.AssertContains(t, message, "no version", "version: 1")
+}
+
+// TestANewerVersionSaysToUpgradeOrka proves the message for settings from a newer orka.
+func TestANewerVersionSaysToUpgradeOrka(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 2\nsource:\n  kind: markdown\n"))
+
+	testproject.AssertContains(t, message, "line 1", "version 2", "upgrade orka")
+}
+
+// TestAVersionThatIsNotAWholeNumberIsRefused proves that 1.5, "1" and ~ are not read as version 1.
+func TestAVersionThatIsNotAWholeNumberIsRefused(t *testing.T) {
+	for _, version := range []string{"1.5", `"1"`, "~", "[1]"} {
+		message := loadError(t, projectWithSettings(t, "version: "+version+"\nsource:\n  kind: markdown\n"))
+
+		testproject.AssertContains(t, message, "line 1", "version must be a whole number")
+	}
+}
+
+// TestAVersionErrorStopsBeforeTheRestIsRead proves that a bad version is the only error that orka gives.
+func TestAVersionErrorStopsBeforeTheRestIsRead(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 2\nsource:\n  kind: github\nextra: true\n"))
+
+	if strings.Contains(message, "github") || strings.Contains(message, "extra") {
+		t.Fatalf("message %q reads past the version", message)
+	}
+}
+
+// TestASecondYAMLDocumentIsRefused proves that settings after a --- line are not ignored.
+func TestASecondYAMLDocumentIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n---\nsource:\n  kind: github\n"))
+
+	testproject.AssertContains(t, message, "second YAML document")
+}
+
+// TestSettingsThatAreNotAMapAreRefused proves the message for a list or a plain value at the top.
+func TestSettingsThatAreNotAMapAreRefused(t *testing.T) {
+	testproject.AssertContains(t, loadError(t, projectWithSettings(t, "- version: 1\n")), "must be a map")
+}
+
+// TestEachUnknownKeyIsNamedWithItsLine proves that the start-up check lists every typo, not only the first.
+func TestEachUnknownKeyIsNamedWithItsLine(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n  folder: tasks\nintervall: 5\n"))
+
+	testproject.AssertContains(t, message, `line 4: unknown key "folder"`, `line 5: unknown key "intervall"`)
+}
+
+// TestAMissingSourceKindIsAnError proves that the start-up check needs a Source.
+func TestAMissingSourceKindIsAnError(t *testing.T) {
+	testproject.AssertContains(t, loadError(t, projectWithSettings(t, "version: 1\n")), "source.kind is missing", "markdown")
+}
+
+// TestAnUnknownSourceKindIsAnError proves that the start-up check names the Source kinds that orka knows.
+func TestAnUnknownSourceKindIsAnError(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: github\n"))
+
+	testproject.AssertContains(t, message, `unknown source.kind "github"`, "markdown")
+}
+
+// TestADecodeErrorGivesNoFalseCheckError proves that a duplicate key does not also report a missing Source.
+func TestADecodeErrorGivesNoFalseCheckError(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nversion: 2\nsource:\n  kind: markdown\n"))
+
+	if strings.Contains(message, "source.kind") {
+		t.Fatalf("message %q holds a false error", message)
+	}
+}
+
+// TestATypeErrorGivesNoFalseCheckError proves that a Source written as a plain value does not also report it missing.
+func TestATypeErrorGivesNoFalseCheckError(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource: markdown\n"))
+
+	if strings.Contains(message, "source.kind") {
+		t.Fatalf("message %q holds a false error", message)
+	}
+}
+
+// TestEveryStartUpErrorIsGivenAtOnce proves that one Load names an unknown key and a bad Source together.
+func TestEveryStartUpErrorIsGivenAtOnce(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: github\nextra: true\n"))
+
+	testproject.AssertContains(t, message, `unknown key "extra"`, `unknown source.kind "github"`)
+}
