@@ -31,6 +31,11 @@ func Schema() []byte {
 		"name":   pattern("The name of the Step.", nameRule.String()),
 		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it.", prompt.Kinds),
 		"worker": text("The name of a Worker from workers."),
+		"needs": map[string]any{
+			"description": "The names of the Steps that must be Done before this Step starts. A Step that needs no Step starts first.",
+			"type":        "array",
+			"items":       text("The name of a Step from steps."),
+		},
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
 		"kind": enum("The kind of Source.", SourceKinds),
