@@ -89,8 +89,10 @@ func runNumber(numbered run.Run) int {
 
 // startRuns starts a Run for each Step that a Task can start now, up to the maximum of agent Runs in the settings for
 // agents and MaxOpenRuns for programs. Human Runs have no maximum. In Progress Tasks come before Ready Tasks.
+// A Task has one agent Run open at a time, because each agent Run checks out the one Task Branch.
 func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
+	agentBusy := loop.tasksWithAnAgent(runsByTask)
 	maxAgents := loop.config.Settings.AgentRunMaximum()
 	var changes []event.Event
 	for _, id := range startedFirst(current) {
@@ -103,7 +105,7 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 		}
 		for _, step := range loop.stepsToStart(candidate, runsByTask[id]) {
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
-			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
+			if (agent && (openAgents >= maxAgents || agentBusy[id])) || (!agent && !human && openPrograms >= MaxOpenRuns) {
 				continue
 			}
 			started, startChanges := loop.startRun(candidate, step, now)
@@ -114,6 +116,7 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 			candidate.State = task.InProgress
 			if agent {
 				openAgents++
+				agentBusy[id] = true
 			} else if !human {
 				openPrograms++
 			}
@@ -140,6 +143,26 @@ func (loop *looper) openRuns(runsByTask map[string][]run.Run, agents bool) int {
 		}
 	}
 	return max(records, live)
+}
+
+// tasksWithAnAgent gives each Task that has an open agent Run or a live tab. A Worker can report and then go on
+// working, so its tab still holds the Task Branch.
+func (loop *looper) tasksWithAnAgent(runsByTask map[string][]run.Run) map[string]bool {
+	busy := map[string]bool{}
+	for id, runs := range runsByTask {
+		for _, checked := range runs {
+			if !checked.State.Ended() && !loop.config.Settings.HumanStep(checked.Step) && loop.config.Settings.IsAgent(checked.Worker) {
+				busy[id] = true
+			}
+		}
+	}
+	for id, handle := range loop.processes {
+		if _, isTab := handle.(*worker.Tab); isTab {
+			taskID, _, _, _ := run.ParseID(id)
+			busy[taskID] = true
+		}
+	}
+	return busy
 }
 
 // startFailedBefore reports whether a Run of this Task failed to start while the Task looked exactly as it does now.

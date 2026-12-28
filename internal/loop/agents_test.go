@@ -341,3 +341,25 @@ func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
 		t.Fatalf("ended = %+v", ended.Run)
 	}
 }
+
+// TestATaskHasOneAgentRunOpenAtATime proves that two parallel agent Steps of one Task take turns on the Task Branch.
+func TestATaskHasOneAgentRunOpenAtATime(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	loaded, maximum := withAgent(true), 2
+	loaded.MaxAgentRuns = &maximum
+	loaded.Steps = []settings.Step{{Name: "build", Kind: "build", Worker: "claude"}, {Name: "docs", Kind: "build", Worker: "claude"}}
+	markdownSource, events := runningAgents(t, project, loaded, "sleep 30")
+
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a second agent Run of the Task started: %+v", received.Run)
+		}
+	}
+	reportDone(t, markdownSource, first.Run.ID)
+
+	if second := waitFor(t, events, event.RunStarted, anyEvent); second.Run.ID != "fix/docs-1" {
+		t.Fatalf("second = %+v", second.Run)
+	}
+}
