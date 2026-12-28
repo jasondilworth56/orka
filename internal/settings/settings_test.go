@@ -112,16 +112,16 @@ func TestAVersionThatIsNotAWholeNumberIsRefused(t *testing.T) {
 
 // TestAVersionErrorStopsBeforeTheRestIsRead proves that a bad version is the only error that orka gives.
 func TestAVersionErrorStopsBeforeTheRestIsRead(t *testing.T) {
-	message := loadError(t, projectWithSettings(t, "version: 2\nsource:\n  kind: github\nextra: true\n"))
+	message := loadError(t, projectWithSettings(t, "version: 2\nsource:\n  kind: onedev\nextra: true\n"))
 
-	if strings.Contains(message, "github") || strings.Contains(message, "extra") {
+	if strings.Contains(message, "onedev") || strings.Contains(message, "extra") {
 		t.Fatalf("message %q reads past the version", message)
 	}
 }
 
 // TestASecondYAMLDocumentIsRefused proves that settings after a --- line are not ignored.
 func TestASecondYAMLDocumentIsRefused(t *testing.T) {
-	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n---\nsource:\n  kind: github\n"))
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n---\nsource:\n  kind: onedev\n"))
 
 	testproject.AssertContains(t, message, "second YAML document")
 }
@@ -145,9 +145,9 @@ func TestAMissingSourceKindIsAnError(t *testing.T) {
 
 // TestAnUnknownSourceKindIsAnError proves that the start-up check names the Source kinds that orka knows.
 func TestAnUnknownSourceKindIsAnError(t *testing.T) {
-	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: github\n"))
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: onedev\n"))
 
-	testproject.AssertContains(t, message, `unknown source.kind "github"`, "markdown")
+	testproject.AssertContains(t, message, `unknown source.kind "onedev"`, "markdown")
 }
 
 // TestADecodeErrorGivesNoFalseCheckError proves that a duplicate key does not also report a missing Source.
@@ -170,9 +170,9 @@ func TestATypeErrorGivesNoFalseCheckError(t *testing.T) {
 
 // TestEveryStartUpErrorIsGivenAtOnce proves that one Load names an unknown key and a bad Source together.
 func TestEveryStartUpErrorIsGivenAtOnce(t *testing.T) {
-	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: github\nextra: true\n"))
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: onedev\nextra: true\n"))
 
-	testproject.AssertContains(t, message, `unknown key "extra"`, `unknown source.kind "github"`)
+	testproject.AssertContains(t, message, `unknown key "extra"`, `unknown source.kind "onedev"`)
 }
 
 const withOneStep = "version: 1\nsource:\n  kind: markdown\nworkers:\n  script:\n    kind: program\n    command: ./do.sh\nsteps:\n  - name: build\n    worker: script\n"
@@ -303,6 +303,34 @@ func TestAnAgentStepWithNoKindIsRefused(t *testing.T) {
 	message := loadError(t, projectWithSettings(t, strings.Replace(withAgent, "    kind: build\n", "", 1)))
 
 	if message != ".orka/settings.yaml: steps[0].kind is missing: use build, design, review, docs" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAGitHubSourceLoadsWithOrWithoutARepo proves the settings of a GitHub Source.
+func TestAGitHubSourceLoadsWithOrWithoutARepo(t *testing.T) {
+	for _, text := range []string{"version: 1\nsource:\n  kind: github\n", "version: 1\nsource:\n  kind: github\n  repo: jasondilworth56/orka\n"} {
+		if _, err := settings.Load(projectWithSettings(t, text)); err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}
+
+// TestARepoThatIsNotOwnerAndNameIsRefused proves that the repo cannot send orka's token to another API path.
+func TestARepoThatIsNotOwnerAndNameIsRefused(t *testing.T) {
+	for _, repo := range []string{"a/b/../../user", "a", "a/b/c", "a/..", "a/.", "a b/c", "a/b?x", "-/x/y"} {
+		message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: github\n  repo: '"+repo+"'\n"))
+		if !strings.Contains(message, "is not a GitHub repo") {
+			t.Errorf("%q: message = %q", repo, message)
+		}
+	}
+}
+
+// TestARepoOnAMarkdownSourceIsRefused proves that repo belongs only to a GitHub Source.
+func TestARepoOnAMarkdownSourceIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n  repo: a/b\n"))
+
+	if message != ".orka/settings.yaml: source.repo is only for kind: github" {
 		t.Fatalf("message = %q", message)
 	}
 }
