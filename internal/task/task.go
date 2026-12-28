@@ -3,6 +3,10 @@ package task
 
 import "fmt"
 
+// IDPattern is the rule for a Task ID, and for every name that goes into a Run ID or a file name.
+// A Task ID becomes part of a git branch name later, so it must not start with a hyphen.
+const IDPattern = `[a-z0-9][a-z0-9-]{0,63}`
+
 // State is a Task State, stored as the name that a Task file holds.
 type State string
 
@@ -19,6 +23,9 @@ type Task struct {
 	Title         string
 	State         State
 	NotDoneReason string
+	// Marker changes each time the Source changes the Task, even when no field above changes.
+	// orka writes a Task only if its Marker is still the one that orka read.
+	Marker string
 }
 
 // ParseState reads a Task State from its written name. An empty name is Ready.

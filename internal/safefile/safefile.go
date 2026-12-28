@@ -5,11 +5,13 @@
 package safefile
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"syscall"
@@ -17,6 +19,9 @@ import (
 
 // ErrNotFound is in the chain of an error for a file or folder that does not exist.
 var ErrNotFound = errors.New("not found")
+
+// ErrChanged says that someone changed a file after orka read it, so orka did not write over their change.
+var ErrChanged = errors.New("changed after orka read it, so orka did not write it")
 
 var errSymlink = errors.New("is a symlink, or changed while orka opened it; orka uses only regular files and folders")
 
@@ -48,29 +53,162 @@ func Open(projectFolder, relativePath string, flag int, perm fs.FileMode) (*os.F
 	return file, nil
 }
 
+// Stamp is what WriteAtomic compares to see that nobody changed a file since ReadStamped read it.
+type Stamp struct {
+	info fs.FileInfo
+}
+
+// Marker gives a text that changes when the file is replaced, or when its size or time changes.
+func (stamp Stamp) Marker() string {
+	if stamp.info == nil {
+		return ""
+	}
+	inode := uint64(0)
+	if system, ok := stamp.info.Sys().(*syscall.Stat_t); ok {
+		inode = system.Ino
+	}
+	return fmt.Sprintf("%d:%d:%d", inode, stamp.info.Size(), stamp.info.ModTime().UnixNano())
+}
+
 // ReadRegular reads relativePath in projectFolder if it is a regular file of at most limit bytes.
 func ReadRegular(projectFolder, relativePath string, limit int64) ([]byte, error) {
+	content, _, err := ReadStamped(projectFolder, relativePath, limit)
+	return content, err
+}
+
+// ReadStamped reads a regular file as ReadRegular does, and also returns its Stamp for WriteAtomic.
+func ReadStamped(projectFolder, relativePath string, limit int64) ([]byte, Stamp, error) {
 	file, err := Open(projectFolder, relativePath, os.O_RDONLY, 0)
 	if err != nil {
-		return nil, err
+		return nil, Stamp{}, err
 	}
 	defer file.Close()
 
 	info, err := file.Stat()
 	if err != nil {
-		return nil, describe(err)
+		return nil, Stamp{}, describe(err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("is not a regular file")
+		return nil, Stamp{}, errors.New("is not a regular file")
 	}
 	content, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
-		return nil, describe(err)
+		return nil, Stamp{}, describe(err)
 	}
 	if int64(len(content)) > limit {
-		return nil, fmt.Errorf("is larger than %d bytes", limit)
+		return nil, Stamp{}, fmt.Errorf("is larger than %d bytes", limit)
 	}
-	return content, nil
+	return content, Stamp{info: info}, nil
+}
+
+// WriteAtomic writes content to relativePath in one step, so a reader sees the old file or the new one, never a part.
+// With an empty Stamp it writes at mode perm. With a Stamp from ReadStamped it keeps the file's mode,
+// and returns ErrChanged if the file is not the same file, or its size or time changed.
+func WriteAtomic(projectFolder, relativePath string, content []byte, perm fs.FileMode, before Stamp) error {
+	check := func(*os.Root) error { return nil }
+	if before.info != nil {
+		perm = before.info.Mode().Perm()
+		check = func(root *os.Root) error {
+			now, err := root.Lstat(relativePath)
+			if err != nil || !now.Mode().IsRegular() || !os.SameFile(before.info, now) ||
+				now.Size() != before.info.Size() || !now.ModTime().Equal(before.info.ModTime()) {
+				return ErrChanged
+			}
+			return nil
+		}
+	}
+	return writeByRename(projectFolder, relativePath, content, perm, check)
+}
+
+// CreateNew writes content to relativePath only if nothing has that name yet.
+// It returns an error in the chain of fs.ErrExist if something has.
+func CreateNew(projectFolder, relativePath string, content []byte, perm fs.FileMode) error {
+	if err := CheckRealFolder(projectFolder, path.Dir(relativePath)); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(projectFolder)
+	if err != nil {
+		return describeWrite(err)
+	}
+	defer root.Close()
+
+	file, err := root.OpenFile(relativePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("already exists: %w", fs.ErrExist)
+		}
+		return describeWrite(err)
+	}
+	if err := writeAll(file, content, perm); err != nil {
+		_ = root.Remove(relativePath)
+		return err
+	}
+	return nil
+}
+
+// MakeFolders makes relativePath and the folders above it, then checks that each one is a real folder.
+func MakeFolders(projectFolder, relativePath string) error {
+	root, err := os.OpenRoot(projectFolder)
+	if err != nil {
+		return describeWrite(err)
+	}
+	defer root.Close()
+
+	// MkdirAll follows a symlink in the path, so the checks after it find one that is there.
+	if err := root.MkdirAll(relativePath, 0o750); err != nil {
+		return describeWrite(err)
+	}
+	for folder := relativePath; folder != "." && folder != "/"; folder = path.Dir(folder) {
+		if err := CheckRealFolder(projectFolder, folder); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeByRename writes content to a new hidden file next to relativePath, runs check, then renames the file over relativePath.
+func writeByRename(projectFolder, relativePath string, content []byte, perm fs.FileMode, check func(*os.Root) error) error {
+	folder := path.Dir(relativePath)
+	if err := CheckRealFolder(projectFolder, folder); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(projectFolder)
+	if err != nil {
+		return describeWrite(err)
+	}
+	defer root.Close()
+
+	// Readers of orka's folders skip dot-files, so they never see a part-written file.
+	temporary := path.Join(folder, ".orka-write-"+rand.Text())
+	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return describeWrite(err)
+	}
+	if err := writeAll(file, content, perm); err != nil {
+		_ = root.Remove(temporary)
+		return err
+	}
+	if err := check(root); err != nil {
+		_ = root.Remove(temporary)
+		return err
+	}
+	if err := root.Rename(temporary, relativePath); err != nil {
+		_ = root.Remove(temporary)
+		return describeWrite(err)
+	}
+	return nil
+}
+
+// writeAll writes content, sets perm whatever the umask is, and closes the file.
+func writeAll(file *os.File, content []byte, perm fs.FileMode) error {
+	_, writeErr := file.Write(content)
+	chmodErr := file.Chmod(perm)
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, chmodErr, syncErr, closeErr); err != nil {
+		return describeWrite(err)
+	}
+	return nil
 }
 
 // ReadFolder lists relativePath in projectFolder, sorted by name, if it is a real folder.
@@ -102,8 +240,18 @@ func CheckRealFolder(projectFolder, relativePath string) error {
 	return err
 }
 
-// describe turns an OS error into a short message with no path.
+// describe turns an OS error from a read into a short message with no path.
 func describe(err error) error {
+	return describeAs("cannot read", err)
+}
+
+// describeWrite turns an OS error from a write into a short message with no path.
+func describeWrite(err error) error {
+	return describeAs("cannot write", err)
+}
+
+// describeAs turns an OS error into a short message with no path, after the words of the action.
+func describeAs(action string, err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNotFound
 	}
@@ -111,5 +259,9 @@ func describe(err error) error {
 	if errors.As(err, &pathError) {
 		err = pathError.Err
 	}
-	return fmt.Errorf("cannot read: %w", err)
+	var linkError *os.LinkError
+	if errors.As(err, &linkError) {
+		err = linkError.Err
+	}
+	return fmt.Errorf("%s: %w", action, err)
 }

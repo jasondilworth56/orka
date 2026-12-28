@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jasondilworth56/orka/internal/lock"
+	"github.com/jasondilworth56/orka/internal/testproject"
 )
 
 // projectWithOrkaFolder makes a project folder with an empty .orka folder.
@@ -156,11 +157,8 @@ func TestALockFileThatGitTracksIsRefused(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, ".orka", "lock"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q"}, {"add", ".orka/lock"}} {
-		if output, err := exec.Command("git", append([]string{"-C", project}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, output)
-		}
-	}
+	testproject.Git(t, project, "init", "-q")
+	testproject.Git(t, project, "add", ".orka/lock")
 
 	_, err := lock.Take(project)
 
@@ -172,9 +170,7 @@ func TestALockFileThatGitTracksIsRefused(t *testing.T) {
 // TestALockFileInAGitRepoThatDoesNotTrackItIsTaken proves that the git check passes for an ignored lock.
 func TestALockFileInAGitRepoThatDoesNotTrackItIsTaken(t *testing.T) {
 	project := projectWithOrkaFolder(t)
-	if output, err := exec.Command("git", "-C", project, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, output)
-	}
+	testproject.Git(t, project, "init", "-q")
 
 	take(t, project)
 }

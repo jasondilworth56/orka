@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/safefile"
 )
 
@@ -37,7 +37,7 @@ type Lock struct {
 // Take locks .orka/lock in projectFolder and writes this process's PID into it.
 // It returns a HeldError if another copy holds the lock.
 func Take(projectFolder string) (*Lock, error) {
-	if trackedByGit(projectFolder) {
+	if gittrack.Tracked(projectFolder, lockPath) {
 		return nil, fmt.Errorf("git tracks %s: run git rm --cached %s and add it to .gitignore", lockPath, lockPath)
 	}
 	// No O_TRUNC: a copy that fails to get the lock must not erase the PID of the copy that holds it.
@@ -61,14 +61,6 @@ func Take(projectFolder string) (*Lock, error) {
 // Release releases the lock. It keeps the file, because another copy could already have it open.
 func (lock *Lock) Release() error {
 	return lock.file.Close()
-}
-
-// trackedByGit reports whether git tracks the lock file. Without git, or outside a repo, it reports false.
-func trackedByGit(projectFolder string) bool {
-	// A pushed folder can look like a bare repo whose config runs a command, so turn both of those off.
-	command := exec.Command("git", "-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=", //nolint:gosec // Only the folder varies, and -C takes it as a path.
-		"-C", projectFolder, "ls-files", "--error-unmatch", "--", lockPath)
-	return command.Run() == nil
 }
 
 // readPID reads the PID of the copy that holds the lock, or 0 if the file holds no PID.
