@@ -31,7 +31,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run sends "orka report ..." to report, and otherwise starts orka in the current folder.
+// run sends each command, such as "orka report ...", to its function, and otherwise starts orka in the current folder.
 // It returns 0 after Ctrl-C or SIGTERM, and 1 if orka refuses to start.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "report" {
@@ -39,6 +39,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "question" {
 		return question(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "waiting" {
+		return waiting(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "task" {
 		return task(args[1:], stdout, stderr)

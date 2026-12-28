@@ -121,12 +121,12 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
-// so a live process or tab counts even when its Run has ended.
+// so a live process or tab counts even when its Run has ended. A human Run has no process, so it does not count.
 func (loop *looper) openRuns(runsByTask map[string][]run.Run, agents bool) int {
 	records := 0
 	for _, runs := range runsByTask {
 		for _, counted := range runs {
-			if !counted.State.Ended() && loop.config.Settings.IsAgent(counted.Worker) == agents {
+			if !counted.State.Ended() && !loop.config.Settings.HumanStep(counted.Step) && loop.config.Settings.IsAgent(counted.Worker) == agents {
 				records++
 			}
 		}
@@ -164,7 +164,11 @@ func hasOpenRun(runs []run.Run) bool {
 // If a step after the Run Record fails, the Run is Failed at once, so it does not stay Running with no process.
 func (loop *looper) startRun(ready task.Task, now time.Time) (bool, []event.Event) {
 	step := loop.config.Settings.Steps[0]
-	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: run.Running, Started: now})
+	state := run.Running
+	if loop.config.Settings.HumanStep(step.Name) {
+		state = run.Waiting
+	}
+	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: state, Started: now})
 	if err != nil {
 		loop.rememberStartFailed(ready)
 		return false, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
@@ -175,7 +179,9 @@ func (loop *looper) startRun(ready task.Task, now time.Time) (bool, []event.Even
 		worker.RemovePrompt(loop.config.ProjectFolder, created.ID)
 		return false, loop.failOrRemember(created.ID, "orka could not start the Run: "+err.Error(), now)
 	}
-	loop.processes[created.ID] = handle
+	if handle != nil {
+		loop.processes[created.ID] = handle
+	}
 	loop.memory.runs[created.ID] = created
 
 	changes := []event.Event{loop.taskMoved(ready, task.InProgress, "", now), {Time: now, Kind: event.RunStarted, Run: created}}
@@ -198,9 +204,13 @@ func (loop *looper) saveHandles(now time.Time) []event.Event {
 }
 
 // startWorker moves the Task to In Progress and starts its Worker: an agent in a tab, or a program.
+// For a Human Worker it starts nothing and returns no Handle.
 func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
 	if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
 		return nil, err
+	}
+	if loop.config.Settings.HumanStep(step.Name) {
+		return nil, nil
 	}
 	if loop.config.Settings.IsAgent(created.Worker) {
 		return loop.startAgent(ready, created, step)
@@ -305,13 +315,14 @@ func (loop *looper) writeUnwrittenFailures(now time.Time) []event.Event {
 
 // failRunsWithNoWorker fails each open Run whose process or tab this copy does not hold, such as a Run whose Run Record
 // GitHub made although orka got no reply. Only one copy runs for a Source (ADR 0006), so no other copy holds it.
+// A human Run never has a process or tab, so it stays open.
 func (loop *looper) failRunsWithNoWorker(runsByTask map[string][]run.Run, now time.Time) []event.Event {
 	var changes []event.Event
 	for _, id := range sortedRunIDs(runsByTask) {
 		checked := findRun(runsByTask, id)
 		_, held := loop.processes[id]
 		_, retried := loop.unwrittenFailures[id]
-		if held || retried || checked.State.Ended() {
+		if held || retried || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) {
 			continue
 		}
 		changes = append(changes, loop.failOrRemember(id, "orka has no process or tab for this Run", now)...)
@@ -391,7 +402,7 @@ func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, e
 
 // endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left open, once it can read what it needs.
 // A Run with no PID in the local PID file and no tab never started, so its Task goes back to Ready.
-// Any other Run's process group or tab is ended, and the Run is Failed.
+// Any other Run's process group or tab is ended, and the Run is Failed. A human Run goes on without orka, so it stays open.
 func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 	runs, _, runsErr := loop.taskSource.ListRuns()
 	tasks, _, tasksErr := loop.taskSource.ListTasks()
@@ -420,7 +431,7 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		if hasTab || left.State.Ended() {
 			worker.RemovePrompt(loop.config.ProjectFolder, left.ID)
 		}
-		if left.State.Ended() {
+		if left.State.Ended() || loop.config.Settings.HumanStep(left.Step) {
 			continue
 		}
 		pid := pids[left.ID]

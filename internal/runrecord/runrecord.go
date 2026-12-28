@@ -202,12 +202,10 @@ func readQuestions(decoded []questionFields) ([]run.Question, error) {
 	return questions, nil
 }
 
-// checkQuestionState refuses a Run whose state and open Question disagree, because no command could then move it.
+// checkQuestionState refuses a Running Run with an open Question, because no command could then move it.
+// A Waiting Run with no open Question is a human Run, which orka report ends.
 func checkQuestionState(checked run.Run) error {
-	switch {
-	case checked.State == run.Waiting && !checked.HasOpenQuestion():
-		return errors.New("the Run is waiting, but it has no open Question")
-	case checked.State == run.Running && checked.HasOpenQuestion():
+	if checked.State == run.Running && checked.HasOpenQuestion() {
 		return errors.New("the Run is running, but its last Question has no answer")
 	}
 	return nil

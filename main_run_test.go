@@ -213,7 +213,7 @@ func TestAReportOnARunThatHasEndedIsRefused(t *testing.T) {
 
 	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-1"}, "--outcome", "done")
 
-	if code != 1 || stderr != "orka: the Run fix/build-1 has already ended (Failed): orka report ends only a Running Run\n" {
+	if code != 1 || stderr != "orka: the Run fix/build-1 has already ended (Failed): orka report ends only a Running Run or a waiting human Run\n" {
 		t.Fatalf("report = %q, %d", stderr, code)
 	}
 }
