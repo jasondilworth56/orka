@@ -199,3 +199,75 @@ func TestAStepThatNeedsNothingAndFailedBeforeRunsAgainWhenTheTaskIsReadyAgain(t 
 		t.Fatalf("first = %s, second = %s", first.Run.ID, second.Run.ID)
 	}
 }
+
+// withTriage gives settings where build needs a triage Step. Each Worker sleeps until a report.
+func withTriage() settings.Settings {
+	return settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: "sleep 30"}},
+		Steps: []settings.Step{
+			{Name: "build", Worker: "script", Needs: []string{"triage"}},
+			{Name: "triage", Kind: "triage", Worker: "script"},
+		},
+	}
+}
+
+// notDoneBecause matches the TaskChanged Event that makes the Task Not Done with the reason.
+func notDoneBecause(id, reason string) func(event.Event) bool {
+	return func(received event.Event) bool {
+		return received.Task.ID == id && received.Task.State == task.NotDone && received.Task.NotDoneReason == reason
+	}
+}
+
+// TestANewTaskStartsWithItsTriageRun proves that triage comes first, wherever it is in the settings.
+func TestANewTaskStartsWithItsTriageRun(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	_, events, _ := runningWith(t, project, withTriage())
+
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if first.Run.ID != "fix/triage-1" {
+		t.Fatalf("the first Run is %s", first.Run.ID)
+	}
+}
+
+// TestTheStepsThatNeedTriageStartWhenTriageIsDone proves that the Outcome done lets the Task go on.
+func TestTheStepsThatNeedTriageStartWhenTriageIsDone(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withTriage())
+	triage := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, triage.Run.ID, run.OutcomeDone)
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if build.Run.ID != "fix/build-1" {
+		t.Fatalf("after triage, %s started", build.Run.ID)
+	}
+}
+
+// TestATriageThatSplitsTheTaskMakesItNotDoneWithTheReasonSplit proves that a split Task goes no further.
+func TestATriageThatSplitsTheTaskMakesItNotDoneWithTheReasonSplit(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withTriage())
+	triage := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, triage.Run.ID, run.OutcomeSplit)
+
+	waitFor(t, events, event.TaskChanged, notDoneBecause("fix", "split"))
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a Run started after the split: %+v", received.Run)
+		}
+	}
+}
+
+// TestATriageThatPuntsTheTaskMakesItNotDoneWithTheReasonPunted proves that a punted Task goes no further.
+func TestATriageThatPuntsTheTaskMakesItNotDoneWithTheReasonPunted(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withTriage())
+	triage := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, triage.Run.ID, run.OutcomePunted)
+
+	waitFor(t, events, event.TaskChanged, notDoneBecause("fix", "punted"))
+}

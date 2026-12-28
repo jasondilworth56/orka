@@ -464,3 +464,47 @@ func TestABaseBranchThatIsNotABranchNameIsRefused(t *testing.T) {
 		}
 	}
 }
+
+const withTriage = "version: 1\nsource:\n  kind: markdown\nworkers:\n  human:\n    kind: human\n" +
+	"steps:\n  - name: triage\n    kind: triage\n    worker: human\n  - name: build\n    worker: human\n    needs: [triage]\n"
+
+// TestAHumanTriageStepLoads proves that a person can triage, although only an agent Step has any other Step Kind.
+func TestAHumanTriageStepLoads(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withTriage))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := loaded.FirstStep(); first.Name != "triage" {
+		t.Fatalf("FirstStep = %+v", first)
+	}
+}
+
+// TestASecondStepWithNoNeedsNextToATriageStepIsRefused proves that no Step can start before triage.
+func TestASecondStepWithNoNeedsNextToATriageStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withTriage, "    needs: [triage]\n", "", 1)))
+
+	if message != ".orka/settings.yaml: steps[1].needs is missing: only the triage Step can have no needs" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestATriageStepWithNeedsIsRefused proves that the triage Step comes first.
+func TestATriageStepWithNeedsIsRefused(t *testing.T) {
+	text := strings.Replace(withTriage, "    kind: triage\n    worker: human\n", "    kind: triage\n    worker: human\n    needs: [build]\n", 1)
+
+	message := loadError(t, projectWithSettings(t, text))
+
+	testproject.AssertContains(t, message, "steps[0].needs: the triage Step comes first, so it needs no Step")
+}
+
+// TestTwoTriageStepsAreRefused proves that a project has at most one triage Step.
+func TestTwoTriageStepsAreRefused(t *testing.T) {
+	text := strings.Replace(withTriage, "  - name: build\n", "  - name: build\n    kind: triage\n", 1)
+
+	message := loadError(t, projectWithSettings(t, text))
+
+	if message != ".orka/settings.yaml: steps[1]: only one Step can have the kind triage" {
+		t.Fatalf("message = %q", message)
+	}
+}

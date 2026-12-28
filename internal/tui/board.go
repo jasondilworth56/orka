@@ -51,6 +51,8 @@ type reportedMsg struct {
 type People struct {
 	// HumanStep reports whether a Step has a Human Worker. It comes from the Project Settings, not from the Run Record.
 	HumanStep func(step string) bool
+	// StepOutcomes gives the Outcomes of a Step, from the Project Settings.
+	StepOutcomes func(step string) []run.Outcome
 	// Report ends a human Run with an Outcome, as orka report does.
 	Report func(runID string, outcome run.Outcome) error
 }
@@ -119,7 +121,7 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 	selected, found := board.selectedRun()
 	if board.choosing {
 		board.choosing = false
-		outcome, chosen := outcomeForKey(key)
+		outcome, chosen := outcomeForKey(board.people.StepOutcomes(selected.Step), key)
 		if !chosen || !found {
 			return board, nil
 		}
@@ -151,9 +153,9 @@ func reportNotice(reported reportedMsg) string {
 	return "Run " + safetext.Escape(reported.runID) + " ended with the outcome " + string(reported.outcome)
 }
 
-// outcomeForKey gives the Outcome that a number key chooses: 1 for the first in run.Outcomes, and so on.
-func outcomeForKey(key string) (run.Outcome, bool) {
-	for index, outcome := range run.Outcomes {
+// outcomeForKey gives the Outcome that a number key chooses: 1 for the first of outcomes, and so on.
+func outcomeForKey(outcomes []run.Outcome, key string) (run.Outcome, bool) {
+	for index, outcome := range outcomes {
 		if key == strconv.Itoa(index+1) {
 			return outcome, true
 		}
@@ -312,8 +314,9 @@ func (board Board) help() string {
 	selected, found := board.selectedRun()
 	switch {
 	case board.choosing && found:
-		choices := make([]string, 0, len(run.Outcomes)+1)
-		for index, outcome := range run.Outcomes {
+		outcomes := board.people.StepOutcomes(selected.Step)
+		choices := make([]string, 0, len(outcomes)+1)
+		for index, outcome := range outcomes {
 			choices = append(choices, fmt.Sprintf("%d %s", index+1, outcome))
 		}
 		return "End the Run " + safetext.Escape(selected.ID) + " with the outcome: " + strings.Join(append(choices, "Esc cancels"), " · ")

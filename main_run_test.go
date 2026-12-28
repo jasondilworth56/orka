@@ -230,6 +230,34 @@ func TestAReportOnARunThatHasEndedIsRefused(t *testing.T) {
 	}
 }
 
+// TestAReportOfAnOutcomeThatTheStepDoesNotHaveIsRefused proves that only a triage Step can split a Task.
+func TestAReportOfAnOutcomeThatTheStepDoesNotHaveIsRefused(t *testing.T) {
+	folder := project(t, settingsWithCommand("sleep 60", ""), map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", runningRecord)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-1"}, "--outcome", "split")
+
+	if code != 1 || stderr != "orka: the Step build has no outcome split: use done or failed\n" {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+	if record := readFile(t, folder, ".tasks/.runs/fix/build-1.md"); record != runningRecord {
+		t.Fatalf("the Run Record changed: %q", record)
+	}
+}
+
+// TestATriageRunCanReportSplit proves that the triage Step Kind gives its Step the Outcome split.
+func TestATriageRunCanReportSplit(t *testing.T) {
+	settingsText := strings.Replace(settingsWithCommand("sleep 60", ""), "  - name: build\n", "  - name: triage\n    kind: triage\n    worker: script\n  - name: build\n    needs: [triage]\n", 1)
+	folder := project(t, settingsText, map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "triage-1.md", runningRecord)
+
+	stdout, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/triage-1"}, "--outcome", "split")
+
+	if code != 0 || stdout != "orka: Run fix/triage-1 ended with the outcome split\n" {
+		t.Fatalf("report = %q, %q, %d", stdout, stderr, code)
+	}
+}
+
 // TestABadReportNamesEveryProblem proves that orka report checks its input before it writes.
 func TestABadReportNamesEveryProblem(t *testing.T) {
 	folder := project(t, validSettings, map[string]string{"fix.md": "---\n---\n"})

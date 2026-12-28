@@ -24,7 +24,7 @@ var errAlreadyEnded = errors.New("the Run has already ended")
 const noRunMessage = "is In Progress, but has no Run: set its state to ready to start one"
 
 // settle gives an In Progress Task its result, once all of its Runs have ended.
-// If no Step failed and another Step is still to do, the Task stays In Progress for startRuns.
+// If no Step stopped and another Step is still to do, the Task stays In Progress for startRuns.
 func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []event.Event {
 	memory := &loop.memory
 	if settled.State != task.InProgress {
@@ -46,12 +46,13 @@ func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []e
 		return nil
 	}
 
-	state, reason := task.NotDone, "failed"
-	if progress := readFlow(loop.config.Settings, runs); !progress.anyFailed() {
+	progress := readFlow(loop.config.Settings, runs)
+	state, reason := task.NotDone, progress.notDoneReason(loop.config.Settings.Steps)
+	if reason == "" {
 		if len(progress.startable(loop.config.Settings.Steps)) > 0 {
 			return nil
 		}
-		state, reason = task.Done, ""
+		state = task.Done
 	}
 	err := loop.taskSource.SetTaskState(settled, state, reason)
 	if err == nil {

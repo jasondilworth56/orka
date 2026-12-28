@@ -7,7 +7,7 @@ import (
 )
 
 // stepsToStart gives the Steps that a Task starts now: the first Step for a Ready Task, or each Step of an In Progress
-// Task whose needs are Done and that has no Run yet. A Task with a failed Step starts nothing.
+// Task whose needs are Done and that has no Run yet. A Task with a stopped Step starts nothing.
 func (loop *looper) stepsToStart(candidate task.Task, runs []run.Run) []settings.Step {
 	switch candidate.State {
 	case task.Ready:
@@ -19,7 +19,7 @@ func (loop *looper) stepsToStart(candidate task.Task, runs []run.Run) []settings
 		}
 	case task.InProgress:
 		progress := readFlow(loop.config.Settings, runs)
-		if !progress.anyFailed() {
+		if progress.notDoneReason(loop.config.Settings.Steps) == "" {
 			return progress.startable(loop.config.Settings.Steps)
 		}
 	}
@@ -29,9 +29,10 @@ func (loop *looper) stepsToStart(candidate task.Task, runs []run.Run) []settings
 // flow is where each Step of one Task is, from the Runs of this time through the Steps.
 type flow struct {
 	// ran holds each Step with a Run that counts: an open Run, or an ended one whose Outcome decides the Step.
-	ran    map[string]bool
-	done   map[string]bool
-	failed map[string]bool
+	ran  map[string]bool
+	done map[string]bool
+	// stopped holds the Not Done Reason of each Step whose Run that counts ended with no Outcome done.
+	stopped map[string]string
 }
 
 // readFlow finds the Run that counts for each Step. That is the latest Run of the Step, if it started after the Runs of
@@ -50,7 +51,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		needsOf[step.Name] = step.Needs
 	}
 
-	progress := flow{ran: map[string]bool{}, done: map[string]bool{}, failed: map[string]bool{}}
+	progress := flow{ran: map[string]bool{}, done: map[string]bool{}, stopped: map[string]string{}}
 	checked := map[string]bool{}
 	// The settings check refuses a loop of needs, so this recursion ends.
 	var check func(name string)
@@ -67,7 +68,9 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		}
 		progress.ran[name] = counts
 		progress.done[name] = counts && isDoneWithDone(stepRun)
-		progress.failed[name] = counts && stepRun.State.Ended() && !isDoneWithDone(stepRun)
+		if counts && stepRun.State.Ended() && !isDoneWithDone(stepRun) {
+			progress.stopped[name] = stopReason(stepRun)
+		}
 	}
 	for _, step := range loaded.Steps {
 		check(step.Name)
@@ -96,14 +99,22 @@ func (progress flow) allDone(names []string) bool {
 	return true
 }
 
-// anyFailed reports whether a Step ended with an Outcome other than done.
-func (progress flow) anyFailed() bool {
-	for _, failed := range progress.failed {
-		if failed {
-			return true
+// notDoneReason gives the Not Done Reason of the first stopped Step in the order of the settings, or "" if no Step stopped.
+func (progress flow) notDoneReason(steps []settings.Step) string {
+	for _, step := range steps {
+		if reason := progress.stopped[step.Name]; reason != "" {
+			return reason
 		}
 	}
-	return false
+	return ""
+}
+
+// stopReason gives the Not Done Reason that an ended Run gives its Task: split or punted from a triage, or else failed.
+func stopReason(ended run.Run) string {
+	if ended.State == run.Done && (ended.Outcome == run.OutcomeSplit || ended.Outcome == run.OutcomePunted) {
+		return string(ended.Outcome)
+	}
+	return "failed"
 }
 
 // isDoneWithDone reports whether the Run is Done with the Outcome done.
