@@ -2,11 +2,17 @@
 package testproject
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // WithTasks makes a project folder with a .tasks folder that holds the given files.
@@ -73,4 +79,65 @@ func Git(t *testing.T, project string, args ...string) {
 	if output, err := exec.Command("git", append([]string{"-C", project}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // Only tests call it, with their own arguments.
 		t.Fatalf("git %v: %v: %s", args, err, output)
 	}
+}
+
+var (
+	fakeRexOnce   sync.Once
+	fakeRexFolder string
+	fakeRexError  error
+)
+
+// FakeRex puts a fake rex first on PATH for the test, and returns the folder where it keeps its tabs.
+// It builds fakerex once for each test binary.
+func FakeRex(t *testing.T) string {
+	t.Helper()
+	fakeRexOnce.Do(func() {
+		fakeRexFolder, fakeRexError = os.MkdirTemp("", "orka-fakerex-")
+		if fakeRexError != nil {
+			return
+		}
+		_, here, _, _ := runtime.Caller(0)
+		source := filepath.Join(filepath.Dir(here), "..", "testtools", "fakerex")
+		output, err := exec.Command("go", "build", "-o", filepath.Join(fakeRexFolder, "rex"), source).CombinedOutput() //nolint:gosec // Only tests build fakerex, from this repo.
+		if err != nil {
+			fakeRexError = fmt.Errorf("go build fakerex: %w: %s", err, output)
+		}
+	})
+	if fakeRexError != nil {
+		t.Fatal(fakeRexError)
+	}
+	state := t.TempDir()
+	// Cleanups run last first, so this one ends every fake tab before the folder above is removed.
+	t.Cleanup(func() { killFakeTabs(state) })
+	t.Setenv("PATH", fakeRexFolder+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_REX_DIR", state)
+	return state
+}
+
+// killFakeTabs ends the program of each fake tab that is still open, and waits until each one has ended.
+func killFakeTabs(state string) {
+	pidFiles, _ := filepath.Glob(filepath.Join(state, "*.pid"))
+	for _, pidFile := range pidFiles {
+		content, err := os.ReadFile(pidFile) //nolint:gosec // The file is in the test's own folder.
+		if err != nil {
+			continue
+		}
+		pid, err := strconv.Atoi(string(content))
+		if err != nil {
+			continue
+		}
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && syscall.Kill(-pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		}
+	}
+}
+
+// FakeClaude writes an executable stand-in for claude that runs script with sh, and returns its path.
+func FakeClaude(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // The fake must be executable.
+		t.Fatal(err)
+	}
+	return path
 }

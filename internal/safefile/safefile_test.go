@@ -326,3 +326,20 @@ func TestMakeFoldersRefusesALevelThatIsASymlink(t *testing.T) {
 
 	assertErrorContains(t, err, "symlink")
 }
+
+// TestRemoveRefusesAFolderThatIsASymlink proves that a symlinked folder cannot make orka delete a file elsewhere in the project.
+func TestRemoveRefusesAFolderThatIsASymlink(t *testing.T) {
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, "records"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project, "records/build-1.md", "keep", 0o600)
+	if err := os.Symlink("records", filepath.Join(project, "prompts")); err != nil {
+		t.Fatal(err)
+	}
+
+	err := safefile.Remove(project, "prompts/build-1.md")
+
+	assertErrorContains(t, err, "symlink")
+	assertFile(t, project, "records/build-1.md", "keep", 0o600)
+}

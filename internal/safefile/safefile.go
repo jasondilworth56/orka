@@ -146,6 +146,28 @@ func CreateNew(projectFolder, relativePath string, content []byte, perm fs.FileM
 	return nil
 }
 
+// Remove deletes the file at relativePath. A missing file is not an error.
+// It checks each folder above the file first, because os.Root follows a symlink in a folder name.
+func Remove(projectFolder, relativePath string) error {
+	for folder := path.Dir(relativePath); folder != "." && folder != "/"; folder = path.Dir(folder) {
+		if err := CheckRealFolder(projectFolder, folder); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+	}
+	root, err := os.OpenRoot(projectFolder)
+	if err != nil {
+		return describeWrite(err)
+	}
+	defer root.Close()
+	if err := root.Remove(relativePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return describeWrite(err)
+	}
+	return nil
+}
+
 // MakeFolders makes relativePath and the folders above it, then checks that each one is a real folder.
 func MakeFolders(projectFolder, relativePath string) error {
 	root, err := os.OpenRoot(projectFolder)
