@@ -263,7 +263,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 	}
 	text, err := loop.config.Prompts.Build(prompt.Input{
 		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
-		BaseBranch: loop.config.BaseBranch, TaskBranch: branch,
+		BaseBranch: loop.config.BaseBranch, TaskBranch: branch, PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
 	})
 	if err != nil {
 		return nil, err
