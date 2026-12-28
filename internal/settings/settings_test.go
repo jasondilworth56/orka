@@ -367,3 +367,22 @@ func TestARepoOnAMarkdownSourceIsRefused(t *testing.T) {
 		t.Fatalf("message = %q", message)
 	}
 }
+
+// TestABaseBranchLoads proves that the settings can name the Base Branch.
+func TestABaseBranchLoads(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\nbase_branch: release/2026\nsource:\n  kind: markdown\n"))
+
+	if err != nil || loaded.BaseBranch != "release/2026" {
+		t.Fatalf("Load = %+v, %v", loaded, err)
+	}
+}
+
+// TestABaseBranchThatIsNotABranchNameIsRefused proves that the name cannot be anything that git refuses or a shell treats in a special way.
+func TestABaseBranchThatIsNotABranchNameIsRefused(t *testing.T) {
+	for _, name := range []string{"-x", "a b", "a..b", "a/", "a.lock", "a//b", "main;rm", "$(id)", "a."} {
+		message := loadError(t, projectWithSettings(t, "version: 1\nbase_branch: '"+name+"'\nsource:\n  kind: markdown\n"))
+		if !strings.Contains(message, "base_branch: ") || !strings.Contains(message, "is not a branch name that orka can use") {
+			t.Errorf("%q: message = %q", name, message)
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 // agentSettings gives valid settings with one build Step that a Claude Code agent does, with or without a person.
 func agentSettings(person string) string {
 	// The shortest interval, because an agent's report shows only at the next pass while its tab stays open.
-	return "version: 1\ninterval: 5s\nsource:\n  kind: markdown\nworkers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: " + person +
+	return "version: 1\ninterval: 5s\nbase_branch: main\nsource:\n  kind: markdown\nworkers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: " + person +
 		"\nsteps:\n  - name: build\n    kind: build\n    worker: claude\n"
 }
 
@@ -186,5 +186,71 @@ func TestAskReadsWhetherAPersonJoinsFromTheSettingsNotTheRunRecord(t *testing.T)
 
 	if code != 1 || !strings.Contains(stderr, "works alone, so nobody can answer a Question") {
 		t.Fatalf("question = %q, %d", stderr, code)
+	}
+}
+
+// TestTheAgentsPromptNamesTheBaseBranch proves that every agent Run is told to start from the Base Branch.
+func TestTheAgentsPromptNamesTheBaseBranch(t *testing.T) {
+	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
+	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main", "base_branch: staging", 1), map[string]string{"fix.md": "---\n---\n"})
+	orka := start(t, folder)
+	orka.waitForLine(t, "Run started: fix/build-1")
+
+	seen := waitForFile(t, filepath.Join(folder, "prompt.seen"))
+
+	testproject.AssertContains(t, seen, "The Base Branch is staging. If this work needs a new branch, fetch staging and make the new branch from it.",
+		"Follow your own rules and the repository's rules for commits, branches and pull requests.")
+}
+
+// TestTheBaseBranchComesFromOriginWhenTheSettingsGiveNone proves the default for a Markdown Source.
+func TestTheBaseBranchComesFromOriginWhenTheSettingsGiveNone(t *testing.T) {
+	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
+	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main\n", "", 1), map[string]string{"fix.md": "---\n---\n"})
+	testproject.Git(t, folder, "init", "-q")
+	testproject.Git(t, folder, "remote", "add", "origin", "https://github.com/owner/project.git")
+	testproject.Git(t, folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	orka := start(t, folder)
+	orka.waitForLine(t, "Run started: fix/build-1")
+
+	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "The Base Branch is trunk.")
+}
+
+// TestABaseBranchFromGitThatIsNotASafeNameIsRefused proves that a remote cannot put a command into the agent's prompt.
+func TestABaseBranchFromGitThatIsNotASafeNameIsRefused(t *testing.T) {
+	withFakeAgent(t, "true")
+	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main\n", "", 1), nil)
+	testproject.Git(t, folder, "init", "-q")
+	testproject.Git(t, folder, "remote", "add", "origin", "https://github.com/owner/project.git")
+	testproject.Git(t, folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/$(id)")
+
+	if message := refusal(t, folder); !strings.Contains(message, "the Base Branch: \"$(id)\" is not a branch name that orka can use") {
+		t.Fatalf("stderr = %q", message)
+	}
+}
+
+// TestALocalBranchWithTheSameShortNameDoesNotChangeTheBaseBranch proves that orka reads origin's full ref.
+func TestALocalBranchWithTheSameShortNameDoesNotChangeTheBaseBranch(t *testing.T) {
+	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
+	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main\n", "", 1), map[string]string{"fix.md": "---\n---\n"})
+	testproject.Git(t, folder, "init", "-q")
+	// CI has no git identity, so the test commit gives its own.
+	testproject.Git(t, folder, "-c", "user.name=orka test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+	testproject.Git(t, folder, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+	testproject.Git(t, folder, "branch", "origin/trunk")
+	testproject.Git(t, folder, "remote", "add", "origin", "https://github.com/owner/project.git")
+	testproject.Git(t, folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	orka := start(t, folder)
+	orka.waitForLine(t, "Run started: fix/build-1")
+
+	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "The Base Branch is trunk.")
+}
+
+// TestAnAgentStepWithNoBaseBranchIsRefused proves that orka never lets an agent guess where to start.
+func TestAnAgentStepWithNoBaseBranchIsRefused(t *testing.T) {
+	withFakeAgent(t, "true")
+	settingsText := strings.Replace(agentSettings("true"), "base_branch: main\n", "", 1)
+
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, "cannot find the Base Branch: set base_branch") {
+		t.Fatalf("stderr = %q", message)
 	}
 }

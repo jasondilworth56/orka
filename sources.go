@@ -1,7 +1,12 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"strings"
+
 	"github.com/jasondilworth56/orka/internal/github"
+	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
@@ -24,6 +29,28 @@ func openSource(projectFolder string, loaded settings.Settings) (source.Source, 
 		return nil, err
 	}
 	return github.Open(projectFolder, repo, client)
+}
+
+// baseBranch gives the Base Branch: base_branch from the settings, or else the repo's default branch from the Source,
+// or for a Markdown Source the default branch of git remote origin.
+func baseBranch(projectFolder string, loaded settings.Settings, opened source.Source) (string, error) {
+	name := loaded.BaseBranch
+	if fromGitHub, isGitHub := opened.(*github.Source); name == "" && isGitHub {
+		name = fromGitHub.DefaultBranch()
+	}
+	if name == "" {
+		// The full ref, because --short gives remotes/origin/x when a local branch is also named origin/x.
+		output, err := gittrack.Command(projectFolder, "symbolic-ref", "refs/remotes/origin/HEAD").Output()
+		name = strings.TrimPrefix(strings.TrimSpace(string(output)), "refs/remotes/origin/")
+		if err != nil || name == "" {
+			return "", errors.New("cannot find the Base Branch: set base_branch in .orka/settings.yaml, or run git remote set-head origin -a")
+		}
+	}
+	// The name goes into the agent's prompt as a branch to fetch, so a name from GitHub or git gets the same check as the settings.
+	if err := settings.CheckBranchName(name); err != nil {
+		return "", fmt.Errorf("the Base Branch: %w", err)
+	}
+	return name, nil
 }
 
 // commandSource loads the settings of the project of a command, and opens its Source.

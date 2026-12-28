@@ -158,7 +158,7 @@ func (server *Server) serve(writer http.ResponseWriter, request *http.Request) {
 	path := request.URL.EscapedPath()
 	switch {
 	case request.Method == "GET" && path == base:
-		server.writeJSON(writer, request, map[string]string{"full_name": Repo})
+		server.writeJSON(writer, request, map[string]string{"full_name": Repo, "default_branch": "main"})
 	case request.Method == "GET" && path == "/user":
 		server.writeJSON(writer, request, map[string]string{"login": server.Login})
 	case request.Method == "GET" && strings.HasPrefix(path, base+"/collaborators/") && strings.HasSuffix(path, "/permission"):

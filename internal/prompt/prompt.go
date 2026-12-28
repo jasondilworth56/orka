@@ -34,6 +34,8 @@ type Input struct {
 	Person bool
 	// Orka is the command that runs this orka, so the agent runs the same version.
 	Orka string
+	// BaseBranch is the Base Branch that the agent starts its work from.
+	BaseBranch string
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -87,6 +89,9 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if body := strings.TrimSpace(clean(input.Body)); body != "" {
 		built.WriteString("\n" + body + "\n")
 	}
+	if input.BaseBranch != "" {
+		built.WriteString(startText(input.BaseBranch))
+	}
 	built.WriteString(endingText(input.Orka))
 	if input.Person {
 		built.WriteString(questionText(input.Orka))
@@ -94,6 +99,14 @@ func (prompts Prompts) Build(input Input) (string, error) {
 		built.WriteString(aloneText)
 	}
 	return built.String(), nil
+}
+
+// startText tells the agent where its work starts. How to commit, branch and open a pull request is left to the
+// person's own rules and the repository's rules, which the agent's Harness loads.
+func startText(base string) string {
+	return "\n## Where to start\n\nThe Base Branch is " + base + ". If this work needs a new branch, fetch " + base + " and make the new branch from it. " +
+		"Do not start from another branch that has work which is not merged.\n" +
+		"Follow your own rules and the repository's rules for commits, branches and pull requests.\n"
 }
 
 // endingText tells the agent how to end its Run with orka report.
