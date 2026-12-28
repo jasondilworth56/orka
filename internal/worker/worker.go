@@ -90,6 +90,17 @@ func (process *Process) Stop() {
 	// A process in the group can ignore SIGTERM after sh ends, so the group always gets SIGKILL.
 	_ = syscall.Kill(-process.pid, syscall.SIGKILL)
 	<-process.done
+	waitForGroupToEnd(process.pid, time.Second)
+}
+
+// waitForGroupToEnd returns when no process of the group is left, or after limit.
+// A signal arrives after kill returns, so a process can still be in the group for a moment.
+func waitForGroupToEnd(pid int, limit time.Duration) {
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if syscall.Kill(-pid, 0) != nil {
+			return
+		}
+	}
 }
 
 // Kill sends SIGKILL to the process group at once, for when orka must stop with no wait.
@@ -110,6 +121,7 @@ func KillGroup(pid int) {
 		}
 	}
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	waitForGroupToEnd(pid, time.Second)
 }
 
 // Describe gives the reason for a Failed Run whose process ended with no report.
