@@ -3,6 +3,7 @@ package settings_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -185,7 +186,7 @@ func TestAWorkerAndAStepLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Workers["script"].Command != "./do.sh" || len(loaded.Steps) != 1 || loaded.Steps[0] != (settings.Step{Name: "build", Worker: "script"}) {
+	if loaded.Workers["script"].Command != "./do.sh" || len(loaded.Steps) != 1 || !reflect.DeepEqual(loaded.Steps[0], settings.Step{Name: "build", Worker: "script"}) {
 		t.Fatalf("Load = %+v", loaded)
 	}
 }
@@ -235,6 +236,57 @@ func TestAStepThatNamesAWorkerThatDoesNotExistIsRefused(t *testing.T) {
 	}
 }
 
+const withTwoSteps = "version: 1\nsource:\n  kind: markdown\nworkers:\n  script:\n    kind: program\n    command: ./do.sh\n" +
+	"steps:\n  - name: build\n    worker: script\n  - name: check\n    worker: script\n    needs: [build]\n"
+
+// TestTwoStepsWithNeedsLoad proves the settings shape of a Step that needs another Step.
+func TestTwoStepsWithNeedsLoad(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withTwoSteps))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Steps) != 2 || len(loaded.Steps[1].Needs) != 1 || loaded.Steps[1].Needs[0] != "build" {
+		t.Fatalf("Load = %+v", loaded)
+	}
+}
+
+// TestANeedThatNamesAnUnknownStepIsRefused proves that a typo in needs stops orka at start.
+func TestANeedThatNamesAnUnknownStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withTwoSteps, "needs: [build]", "needs: [biuld]", 1)))
+
+	if message != `.orka/settings.yaml: steps[1].needs "biuld" is not a Step` {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestNeedsThatMakeALoopAreRefused proves that no Step can wait, through its needs, for itself.
+func TestNeedsThatMakeALoopAreRefused(t *testing.T) {
+	text := strings.Replace(withTwoSteps, "  - name: build\n    worker: script\n", "  - name: build\n    worker: script\n    needs: [check]\n", 1)
+
+	message := loadError(t, projectWithSettings(t, text))
+
+	if message != ".orka/settings.yaml: steps: the needs make a loop: build needs check needs build" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAStepThatNeedsItselfIsRefused proves that the smallest loop is found.
+func TestAStepThatNeedsItselfIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withTwoSteps, "needs: [build]", "needs: [check]", 1)))
+
+	if message != ".orka/settings.yaml: steps: the needs make a loop: check needs check" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestTwoStepsWithTheSameNameAreRefused proves that each Step name, which is part of a Run ID, is used once.
+func TestTwoStepsWithTheSameNameAreRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withTwoSteps, "name: check", "name: build", 1)))
+
+	testproject.AssertContains(t, message, `steps[1].name "build" is the name of an earlier Step`)
+}
+
 // TestNoStepsIsValid proves that a project with no Steps still starts, and only lists its Tasks.
 func TestNoStepsIsValid(t *testing.T) {
 	if _, err := settings.Load(projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n")); err != nil {
@@ -253,7 +305,6 @@ func TestEveryWorkerAndStepProblemIsNamedAtOnce(t *testing.T) {
 		`worker name "Bad_Name"`,
 		`unknown workers.Bad_Name.kind "robot": use program, agent or human`,
 		"workers.no-command.command is missing",
-		"steps has 2 Steps: this orka runs only one Step",
 		`steps[0].name "../x"`,
 		"steps[0].worker is missing",
 		`steps[1].worker "nobody" is not in workers`)
