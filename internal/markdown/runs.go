@@ -1,58 +1,28 @@
 package markdown
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/frontmatter"
+	"github.com/jasondilworth56/orka/internal/lock"
 	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/runrecord"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/source"
-	"github.com/jasondilworth56/orka/internal/strictyaml"
 	"github.com/jasondilworth56/orka/internal/task"
 )
-
-// RecordVersion is the only Run Record format that this orka reads and writes.
-const RecordVersion = 1
 
 const (
 	runsFolder = ".tasks/.runs"
 	recordMode = 0o644
-	lockWait   = 10 * time.Second
 )
 
 var runFileName = regexp.MustCompile(`^(` + task.IDPattern + `)-(` + run.NumberPattern + `)\.md$`)
-
-// recordFields is what a Run Record holds between its two --- lines. The Step and the number are in the file name.
-type recordFields struct {
-	Version   int              `yaml:"version"`
-	Worker    string           `yaml:"worker"`
-	State     string           `yaml:"state"`
-	Outcome   string           `yaml:"outcome,omitempty"`
-	Started   time.Time        `yaml:"started"`
-	Ended     time.Time        `yaml:"ended,omitempty"`
-	Links     []string         `yaml:"links,omitempty"`
-	Failure   string           `yaml:"failure,omitempty"`
-	Questions []questionFields `yaml:"questions,omitempty"`
-}
-
-// questionFields is one Question in a Run Record.
-type questionFields struct {
-	Text     string    `yaml:"text"`
-	Options  []string  `yaml:"options,omitempty"`
-	Asked    time.Time `yaml:"asked"`
-	Answer   string    `yaml:"answer,omitempty"`
-	Answered time.Time `yaml:"answered,omitempty"`
-}
 
 // SetTaskState changes state: and reason: in the Task file. It returns an error in the chain of safefile.ErrChanged
 // if someone changed the file after ListTasks read the Task.
@@ -187,7 +157,7 @@ func (markdownSource *Source) nextNumber(folderPath, step string) (int, error) {
 			highest = number
 		}
 	}
-	if highest >= 999_999_999 {
+	if highest >= run.MaxNumber {
 		return 0, fmt.Errorf("%s: no free Run number for Step %s", folderPath, step)
 	}
 	return highest + 1, nil
@@ -216,12 +186,10 @@ func (markdownSource *Source) UpdateRun(id string, change func(*run.Run) error) 
 	if err != nil {
 		return fmt.Errorf("%s: %w", recordPath, err)
 	}
-	changed := current
-	changed.Links = append([]string(nil), current.Links...)
-	if err := change(&changed); err != nil {
+	changed, err := run.Apply(current, change)
+	if err != nil {
 		return err
 	}
-	changed.ID, changed.TaskID, changed.Step = current.ID, current.TaskID, current.Step
 	content, err := encodeRecord(changed)
 	if err != nil {
 		return fmt.Errorf("%s: %w", recordPath, err)
@@ -245,17 +213,12 @@ func (markdownSource *Source) lockFolder(folderPath string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", folderPath, err)
 	}
-	// Another local user can hold a flock on a folder that git checked out, so orka waits only up to lockWait.
-	for deadline := time.Now().Add(lockWait); ; time.Sleep(20 * time.Millisecond) {
-		err := syscall.Flock(int(folder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { _ = folder.Close() }, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
-			_ = folder.Close()
-			return nil, fmt.Errorf("%s: cannot lock: %w", folderPath, err)
-		}
+	// Another local user can hold a flock on a folder that git checked out, so orka waits only up to LockWait.
+	if err := lock.FlockWait(folder, lock.LockWait); err != nil {
+		_ = folder.Close()
+		return nil, fmt.Errorf("%s: %w", folderPath, err)
 	}
+	return func() { _ = folder.Close() }, nil
 }
 
 // readRecord reads and checks one Run Record.
@@ -267,132 +230,24 @@ func (markdownSource *Source) readRecord(recordPath, id string) (run.Run, error)
 	return decodeRecord(string(content), id)
 }
 
-// decodeRecord checks the format version first, so a newer Run Record gets the upgrade message and not a list of unknown keys.
+// decodeRecord splits a Run Record file and decodes its fields and its summary.
 func decodeRecord(content, id string) (run.Run, error) {
 	header, body, err := frontmatter.Split(content)
 	if err != nil {
 		return run.Run{}, err
 	}
-	var versionOnly struct {
-		Version int `yaml:"version"`
-	}
-	if err := yaml.Unmarshal([]byte(header), &versionOnly); err != nil {
-		return run.Run{}, fmt.Errorf("the version must be a whole number: %w", err)
-	}
-	switch {
-	case versionOnly.Version == 0:
-		return run.Run{}, fmt.Errorf("no version: a Run Record starts with version: %d", RecordVersion)
-	case versionOnly.Version > RecordVersion:
-		return run.Run{}, fmt.Errorf("this Run Record was written by a newer orka (version %d): upgrade orka", versionOnly.Version)
-	case versionOnly.Version != RecordVersion:
-		return run.Run{}, fmt.Errorf("this Run Record has an unknown version %d", versionOnly.Version)
-	}
-
-	var fields recordFields
-	if problems := strictyaml.Decode([]byte("\n"+header), &fields); len(problems) > 0 {
-		return run.Run{}, errors.Join(problems...)
-	}
-	return checkRecord(fields, body, id)
+	return runrecord.Decode([]byte(header), body, id)
 }
 
-// checkRecord turns the fields of a Run Record into a Run, and refuses a Run that this orka cannot handle.
-func checkRecord(fields recordFields, body, id string) (run.Run, error) {
-	taskID, step, _, err := run.ParseID(id)
-	if err != nil {
-		return run.Run{}, err
-	}
-	state, err := run.ParseState(fields.State)
-	if err != nil {
-		return run.Run{}, err
-	}
-	if state == run.Queued {
-		return run.Run{}, fmt.Errorf("this orka cannot handle a Run in state %s", state)
-	}
-	questions, err := readQuestions(fields.Questions)
-	if err != nil {
-		return run.Run{}, err
-	}
-	var outcome run.Outcome
-	if fields.Outcome != "" {
-		if outcome, err = run.ParseOutcome(fields.Outcome); err != nil {
-			return run.Run{}, err
-		}
-	}
-	if fields.Worker == "" || fields.Started.IsZero() {
-		return run.Run{}, errors.New("a Run Record needs worker and started")
-	}
-	checked := run.Run{
-		ID: id, TaskID: taskID, Step: step, Worker: fields.Worker, State: state, Outcome: outcome,
-		Summary: strings.TrimSuffix(body, "\n"), Links: fields.Links, Failure: fields.Failure, Questions: questions,
-		Started: fields.Started, Ended: fields.Ended,
-	}
-	if err := checkQuestionState(checked); err != nil {
-		return run.Run{}, err
-	}
-	return checked, nil
-}
-
-// readQuestions turns the Questions of a Run Record into Questions, and refuses an answered Question before an open one.
-func readQuestions(fields []questionFields) ([]run.Question, error) {
-	questions := make([]run.Question, 0, len(fields))
-	for index, field := range fields {
-		if field.Text == "" || field.Asked.IsZero() {
-			return nil, fmt.Errorf("questions[%d] needs text and asked", index)
-		}
-		if field.Answered.IsZero() && index < len(fields)-1 {
-			return nil, fmt.Errorf("questions[%d] has no answer, but only the last Question can be open", index)
-		}
-		questions = append(questions, run.Question{Text: field.Text, Options: field.Options, Asked: field.Asked, Answer: field.Answer, Answered: field.Answered})
-	}
-	return questions, nil
-}
-
-// checkQuestionState refuses a Run whose state and open Question disagree, because no command could then move it.
-func checkQuestionState(checked run.Run) error {
-	switch {
-	case checked.State == run.Waiting && !checked.HasOpenQuestion():
-		return errors.New("the Run is waiting, but it has no open Question")
-	case checked.State == run.Running && checked.HasOpenQuestion():
-		return errors.New("the Run is running, but its last Question has no answer")
-	}
-	return nil
-}
-
-// encodeRecord writes a Run as a Run Record. The YAML encoder escapes every value, so no text from a Worker can add a field.
+// encodeRecord writes a Run as a Run Record file: the fields between --- lines, then the summary.
 func encodeRecord(written run.Run) ([]byte, error) {
-	var header bytes.Buffer
-	encoder := yaml.NewEncoder(&header)
-	encoder.SetIndent(2)
-	err := encoder.Encode(recordFields{
-		Version: RecordVersion, Worker: written.Worker, State: string(written.State), Outcome: string(written.Outcome),
-		Started: written.Started.UTC(), Ended: utcOrZero(written.Ended), Links: written.Links,
-		Failure: written.Failure, Questions: writeQuestions(written.Questions),
-	})
+	header, err := runrecord.Encode(written, runrecord.Plain)
 	if err != nil {
 		return nil, err
 	}
-	record := "---\n" + header.String() + "---\n"
+	record := "---\n" + string(header) + "---\n"
 	if written.Summary != "" {
 		record += written.Summary + "\n"
 	}
 	return []byte(record), nil
-}
-
-// writeQuestions turns Questions into the fields of a Run Record.
-func writeQuestions(questions []run.Question) []questionFields {
-	fields := make([]questionFields, 0, len(questions))
-	for _, question := range questions {
-		fields = append(fields, questionFields{
-			Text: question.Text, Options: question.Options, Asked: question.Asked.UTC(), Answer: question.Answer, Answered: utcOrZero(question.Answered),
-		})
-	}
-	return fields
-}
-
-// utcOrZero gives the time in UTC, and keeps a zero time zero so that the field is left out.
-func utcOrZero(moment time.Time) time.Time {
-	if moment.IsZero() {
-		return moment
-	}
-	return moment.UTC()
 }

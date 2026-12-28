@@ -1,0 +1,83 @@
+package runrecord_test
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/runrecord"
+)
+
+var hostile = "a -- b --> c --!> d\n- e: f\n---\n<!-- g @org/team"
+
+// sample gives a Run whose texts hold everything that could end an HTML comment or add a YAML field.
+func sample() run.Run {
+	started := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	return run.Run{
+		ID: "46/build-1", TaskID: "46", Step: "build", Worker: "claude-code-agent", State: run.Done, Outcome: run.OutcomeDone,
+		Summary: hostile, Failure: hostile, Links: []string{"https://example.com/a-b"}, Started: started, Ended: started.Add(time.Minute),
+		Questions: []run.Question{{Text: hostile, Options: []string{hostile, "x-y"}, Asked: started, Answer: hostile, Answered: started}},
+	}
+}
+
+// TestTheNoDashesStyleHasNoDashAtAll proves that no text from a Worker can end the HTML comment that holds the fields.
+func TestTheNoDashesStyleHasNoDashAtAll(t *testing.T) {
+	encoded, err := runrecord.Encode(sample(), runrecord.NoDashes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.ContainsAny(encoded, "-@") {
+		t.Fatalf("encoded holds a dash or an at sign:\n%s", encoded)
+	}
+}
+
+// TestTheNoDashesStyleComesBackAsItWasWritten proves the round trip, with the Run ID and the summary in the fields.
+func TestTheNoDashesStyleComesBackAsItWasWritten(t *testing.T) {
+	written := sample()
+	encoded, err := runrecord.Encode(written, runrecord.NoDashes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	read, err := runrecord.Decode(encoded, "", runrecord.PeekID(encoded))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.ID != written.ID || read.Summary != hostile || read.Failure != hostile || read.Worker != written.Worker ||
+		read.Questions[0].Text != hostile || read.Questions[0].Options[0] != hostile || read.Links[0] != written.Links[0] ||
+		!read.Started.Equal(written.Started) || !read.Ended.Equal(written.Ended) {
+		t.Fatalf("read = %+v", read)
+	}
+}
+
+// TestThePlainStyleKeepsTheSummaryOutOfTheFields proves that a Run Record file is as before: the summary is the body.
+func TestThePlainStyleKeepsTheSummaryOutOfTheFields(t *testing.T) {
+	encoded, err := runrecord.Encode(sample(), runrecord.Plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "summary:") || strings.Contains(string(encoded), "id:") {
+		t.Fatalf("encoded = %s", encoded)
+	}
+
+	read, err := runrecord.Decode(encoded, "The body.\n", "46/build-1")
+
+	if err != nil || read.Summary != "The body." {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+}
+
+// TestARecordWhoseIDIsNotItsPlaceIsRefused proves that a comment on one issue cannot claim a Run of another Task.
+func TestARecordWhoseIDIsNotItsPlaceIsRefused(t *testing.T) {
+	encoded, err := runrecord.Encode(sample(), runrecord.NoDashes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runrecord.Decode(encoded, "", "7/build-1"); err == nil {
+		t.Fatal("Decode accepted a record in the wrong place")
+	}
+}
