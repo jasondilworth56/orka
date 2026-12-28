@@ -20,9 +20,6 @@ import (
 // MaxOpenRuns stops a pushed branch with many Ready Tasks from starting a process for each one at once.
 const MaxOpenRuns = 4
 
-// MaxOpenAgentRuns is one, because every Run works in the project folder until each Run gets its own worktree.
-const MaxOpenAgentRuns = 1
-
 // MaxAloneTime is how long an agent with no person can work before orka ends its Run.
 // Such an agent can wait for ever on a permission prompt that nobody sees.
 const MaxAloneTime = 2 * time.Hour

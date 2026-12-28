@@ -100,6 +100,26 @@ func TestOnlyOneAgentRunIsOpenAtATime(t *testing.T) {
 	}
 }
 
+// TestTheSettingsCanLetTwoAgentRunsBeOpenAtATime proves that the loop reads the maximum of agent Runs from the settings.
+func TestTheSettingsCanLetTwoAgentRunsBeOpenAtATime(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\n---\n", "c.md": "---\n---\n"})
+	loaded, maximum := withAgent(true), 2
+	loaded.MaxAgentRuns = &maximum
+	_, events := runningAgents(t, project, loaded, "sleep 30")
+
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+	second := waitFor(t, events, event.RunStarted, anyEvent)
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a third agent Run started: %+v", received.Run)
+		}
+	}
+	if first.Run.TaskID != "a" || second.Run.TaskID != "b" {
+		t.Fatalf("first = %+v, second = %+v", first.Run, second.Run)
+	}
+}
+
 // TestAQuestionAskedAndAnsweredBetweenTwoPassesStillShows proves finding 16.
 func TestAQuestionAskedAndAnsweredBetweenTwoPassesStillShows(t *testing.T) {
 	testproject.FakeRex(t)

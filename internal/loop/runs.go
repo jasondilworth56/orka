@@ -87,10 +87,11 @@ func runNumber(numbered run.Run) int {
 	return number
 }
 
-// startRuns starts a Run for each Step that a Task can start now, up to MaxOpenAgentRuns for agents and MaxOpenRuns
-// for programs. Human Runs have no maximum.
+// startRuns starts a Run for each Step that a Task can start now, up to the maximum of agent Runs in the settings for
+// agents and MaxOpenRuns for programs. Human Runs have no maximum.
 func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
+	maxAgents := loop.config.Settings.AgentRunMaximum()
 	var changes []event.Event
 	for _, id := range sortedTaskIDs(current) {
 		candidate := current[id]
@@ -102,7 +103,7 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 		}
 		for _, step := range loop.stepsToStart(candidate, runsByTask[id]) {
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
-			if (agent && openAgents >= MaxOpenAgentRuns) || (!agent && !human && openPrograms >= MaxOpenRuns) {
+			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
 				continue
 			}
 			started, startChanges := loop.startRun(candidate, step, now)

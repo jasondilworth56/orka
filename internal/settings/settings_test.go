@@ -191,6 +191,33 @@ func TestAWorkerAndAStepLoad(t *testing.T) {
 	}
 }
 
+// TestTheMaximumOfAgentRunsIsOneWhenTheSettingsGiveNone proves the default maximum of agent Runs.
+func TestTheMaximumOfAgentRunsIsOneWhenTheSettingsGiveNone(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOneStep))
+
+	if err != nil || loaded.AgentRunMaximum() != 1 {
+		t.Fatalf("AgentRunMaximum = %d, %v", loaded.AgentRunMaximum(), err)
+	}
+}
+
+// TestTheSettingsCanChangeTheMaximumOfAgentRuns proves that max_agent_runs sets the maximum.
+func TestTheSettingsCanChangeTheMaximumOfAgentRuns(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\nmax_agent_runs: 3\nsource:\n  kind: markdown\n"))
+
+	if err != nil || loaded.AgentRunMaximum() != 3 {
+		t.Fatalf("AgentRunMaximum = %d, %v", loaded.AgentRunMaximum(), err)
+	}
+}
+
+// TestAMaximumOfAgentRunsBelowOneIsRefused proves that a maximum of 0 cannot stop every agent Run without a word.
+func TestAMaximumOfAgentRunsBelowOneIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nmax_agent_runs: 0\nsource:\n  kind: markdown\n"))
+
+	if message != ".orka/settings.yaml: max_agent_runs 0 is less than 1: use 1 or more" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
 // TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone proves the default interval.
 func TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone(t *testing.T) {
 	loaded, err := settings.Load(projectWithSettings(t, withOneStep))
