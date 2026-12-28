@@ -2,9 +2,14 @@
 package source
 
 import (
+	"errors"
+
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/task"
 )
+
+// ErrRunGone says that the Run Record of a Run is no longer in the Source, such as a deleted comment. Nothing can write it again.
+var ErrRunGone = errors.New("the Run Record is gone from the Source")
 
 // TaskError says that orka could not read one Task, or one Run Record of a Task, in a Source.
 type TaskError struct {
@@ -35,7 +40,11 @@ type Source interface {
 	ListRuns() ([]run.Run, []TaskError, error)
 	// CreateRun gives the Run the next free number for its Task and Step, writes its Run Record and returns it with its ID.
 	CreateRun(newRun run.Run) (run.Run, error)
-	// UpdateRun reads a Run, calls change and writes the result, with no other writer in between.
+	// UpdateRun reads a Run, calls change and writes the result, with no other writer on this machine in between.
 	// If change returns an error, UpdateRun writes nothing and returns that error.
 	UpdateRun(id string, change func(*run.Run) error) error
+	// CreateTask makes a new Task in Ready.
+	CreateTask(title, body string) (task.Task, error)
+	// SetWaiting adds or removes the Waiting Label of a Task.
+	SetWaiting(taskID string, waiting bool) error
 }
