@@ -45,7 +45,10 @@ func TestATaskFileGivesATaskWithItsFields(t *testing.T) {
 	tasks, taskErrors := listTasks(t, project)
 
 	want := task.Task{ID: "add-the-lock-file", Title: "Add the lock file", State: task.InProgress}
-	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0] != want {
+	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].Marker == "" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+	if tasks[0].Marker = ""; tasks[0] != want {
 		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
 	}
 }

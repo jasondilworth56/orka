@@ -1,109 +1,132 @@
-// Package loop checks the Source at a fixed interval and sends an Event for each change.
+// Package loop checks the Source at a fixed interval, starts and settles Runs, and sends an Event for each change.
 // It draws nothing.
 package loop
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/worker"
 )
 
-// Interval is the time between two passes of the loop.
-const Interval = 30 * time.Second
+// MaxOpenRuns stops a pushed branch with many Ready Tasks from starting a process for each one at once.
+const MaxOpenRuns = 4
 
-// Run makes one pass at once, then one pass each interval until ctx ends. It closes events when it returns.
-func Run(ctx context.Context, taskSource source.Source, interval time.Duration, events chan<- event.Event) {
+// Config is what the loop needs from the command line.
+type Config struct {
+	Settings      settings.Settings
+	ProjectFolder string
+	// Kill closes when orka must end every process group at once, such as on a second Ctrl-C.
+	Kill <-chan struct{}
+}
+
+// looper holds what one call of Run keeps while it runs.
+type looper struct {
+	taskSource source.Source
+	config     Config
+	processes  map[string]*worker.Process
+	exits      chan worker.Exit
+	memory     passMemory
+	// earlierCopyEnded is true once the Runs that an earlier copy left Running are ended.
+	earlierCopyEnded bool
+	earlierCopyError string
+}
+
+// Run ends the Runs of an earlier copy, then makes one pass at once and one pass each interval until ctx ends.
+// When ctx ends, it stops each process that it started and marks its Run Failed. It closes events when it returns.
+func Run(ctx context.Context, taskSource source.Source, config Config, events chan<- event.Event) {
 	defer close(events)
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(config.Settings.Interval)
 	defer ticker.Stop()
 
-	var memory passMemory
-	for {
-		for _, change := range memory.pass(taskSource, time.Now()) {
-			select {
-			case events <- change:
-			case <-ctx.Done():
-				return
-			}
-		}
+	loop := &looper{
+		taskSource: taskSource,
+		config:     config,
+		processes:  map[string]*worker.Process{},
+		exits:      make(chan worker.Exit, MaxOpenRuns),
+	}
+	defer loop.killOnPanic()
+
+	var pending []event.Event
+waiting:
+	// The context check comes first, so no pass starts a Run after Ctrl-C.
+	for ctx.Err() == nil && send(ctx, events, append(pending, loop.pass(time.Now())...)) {
 		select {
 		case <-ticker.C:
+			pending = nil
+		case exit := <-loop.exits:
+			pending = loop.processEnded(exit, time.Now())
 		case <-ctx.Done():
-			return
+			break waiting
 		}
+	}
+	// The printer reads until the channel closes, so these sends cannot block for ever.
+	for _, change := range loop.stopAll(time.Now()) {
+		events <- change
 	}
 }
 
-// passMemory is what the loop keeps from one pass to the next.
-type passMemory struct {
-	tasks       map[string]task.Task
-	fileErrors  map[string]string
-	sourceError string
+// send sends each Event, and reports false if ctx ended first.
+func send(ctx context.Context, events chan<- event.Event, changes []event.Event) bool {
+	for _, change := range changes {
+		select {
+		case events <- change:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return ctx.Err() == nil
 }
 
-// pass reads the Source once and returns the Events for what changed since the last pass.
-func (memory *passMemory) pass(taskSource source.Source, now time.Time) []event.Event {
-	tasks, taskErrors, err := taskSource.ListTasks()
-	if err != nil {
-		if err.Error() == memory.sourceError {
-			return nil
+// stopAll stops every process that this copy started, all at the same time, and marks each Run Failed.
+// If Kill closes while they stop, every group gets SIGKILL at once.
+func (loop *looper) stopAll(now time.Time) []event.Event {
+	var stopping sync.WaitGroup
+	for _, process := range loop.processes {
+		stopping.Go(process.Stop)
+	}
+	stopped := make(chan struct{})
+	go func() {
+		stopping.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-loop.config.Kill:
+		for _, process := range loop.processes {
+			process.Kill()
 		}
-		memory.sourceError = err.Error()
-		return []event.Event{{Time: now, Kind: event.SourceNotRead, Message: err.Error()}}
+		<-stopped
 	}
-	memory.sourceError = ""
 
-	current := make(map[string]task.Task, len(tasks))
-	for _, readTask := range tasks {
-		current[readTask.ID] = readTask
-	}
 	var changes []event.Event
-	fileErrors := make(map[string]string, len(taskErrors))
-	for _, taskError := range taskErrors {
-		// Keep the Task from the last pass, so a file that an editor is writing does not look deleted.
-		if previous, known := memory.tasks[taskError.ID]; known && taskError.ID != "" {
-			current[taskError.ID] = previous
-		}
-		message := taskError.Err.Error()
-		fileErrors[taskError.Ref] = message
-		if memory.fileErrors[taskError.Ref] != message {
-			changes = append(changes, event.Event{Time: now, Kind: event.TaskFileNotRead, Ref: taskError.Ref, Message: message})
-		}
+	for _, id := range slices.Sorted(maps.Keys(loop.processes)) {
+		changes = append(changes, loop.failRun(id, "orka stopped while the Run was running", now)...)
 	}
-	changes = append(changes, compare(memory.tasks, current, now)...)
-	memory.tasks = current
-	memory.fileErrors = fileErrors
-	return changes
+	loop.processes = map[string]*worker.Process{}
+	return append(changes, loop.savePIDs(now)...)
 }
 
-// compare returns TaskFound, TaskChanged and TaskGone Events in the order of the Task IDs.
-func compare(previous, current map[string]task.Task, now time.Time) []event.Event {
-	var changes []event.Event
-	for _, id := range sortedIDs(previous, current) {
-		before, wasThere := previous[id]
-		after, isThere := current[id]
-		switch {
-		case !wasThere:
-			changes = append(changes, event.Event{Time: now, Kind: event.TaskFound, Task: after})
-		case !isThere:
-			changes = append(changes, event.Event{Time: now, Kind: event.TaskGone, Task: before})
-		case before.Title != after.Title || before.State != after.State || before.NotDoneReason != after.NotDoneReason:
-			changes = append(changes, event.Event{Time: now, Kind: event.TaskChanged, Task: after})
+// killOnPanic sends SIGKILL to every process group if the loop panics, so no Worker outlives orka.
+func (loop *looper) killOnPanic() {
+	if recovered := recover(); recovered != nil {
+		for _, process := range loop.processes {
+			process.Kill()
 		}
+		panic(recovered)
 	}
-	return changes
 }
 
 // sortedIDs returns every Task ID in either map, in order.
 func sortedIDs(previous, current map[string]task.Task) []string {
-	ids := make([]string, 0, len(current))
-	for id := range current {
-		ids = append(ids, id)
-	}
+	ids := slices.Sorted(maps.Keys(current))
 	for id := range previous {
 		if _, isThere := current[id]; !isThere {
 			ids = append(ids, id)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/testproject"
@@ -164,4 +165,164 @@ func TestAMissingFileIsNotFound(t *testing.T) {
 	if _, err := safefile.ReadRegular(t.TempDir(), "a.md", 10); !errors.Is(err, safefile.ErrNotFound) {
 		t.Fatalf("ReadRegular = %v, want ErrNotFound", err)
 	}
+}
+
+// writeFile writes a file in the project for a test, at mode perm.
+func writeFile(t *testing.T, project, name, content string, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project, name), []byte(content), perm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(project, name), perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertFile fails the test unless the file holds want at mode perm, and the folder holds no other file.
+func assertFile(t *testing.T, project, name, want string, perm os.FileMode) {
+	t.Helper()
+	path := filepath.Join(project, name)
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != want {
+		t.Fatalf("%s = %q, %v, want %q", name, content, err, want)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode() != perm {
+		t.Fatalf("%s mode = %v, %v, want %v", name, info.Mode(), err, perm)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".orka-write-") {
+			t.Fatalf("a temporary file is left: %s", entry.Name())
+		}
+	}
+}
+
+// TestWriteAtomicWritesTheFileAtItsModeAndLeavesNoTemporaryFile proves the normal case of a write.
+func TestWriteAtomicWritesTheFileAtItsModeAndLeavesNoTemporaryFile(t *testing.T) {
+	project := t.TempDir()
+	writeFile(t, project, "a.md", "old", 0o644)
+
+	if err := safefile.WriteAtomic(project, "a.md", []byte("new"), 0o600, safefile.Stamp{}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertFile(t, project, "a.md", "new", 0o600)
+}
+
+// TestWriteAtomicRefusesAFolderThatIsASymlink proves that a write cannot go through a symlinked folder.
+func TestWriteAtomicRefusesAFolderThatIsASymlink(t *testing.T) {
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, "real"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(project, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	err := safefile.WriteAtomic(project, "link/a.md", []byte("new"), 0o600, safefile.Stamp{})
+
+	assertErrorContains(t, err, "symlink")
+	if _, statErr := os.Stat(filepath.Join(project, "real", "a.md")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the write went through the symlink: %v", statErr)
+	}
+}
+
+// TestAStampedWriteKeepsTheModeOfTheFile proves that a private Task file stays private after orka changes it.
+func TestAStampedWriteKeepsTheModeOfTheFile(t *testing.T) {
+	project := t.TempDir()
+	writeFile(t, project, "a.md", "old", 0o600)
+	_, stamp, err := safefile.ReadStamped(project, "a.md", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := safefile.WriteAtomic(project, "a.md", []byte("new"), 0o644, stamp); err != nil {
+		t.Fatal(err)
+	}
+
+	assertFile(t, project, "a.md", "new", 0o600)
+}
+
+// TestAStampedWriteRefusesAFileThatSomeoneChangedAfterTheRead proves that orka does not write over a person's edit.
+func TestAStampedWriteRefusesAFileThatSomeoneChangedAfterTheRead(t *testing.T) {
+	project := t.TempDir()
+	writeFile(t, project, "a.md", "old", 0o600)
+	_, stamp, err := safefile.ReadStamped(project, "a.md", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project, "a.md", "edited by a person", 0o600)
+
+	err = safefile.WriteAtomic(project, "a.md", []byte("new"), 0o644, stamp)
+
+	if !errors.Is(err, safefile.ErrChanged) {
+		t.Fatalf("WriteAtomic error = %v, want ErrChanged", err)
+	}
+	assertFile(t, project, "a.md", "edited by a person", 0o600)
+}
+
+// TestAStampedWriteRefusesAFileWithTheSameSizeButANewTime proves that an edit of the same length is still seen.
+func TestAStampedWriteRefusesAFileWithTheSameSizeButANewTime(t *testing.T) {
+	project := t.TempDir()
+	writeFile(t, project, "a.md", "old", 0o600)
+	_, stamp, err := safefile.ReadStamped(project, "a.md", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project, "a.md", "new", 0o600)
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(filepath.Join(project, "a.md"), later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	err = safefile.WriteAtomic(project, "a.md", []byte("orka"), 0o644, stamp)
+
+	if !errors.Is(err, safefile.ErrChanged) {
+		t.Fatalf("WriteAtomic error = %v, want ErrChanged", err)
+	}
+}
+
+// TestCreateNewRefusesANameThatExists proves that two Runs cannot get one Run Record.
+func TestCreateNewRefusesANameThatExists(t *testing.T) {
+	project := t.TempDir()
+	writeFile(t, project, "a.md", "first", 0o600)
+
+	err := safefile.CreateNew(project, "a.md", []byte("second"), 0o600)
+
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("CreateNew error = %v, want ErrExist", err)
+	}
+	assertFile(t, project, "a.md", "first", 0o600)
+}
+
+// TestMakeFoldersMakesEachLevel proves the normal case.
+func TestMakeFoldersMakesEachLevel(t *testing.T) {
+	project := t.TempDir()
+
+	if err := safefile.MakeFolders(project, ".tasks/.runs/fix"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := safefile.CheckRealFolder(project, ".tasks/.runs/fix"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestMakeFoldersRefusesALevelThatIsASymlink proves that a pushed symlink cannot move the Run Records.
+func TestMakeFoldersRefusesALevelThatIsASymlink(t *testing.T) {
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, ".tasks", "elsewhere"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", filepath.Join(project, ".tasks", ".runs")); err != nil {
+		t.Fatal(err)
+	}
+
+	err := safefile.MakeFolders(project, ".tasks/.runs/fix")
+
+	assertErrorContains(t, err, "symlink")
 }

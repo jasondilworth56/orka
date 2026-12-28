@@ -1,9 +1,12 @@
 // Package source holds what orka needs from every Source.
 package source
 
-import "github.com/jasondilworth56/orka/internal/task"
+import (
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/task"
+)
 
-// TaskError says that orka could not read one Task in a Source.
+// TaskError says that orka could not read one Task, or one Run Record of a Task, in a Source.
 type TaskError struct {
 	// Ref is the place in the Source, such as a path from the project folder. It never holds an absolute path.
 	Ref string
@@ -22,4 +25,15 @@ type Source interface {
 	// ListTasks returns the Tasks that it can read and one TaskError for each Task that it cannot.
 	// The error is for a Source that it cannot read at all.
 	ListTasks() ([]task.Task, []TaskError, error)
+	// SetTaskState gives a Task a new Task State. The reason is for Not Done only.
+	// It refuses if the Task changed in the Source since ListTasks returned current.
+	SetTaskState(current task.Task, state task.State, reason string) error
+
+	// ListRuns returns every Run that it can read, and one TaskError for each Run Record that it cannot.
+	ListRuns() ([]run.Run, []TaskError, error)
+	// CreateRun gives the Run the next free number for its Task and Step, writes its Run Record and returns it with its ID.
+	CreateRun(newRun run.Run) (run.Run, error)
+	// UpdateRun reads a Run, calls change and writes the result, with no other writer in between.
+	// If change returns an error, UpdateRun writes nothing and returns that error.
+	UpdateRun(id string, change func(*run.Run) error) error
 }

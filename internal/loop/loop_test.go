@@ -10,6 +10,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/loop"
 	"github.com/jasondilworth56/orka/internal/markdown"
+	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
 
@@ -27,7 +28,7 @@ func running(t *testing.T, project string) <-chan event.Event {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		loop.Run(ctx, markdownSource, testInterval, events)
+		loop.Run(ctx, markdownSource, loop.Config{Settings: settings.Settings{Interval: testInterval}, ProjectFolder: project}, events)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -197,7 +198,7 @@ func TestRunClosesTheChannelWhenTheContextEnds(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan event.Event)
-	go loop.Run(ctx, markdownSource, testInterval, events)
+	go loop.Run(ctx, markdownSource, loop.Config{Settings: settings.Settings{Interval: testInterval}}, events)
 
 	// Nobody reads the TaskFound Event, so the loop must stop while it waits to send.
 	cancel()

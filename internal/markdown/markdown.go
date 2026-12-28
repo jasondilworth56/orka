@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jasondilworth56/orka/internal/frontmatter"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/strictyaml"
@@ -18,16 +19,15 @@ const (
 	maxFileSize = 1 << 20
 )
 
-// A Task ID becomes part of a git branch name later, so it must not start with a hyphen.
-var taskFileName = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,63})\.md$`)
+var taskFileName = regexp.MustCompile(`^(` + task.IDPattern + `)\.md$`)
 
 // Source reads the Tasks in the Tasks folder of one project.
 type Source struct {
 	projectFolder string
 }
 
-// frontmatter is what a Task file can hold between its two --- lines.
-type frontmatter struct {
+// taskFields is what a Task file can hold between its two --- lines.
+type taskFields struct {
 	Title  string `yaml:"title"`
 	State  string `yaml:"state"`
 	Reason string `yaml:"reason"`
@@ -71,16 +71,16 @@ func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task
 	if id == "" {
 		return task.Task{}, errors.New("not a Task file: a Task file name has lower-case letters, digits and hyphens, then .md")
 	}
-	content, err := safefile.ReadRegular(markdownSource.projectFolder, relativePath, maxFileSize)
+	content, stamp, err := safefile.ReadStamped(markdownSource.projectFolder, relativePath, maxFileSize)
 	if err != nil {
 		return task.Task{}, err
 	}
-	header, err := frontmatterOf(string(content))
+	header, _, err := frontmatter.Split(string(content))
 	if err != nil {
 		return task.Task{}, err
 	}
 
-	var fields frontmatter
+	var fields taskFields
 	// The leading newline stands for the opening --- line, so YAML line numbers match the file.
 	if problems := strictyaml.Decode([]byte("\n"+header), &fields); len(problems) > 0 {
 		return task.Task{}, errors.Join(problems...)
@@ -95,7 +95,7 @@ func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task
 	if state != task.NotDone && fields.Reason != "" {
 		return task.Task{}, errors.New("a reason is only for state: not done")
 	}
-	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason}, nil
+	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason, Marker: stamp.Marker()}, nil
 }
 
 // taskID returns the Task ID in a Task file name, or empty if the name breaks the rule.
@@ -105,27 +105,4 @@ func taskID(fileName string) string {
 		return ""
 	}
 	return match[1]
-}
-
-// frontmatterOf returns the YAML between the first two --- lines. orka does not keep the body yet.
-// It removes a byte order mark and CR characters first, so a file saved on Windows or an old Mac still splits.
-func frontmatterOf(content string) (string, error) {
-	content = strings.TrimPrefix(content, "\ufeff")
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	content = strings.ReplaceAll(content, "\r", "\n")
-	lines := strings.SplitAfter(content, "\n")
-
-	if !isDashLine(lines[0]) {
-		return "", errors.New("no frontmatter: start the file with a --- line")
-	}
-	for index := 1; index < len(lines); index++ {
-		if isDashLine(lines[index]) {
-			return strings.Join(lines[1:index], ""), nil
-		}
-	}
-	return "", errors.New("no closing --- line after the frontmatter")
-}
-
-func isDashLine(line string) bool {
-	return strings.TrimSuffix(line, "\n") == "---"
 }

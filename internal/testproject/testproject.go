@@ -3,6 +3,7 @@ package testproject
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,5 +52,25 @@ func AssertContains(t *testing.T, text string, wanted ...string) {
 		if !strings.Contains(text, part) {
 			t.Errorf("%q does not contain %q", text, part)
 		}
+	}
+}
+
+// WriteRunRecord writes a Run Record by hand, as a person, a pushed commit or an earlier copy of orka could leave it.
+func WriteRunRecord(t *testing.T, project, taskID, name, content string) {
+	t.Helper()
+	folder := filepath.Join(project, ".tasks", ".runs", taskID)
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Git runs git in the project and fails the test if git fails.
+func Git(t *testing.T, project string, args ...string) {
+	t.Helper()
+	if output, err := exec.Command("git", append([]string{"-C", project}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // Only tests call it, with their own arguments.
+		t.Fatalf("git %v: %v: %s", args, err, output)
 	}
 }

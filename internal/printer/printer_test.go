@@ -2,11 +2,13 @@ package printer_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/printer"
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/task"
 )
 
@@ -87,5 +89,45 @@ func TestPrintWritesOneLineForEachEventUntilTheChannelCloses(t *testing.T) {
 
 	if output.String() != "12:00:00 Task found: a (Ready)\n12:00:00 Task gone: a (Ready)\n" {
 		t.Fatalf("output = %q", output.String())
+	}
+}
+
+// TestAStartedRunShowsItsStepAndWorker proves the line for a Run that orka starts.
+func TestAStartedRunShowsItsStepAndWorker(t *testing.T) {
+	started := event.Event{Time: noon, Kind: event.RunStarted, Run: run.Run{ID: "fix/build-1", Step: "build", Worker: "script", State: run.Running}}
+
+	if line := printer.Line(started); line != "12:00:00 Run started: fix/build-1 (build by script)" {
+		t.Fatalf("Line = %q", line)
+	}
+}
+
+// TestAnEndedRunShowsItsOutcomeAndSummary proves the line for a Run that a Worker reported.
+func TestAnEndedRunShowsItsOutcomeAndSummary(t *testing.T) {
+	ended := event.Event{Time: noon, Kind: event.RunEnded, Run: run.Run{ID: "fix/build-1", State: run.Done, Outcome: run.OutcomeFailed, Summary: "Tests fail.\nSee the log."}}
+
+	if line := printer.Line(ended); line != "12:00:00 Run ended: fix/build-1 (Done: failed) Tests fail. | See the log." {
+		t.Fatalf("Line = %q", line)
+	}
+}
+
+// TestAFailedRunShowsWhyItFailed proves the line for a Run whose Worker broke.
+func TestAFailedRunShowsWhyItFailed(t *testing.T) {
+	ended := event.Event{Time: noon, Kind: event.RunEnded, Run: run.Run{ID: "fix/build-1", State: run.Failed, Failure: "the process exited with code 1 and gave no report"}}
+
+	if line := printer.Line(ended); line != "12:00:00 Run ended: fix/build-1 (Failed) the process exited with code 1 and gave no report" {
+		t.Fatalf("Line = %q", line)
+	}
+}
+
+// TestRunFieldsFromACommittedRunRecordCannotSendEscapeSequences proves that every Run field goes through safetext.
+func TestRunFieldsFromACommittedRunRecordCannotSendEscapeSequences(t *testing.T) {
+	hostile := "\x1b]52;c;cm0gLXJmIH4K\a"
+	started := event.Event{Time: noon, Kind: event.RunStarted, Run: run.Run{ID: "fix/build-1", Step: hostile, Worker: hostile, State: run.Running}}
+	ended := event.Event{Time: noon, Kind: event.RunEnded, Run: run.Run{ID: "fix/build-1", State: run.Failed, Outcome: run.Outcome(hostile), Failure: hostile, Summary: hostile}}
+
+	for _, line := range []string{printer.Line(started), printer.Line(ended)} {
+		if strings.ContainsAny(line, "\x1b\a") {
+			t.Errorf("Line = %q holds a control character", line)
+		}
 	}
 }

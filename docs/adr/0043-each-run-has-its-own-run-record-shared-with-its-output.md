@@ -11,4 +11,4 @@ The one clash left is a Run that reports while the loop stops it. Later, the own
 
 ## Consequences
 
-A Task gets one comment for each Run, about 9 to 15 for a typical Task. Each new comment notifies people who watch the issue. In a Markdown Source, each Run has its own section in the second file.
+A Task gets one comment for each Run, about 9 to 15 for a typical Task. Each new comment notifies people who watch the issue. In a Markdown Source, each Run has its own file in `.tasks/.runs/<task-id>/`.

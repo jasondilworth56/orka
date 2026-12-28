@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safetext"
 )
 
@@ -26,6 +27,9 @@ func Line(received event.Event) string {
 	if received.Message != "" {
 		return prefix + oneLine(received.Message)
 	}
+	if received.Run.ID != "" {
+		return prefix + runText(received.Run)
+	}
 
 	shown := received.Task
 	state := shown.State.String()
@@ -37,6 +41,22 @@ func Line(received event.Event) string {
 		line += " " + safetext.Escape(shown.Title)
 	}
 	return line
+}
+
+// runText gives a Run's ID, its Step and Worker or its result, and the summary or the failure.
+func runText(shown run.Run) string {
+	if !shown.State.Ended() {
+		return safetext.Escape(shown.ID) + " (" + safetext.Escape(shown.Step) + " by " + safetext.Escape(shown.Worker) + ")"
+	}
+	result := shown.State.String()
+	if shown.Outcome != "" {
+		result += ": " + string(shown.Outcome)
+	}
+	text := safetext.Escape(shown.ID) + " (" + safetext.Escape(result) + ")"
+	if detail := shown.Failure + shown.Summary; detail != "" {
+		text += " " + oneLine(detail)
+	}
+	return text
 }
 
 // label gives the Event Kind with a capital first letter.
