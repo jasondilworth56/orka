@@ -72,6 +72,25 @@ func TestTheBoardShowsEachTaskWithItsTaskStateAndItsOpenRuns(t *testing.T) {
 	}
 }
 
+// TestTheParallelRunsOfOneTaskShowAsSeparateRuns proves that a branch shows each of its open Runs on its own line.
+func TestTheParallelRunsOfOneTaskShowAsSeparateRuns(t *testing.T) {
+	reviewing := run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", Worker: "claude", State: run.Running}
+	writing := run.Run{ID: "fix/docs-1", TaskID: "fix", Step: "docs", Worker: "pi", State: run.Running}
+	model := fed(t,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "fix", Title: "Fix the login", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunStarted, Run: reviewing},
+		event.Event{Time: noon, Kind: event.RunStarted, Run: writing},
+	)
+
+	board := shown(model)
+
+	for _, want := range []string{"2 open Runs", "review-1 claude · Running", "docs-1 pi · Running"} {
+		if !strings.Contains(board, want) {
+			t.Fatalf("the board has no %q:\n%s", want, board)
+		}
+	}
+}
+
 // TestAnEndedRunLeavesTheBoardAndTheTaskMovesColumn proves that the board shows only open Runs.
 func TestAnEndedRunLeavesTheBoardAndTheTaskMovesColumn(t *testing.T) {
 	building := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Running}
