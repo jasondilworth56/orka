@@ -18,6 +18,8 @@ const (
 	TaskFileNotRead Kind = "task file not read"
 	SourceNotRead   Kind = "source not read"
 
+	// RunFound is for each open Run that the first pass reads, so a screen can show Runs that an earlier copy started.
+	RunFound         Kind = "run found"
 	RunStarted       Kind = "run started"
 	RunEnded         Kind = "run ended"
 	RunRecordNotRead Kind = "run record not read"

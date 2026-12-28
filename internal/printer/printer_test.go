@@ -101,6 +101,15 @@ func TestAStartedRunShowsItsStepAndWorker(t *testing.T) {
 	}
 }
 
+// TestAFoundRunShowsItsStepAndWorker proves the line for an open Run that the first pass reads.
+func TestAFoundRunShowsItsStepAndWorker(t *testing.T) {
+	found := event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "fix/build-1", Step: "build", Worker: "claude", State: run.Waiting}}
+
+	if line := printer.Line(found); line != "12:00:00 Run found: fix/build-1 (build by claude)" {
+		t.Fatalf("Line = %q", line)
+	}
+}
+
 // TestAnEndedRunShowsItsOutcomeAndSummary proves the line for a Run that a Worker reported.
 func TestAnEndedRunShowsItsOutcomeAndSummary(t *testing.T) {
 	ended := event.Event{Time: noon, Kind: event.RunEnded, Run: run.Run{ID: "fix/build-1", State: run.Done, Outcome: run.OutcomeFailed, Summary: "Tests fail.\nSee the log."}}

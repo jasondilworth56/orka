@@ -1,0 +1,223 @@
+// Package tui draws the board of Tasks and their open Runs from the loop's Events.
+// It never asks the loop or the Source directly.
+package tui
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/printer"
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/safetext"
+	"github.com/jasondilworth56/orka/internal/task"
+)
+
+// recentLines is how many of the last Events the board shows under the columns.
+const recentLines = 5
+
+// columns are the Task States in the order that the board shows them.
+var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
+
+// Run shows the board until the events channel closes. On Ctrl-C it calls stop and goes on drawing while orka stops.
+func Run(events <-chan event.Event, stop func(), output io.Writer) error {
+	program := tea.NewProgram(New(events, stop), tea.WithOutput(output), tea.WithoutSignalHandler())
+	_, err := program.Run()
+	return err
+}
+
+// eventMsg carries one Event from the loop into Update.
+type eventMsg event.Event
+
+// closedMsg says that the loop closed its Events.
+type closedMsg struct{}
+
+// Board is the Bubble Tea model of the board.
+type Board struct {
+	events   <-chan event.Event
+	stop     func()
+	tasks    map[string]task.Task
+	openRuns map[string]run.Run
+	recent   []string
+	stopping bool
+	width    int
+	height   int
+}
+
+// New gives a Board that reads events and calls stop when the person presses Ctrl-C.
+func New(events <-chan event.Event, stop func()) Board {
+	return Board{events: events, stop: stop, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+}
+
+// Init starts the wait for the first Event.
+func (board Board) Init() tea.Cmd {
+	return board.nextEvent
+}
+
+// nextEvent waits for the next Event, or for the channel to close.
+func (board Board) nextEvent() tea.Msg {
+	received, open := <-board.events
+	if !open {
+		return closedMsg{}
+	}
+	return eventMsg(received)
+}
+
+// Update applies one message to the board.
+func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	switch typed := message.(type) {
+	case eventMsg:
+		board = board.apply(event.Event(typed))
+		return board, board.nextEvent
+	case closedMsg:
+		return board, tea.Quit
+	case tea.WindowSizeMsg:
+		board.width, board.height = typed.Width, typed.Height
+	case tea.KeyPressMsg:
+		if typed.String() == "ctrl+c" {
+			board.stopping = true
+			board.stop()
+		}
+	}
+	return board, nil
+}
+
+// apply changes the Tasks and open Runs that an Event names, and adds its line to the recent lines.
+func (board Board) apply(received event.Event) Board {
+	board.tasks = maps.Clone(board.tasks)
+	board.openRuns = maps.Clone(board.openRuns)
+	switch received.Kind {
+	case event.TaskFound, event.TaskChanged:
+		board.tasks[received.Task.ID] = received.Task
+	case event.TaskGone:
+		delete(board.tasks, received.Task.ID)
+	case event.RunFound, event.RunStarted, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
+		if received.Run.State.Ended() {
+			delete(board.openRuns, received.Run.ID)
+		} else {
+			board.openRuns[received.Run.ID] = received.Run
+		}
+	}
+	board.recent = append(board.recent, printer.Line(received))
+	if len(board.recent) > recentLines {
+		board.recent = board.recent[len(board.recent)-recentLines:]
+	}
+	return board
+}
+
+var (
+	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("5"))
+	headingStyle = lipgloss.NewStyle().Bold(true).Underline(true)
+	faintStyle   = lipgloss.NewStyle().Faint(true)
+	warnStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	stateColours = map[task.State]string{task.Ready: "4", task.InProgress: "3", task.Done: "2", task.NotDone: "1"}
+	runColours   = map[run.State]string{run.Queued: "8", run.Running: "4", run.Waiting: "3"}
+)
+
+// View draws the heading, a column for each Task State, the recent Events and the key help.
+func (board Board) View() tea.View {
+	columnWidth := max(board.width/len(columns)-1, 12)
+	footer := board.footer()
+	columnHeight := max(board.height-2-lipgloss.Height(footer), 3)
+
+	drawn := make([]string, 0, len(columns))
+	for _, state := range columns {
+		drawn = append(drawn, board.column(state, columnWidth, columnHeight))
+	}
+	heading := titleStyle.Render("orka") + faintStyle.Render(fmt.Sprintf("  %d Tasks, %d open Runs", len(board.tasks), len(board.openRuns)))
+	body := lipgloss.JoinHorizontal(lipgloss.Top, drawn...)
+	view := tea.NewView(heading + "\n\n" + body + "\n" + footer)
+	view.AltScreen = true
+	view.WindowTitle = "orka"
+	return view
+}
+
+// column draws the Tasks in one Task State, and says how many more there are when they do not fit.
+func (board Board) column(state task.State, width, height int) string {
+	ids := board.taskIDsIn(state)
+	heading := headingStyle.Foreground(lipgloss.Color(stateColours[state])).Render(fmt.Sprintf("%s (%d)", state, len(ids)))
+	lines := []string{heading}
+	for index, id := range ids {
+		card := board.card(board.tasks[id], width-2)
+		if len(lines)+len(card) > height-1 {
+			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d more", len(ids)-index)))
+			break
+		}
+		lines = append(lines, card...)
+	}
+	return lipgloss.NewStyle().Width(width).PaddingRight(1).Render(strings.Join(lines, "\n"))
+}
+
+// card gives the lines for one Task: its ID and title, its Not Done Reason, and each open Run with any open Question.
+func (board Board) card(shown task.Task, width int) []string {
+	bar := lipgloss.NewStyle().Foreground(lipgloss.Color(stateColours[shown.State])).Render("▌")
+	line := func(text string) string { return bar + ansi.Truncate(text, width, "…") }
+
+	lines := []string{line(lipgloss.NewStyle().Bold(true).Render(safetext.Escape(shown.ID)) + " " + safetext.Escape(shown.Title))}
+	if shown.NotDoneReason != "" {
+		lines = append(lines, line(faintStyle.Render(safetext.Escape(shown.NotDoneReason))))
+	}
+	for _, open := range board.runsOf(shown.ID) {
+		dot := lipgloss.NewStyle().Foreground(lipgloss.Color(runColours[open.State])).Render("●")
+		name := strings.TrimPrefix(open.ID, open.TaskID+"/")
+		lines = append(lines, line(fmt.Sprintf(" %s %s %s", dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
+		if open.HasOpenQuestion() {
+			asked := open.Questions[len(open.Questions)-1].Text
+			lines = append(lines, line(warnStyle.Render("   ? "+oneLine(asked))))
+		}
+	}
+	return append(lines, "")
+}
+
+// footer gives the recent Events and the key help.
+func (board Board) footer() string {
+	lines := []string{faintStyle.Render(strings.Repeat("─", board.width))}
+	for _, recent := range board.recent {
+		lines = append(lines, faintStyle.Render(ansi.Truncate(recent, board.width, "…")))
+	}
+	help := "Ctrl-C stops orka"
+	if board.stopping {
+		help = "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
+	}
+	return strings.Join(append(lines, warnStyle.Render(help)), "\n")
+}
+
+// taskIDsIn gives the IDs of the Tasks in a Task State, in the loop's order.
+func (board Board) taskIDsIn(state task.State) []string {
+	var ids []string
+	for id, listed := range board.tasks {
+		if listed.State == state {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, task.CompareIDs)
+	return ids
+}
+
+// runsOf gives the open Runs of a Task, in order of their IDs.
+func (board Board) runsOf(taskID string) []run.Run {
+	var runs []run.Run
+	for _, open := range board.openRuns {
+		if open.TaskID == taskID {
+			runs = append(runs, open)
+		}
+	}
+	slices.SortFunc(runs, func(first, second run.Run) int { return strings.Compare(first.ID, second.ID) })
+	return runs
+}
+
+// oneLine escapes each line of a text and joins them, so a Question with many lines stays on one line.
+func oneLine(text string) string {
+	parts := strings.Split(text, "\n")
+	for index, part := range parts {
+		parts[index] = safetext.Escape(part)
+	}
+	return strings.Join(parts, " ")
+}

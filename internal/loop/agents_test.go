@@ -244,6 +244,29 @@ func TestNoRunStartsUntilTheEarlierCopysTabsAreFound(t *testing.T) {
 	waitFor(t, events, event.RunStarted, anyEvent)
 }
 
+// TestTheFirstPassSendsRunFoundForEachOpenRun proves that a screen learns the Runs that orka cannot end yet at start.
+func TestTheFirstPassSendsRunFoundForEachOpenRun(t *testing.T) {
+	state := testproject.FakeRex(t)
+	if err := os.WriteFile(filepath.Join(state, "down"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\nstate: in progress\n---\n", "old.md": "---\nstate: done\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: running\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	testproject.WriteRunRecord(t, project, "old", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	var found []string
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunFound {
+			found = append(found, received.Run.ID)
+		}
+	}
+
+	if len(found) != 1 || found[0] != "fix/build-1" {
+		t.Fatalf("found = %v", found)
+	}
+}
+
 // TestAFailureThatCannotBeWrittenIsWrittenLater proves that a Run does not stay open for ever when one write fails.
 func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
 	testproject.FakeRex(t)

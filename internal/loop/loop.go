@@ -3,12 +3,9 @@
 package loop
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -155,23 +152,13 @@ func sortedIDs(previous, current map[string]task.Task) []string {
 			ids = append(ids, id)
 		}
 	}
-	slices.SortFunc(ids, compareTaskIDs)
+	slices.SortFunc(ids, task.CompareIDs)
 	return ids
 }
 
 // sortedTaskIDs returns the Task IDs of a map in order.
 func sortedTaskIDs(tasks map[string]task.Task) []string {
 	ids := slices.Collect(maps.Keys(tasks))
-	slices.SortFunc(ids, compareTaskIDs)
+	slices.SortFunc(ids, task.CompareIDs)
 	return ids
-}
-
-// compareTaskIDs orders issue numbers as numbers, so Task 5 comes before Task 10, and other IDs as text.
-func compareTaskIDs(first, second string) int {
-	firstNumber, firstErr := strconv.Atoi(first)
-	secondNumber, secondErr := strconv.Atoi(second)
-	if firstErr == nil && secondErr == nil {
-		return cmp.Compare(firstNumber, secondNumber)
-	}
-	return strings.Compare(first, second)
 }
