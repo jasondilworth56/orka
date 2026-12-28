@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 concurrency:
@@ -14,7 +12,7 @@ permissions:
 
 jobs:
   go:
-    name: Go — format, vet, lint, vulnerabilities, test, build
+    name: Go — pins, lint, vulnerabilities, test, build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,34 +21,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # A tag such as @v7 runs whatever the tag points at when it moves. Local
-      # ./ actions and docker:// images carry no third-party action code.
       - name: Third-party actions are SHA-pinned
-        run: |
-          set -euo pipefail
-          if grep -rnE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[^.[:space:]][^@[:space:]]*@' .github/workflows \
-            | grep -vE 'uses:[[:space:]]+docker://' \
-            | grep -vE '@[0-9a-fA-F]{40}([[:space:]]|$)'; then
-            echo "::error::every third-party action must pin a 40-hex commit SHA"
-            exit 1
-          fi
-      - name: Format
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::these files are not gofmt-formatted:"
-            echo "$unformatted"
-            exit 1
-          fi
-      - name: Vet
-        run: go vet ./...
+        run: make pins
+      - name: Read the golangci-lint version
+        id: versions
+        run: echo "golangci-lint=$(make -s golangci-lint-version)" >> "$GITHUB_OUTPUT"
+      # The action, not `make lint`, so that findings show on the pull request and the binary is cached.
       - name: Lint
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
-          version: v2.16.0
+          version: ${{ steps.versions.outputs.golangci-lint }}
       - name: Vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        run: make vuln
       - name: Test
-        run: go test ./...
+        run: make test
       - name: Build
-        run: go build ./...
+        run: make build
