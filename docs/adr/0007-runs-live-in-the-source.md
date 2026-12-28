@@ -2,7 +2,7 @@
 
 orka needs its Run records after a restart, and later every copy of orka must see them. So the Source adapter writes each Run into the Source, and orka keeps nothing of its own except the lock file. orka can also keep a local cache, but only one that it can delete and build again from the Source.
 
-A Markdown Source keeps its Runs in a file next to the Tasks file. Two machines could share that file only through git commits and conflicts, so a Markdown Source supports one copy of orka only. This is a limit of that Source, not of the design in ADR 0006.
+A Markdown Source keeps each Run in its own file in `.tasks/.runs/<task-id>/`, next to the Task files. Two machines could share those files only through git commits and conflicts, so a Markdown Source supports one copy of orka only. This is a limit of that Source, not of the design in ADR 0006.
 
 ## Considered Options
 
