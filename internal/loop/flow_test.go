@@ -99,3 +99,103 @@ func TestAReadyTaskThatRanBeforeGoesThroughEveryStepAgain(t *testing.T) {
 		t.Fatalf("first = %s, second = %s", first.Run.ID, second.Run.ID)
 	}
 }
+
+// withABranchAndAJoin gives settings where review and docs both need build, and ship needs review and docs.
+func withABranchAndAJoin() settings.Settings {
+	return settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: "sleep 30"}},
+		Steps: []settings.Step{
+			{Name: "build", Worker: "script"},
+			{Name: "review", Worker: "script", Needs: []string{"build"}},
+			{Name: "docs", Worker: "script", Needs: []string{"build"}},
+			{Name: "ship", Worker: "script", Needs: []string{"review", "docs"}},
+		},
+	}
+}
+
+// TestTwoStepsThatNeedTheSameStepStartAtTheSameTime proves that a branch starts each of its Steps as a separate Run.
+func TestTwoStepsThatNeedTheSameStepStartAtTheSameTime(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABranchAndAJoin())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, build.Run.ID, run.OutcomeDone)
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+	second := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if first.Run.ID != "fix/review-1" || second.Run.ID != "fix/docs-1" {
+		t.Fatalf("first = %s, second = %s", first.Run.ID, second.Run.ID)
+	}
+}
+
+// TestAJoinStartsOnlyWhenEveryStepThatItNeedsIsDone proves that a Step that needs two Steps waits for the second one.
+func TestAJoinStartsOnlyWhenEveryStepThatItNeedsIsDone(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABranchAndAJoin())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+	report(t, markdownSource, build.Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, anyEvent)
+	docs := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, review.Run.ID, run.OutcomeDone)
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a Run started before docs was Done: %+v", received.Run)
+		}
+	}
+	report(t, markdownSource, docs.Run.ID, run.OutcomeDone)
+	ship := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if ship.Run.ID != "fix/ship-1" {
+		t.Fatalf("the join started %s", ship.Run.ID)
+	}
+}
+
+// TestAFailedBranchMakesTheTaskNotDoneWhenTheOtherBranchEnds proves that orka waits for the open Run, then starts no join.
+func TestAFailedBranchMakesTheTaskNotDoneWhenTheOtherBranchEnds(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABranchAndAJoin())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+	report(t, markdownSource, build.Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, anyEvent)
+	docs := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, review.Run.ID, run.OutcomeFailed)
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.TaskChanged {
+			t.Fatalf("the Task moved while docs still ran: %+v", received.Task)
+		}
+	}
+	report(t, markdownSource, docs.Run.ID, run.OutcomeDone)
+
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.NotDone))
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a Run started after the failure: %+v", received.Run)
+		}
+	}
+}
+
+// TestAStepThatNeedsNothingAndFailedBeforeRunsAgainWhenTheTaskIsReadyAgain proves that the Runs before the latest Run of
+// the first Step do not count, also for a second Step that needs nothing.
+func TestAStepThatNeedsNothingAndFailedBeforeRunsAgainWhenTheTaskIsReadyAgain(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md",
+		"---\nversion: 1\nworker: script\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\nended: 2026-12-28T10:01:00Z\n---\n")
+	testproject.WriteRunRecord(t, project, "fix", "lint-1.md",
+		"---\nversion: 1\nworker: script\nstate: done\noutcome: failed\nstarted: 2026-12-28T10:00:00Z\nended: 2026-12-28T10:01:00Z\n---\n")
+	loaded := settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: "sleep 30"}},
+		Steps:    []settings.Step{{Name: "build", Worker: "script"}, {Name: "lint", Worker: "script"}},
+	}
+	_, events, _ := runningWith(t, project, loaded)
+
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+	second := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if first.Run.ID != "fix/build-2" || second.Run.ID != "fix/lint-2" {
+		t.Fatalf("first = %s, second = %s", first.Run.ID, second.Run.ID)
+	}
+}
