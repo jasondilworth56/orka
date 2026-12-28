@@ -61,6 +61,20 @@ func TestAnAgentWithNoPersonIsToldNotToAsk(t *testing.T) {
 	}
 }
 
+// TestEveryStepKindHasADefaultPrompt proves that a project needs no override for any built-in Step Kind.
+func TestEveryStepKindHasADefaultPrompt(t *testing.T) {
+	prompts, problems := prompt.Load(t.TempDir(), prompt.Kinds)
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	for _, kind := range prompt.Kinds {
+		built, err := prompts.Build(prompt.Input{Kind: kind, Task: fixLogin, Orka: "orka"})
+		if err != nil || !strings.HasPrefix(built, "You do the "+strings.ReplaceAll(kind, "-", " ")+" Step") {
+			t.Errorf("%s: prompt = %q, %v", kind, built, err)
+		}
+	}
+}
+
 // TestAnOverrideReplacesTheDefaultPrompt proves ADR 0018.
 func TestAnOverrideReplacesTheDefaultPrompt(t *testing.T) {
 	project := t.TempDir()
