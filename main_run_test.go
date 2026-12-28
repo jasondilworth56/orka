@@ -66,9 +66,20 @@ func (orka *runningOrka) linesFor(duration time.Duration) []string {
 // runReport runs orka report in folder with the extra environment, and returns its stdout, its stderr and its exit code.
 func runReport(t *testing.T, folder string, environment []string, args ...string) (string, string, int) {
 	t.Helper()
-	command := exec.Command(orkaBinary, append([]string{"report"}, args...)...)
+	return runOrka(t, folder, environment, append([]string{"report"}, args...)...)
+}
+
+// runOrka runs orka with args in folder with the extra environment, and returns its stdout, its stderr and its exit code.
+func runOrka(t *testing.T, folder string, environment []string, args ...string) (string, string, int) {
+	t.Helper()
+	command := exec.Command(orkaBinary, args...)
 	command.Dir = folder
-	command.Env = append(os.Environ(), "ORKA_RUN=", "ORKA_PROJECT=")
+	// Remove the variables, rather than empty them, because an empty ORKA_RUN still counts as a Worker.
+	for _, variable := range os.Environ() {
+		if !strings.HasPrefix(variable, "ORKA_RUN=") && !strings.HasPrefix(variable, "ORKA_PROJECT=") {
+			command.Env = append(command.Env, variable)
+		}
+	}
 	command.Env = append(command.Env, environment...)
 	var stdout, stderr strings.Builder
 	command.Stdout, command.Stderr = &stdout, &stderr
@@ -249,24 +260,6 @@ func TestTheIntervalSettingChangesHowOftenOrkaReadsTheSource(t *testing.T) {
 	orka.waitForLine(t, "Task found: b")
 }
 
-// TestALogFolderThatGitTracksIsRefused proves that the output of a Run cannot go into a commit unseen.
-func TestALogFolderThatGitTracksIsRefused(t *testing.T) {
-	folder := project(t, validSettings, nil)
-	logs := filepath.Join(folder, ".orka", "logs")
-	if err := os.MkdirAll(logs, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(logs, "x.log"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testproject.Git(t, folder, "init", "-q")
-	testproject.Git(t, folder, "add", ".orka/logs")
-
-	if message := refusal(t, folder); !strings.Contains(message, "git tracks .orka/logs") {
-		t.Fatalf("stderr = %q", message)
-	}
-}
-
 // TestDebugWritesTheOutputOfARunToAPrivateLogFile proves decision 19b.
 func TestDebugWritesTheOutputOfARunToAPrivateLogFile(t *testing.T) {
 	folder := project(t, settingsWithCommand("echo hello from the Worker; "+reportCommand("--outcome done"), "debug: true\n"), map[string]string{"fix.md": "---\n---\n"})
@@ -343,16 +336,23 @@ func TestAReportWithTooManyOrTooLongLinksIsRefused(t *testing.T) {
 	}
 }
 
-// TestAPIDFileThatGitTracksIsRefused proves that the local PID file cannot come from a commit.
-func TestAPIDFileThatGitTracksIsRefused(t *testing.T) {
-	folder := project(t, validSettings, nil)
-	if err := os.WriteFile(filepath.Join(folder, ".orka", "pids"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	testproject.Git(t, folder, "init", "-q")
-	testproject.Git(t, folder, "add", ".orka/pids")
+// TestAPrivateFileThatGitTracksIsRefused proves that the logs, the PIDs and the prompts, which can hold secrets, cannot come from or go into a commit unseen.
+func TestAPrivateFileThatGitTracksIsRefused(t *testing.T) {
+	for _, private := range []string{".orka/logs/fix/build-1.log", ".orka/pids", ".orka/run-prompts/fix/build-1.md"} {
+		t.Run(private, func(t *testing.T) {
+			folder := project(t, validSettings, nil)
+			if err := os.MkdirAll(filepath.Join(folder, filepath.Dir(private)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, private), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			testproject.Git(t, folder, "init", "-q")
+			testproject.Git(t, folder, "add", private)
 
-	if message := refusal(t, folder); !strings.Contains(message, "git tracks .orka/pids") {
-		t.Fatalf("stderr = %q", message)
+			if message := refusal(t, folder); !strings.Contains(message, "git tracks .orka/") {
+				t.Fatalf("stderr = %q", message)
+			}
+		})
 	}
 }

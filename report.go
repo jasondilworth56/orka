@@ -30,7 +30,7 @@ const (
 func report(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("orka report", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	runID := flags.String("run", os.Getenv(worker.RunVariable), "")
+	runFlag := flags.String("run", "", "")
 	outcomeText := flags.String("outcome", "", "")
 	summary := flags.String("summary", "", "")
 	var links []string
@@ -45,7 +45,11 @@ func report(args []string, stdout, stderr io.Writer) int {
 		return refuse(stderr, errors.New("orka report takes only flags: --run, --outcome, --summary and --link"))
 	}
 
-	reported, err := checkReport(*runID, *outcomeText, *summary, links)
+	runID, err := resolveRun(*runFlag)
+	if err != nil {
+		return refuse(stderr, err)
+	}
+	reported, err := checkReport(runID, *outcomeText, *summary, links)
 	if err != nil {
 		return refuse(stderr, err)
 	}
@@ -57,7 +61,10 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	err = markdownSource.UpdateRun(*runID, func(changed *orkarun.Run) error {
+	err = markdownSource.UpdateRun(runID, func(changed *orkarun.Run) error {
+		if changed.State == orkarun.Waiting {
+			return fmt.Errorf("the Run %s waits for the answer to its Question: record the answer first with orka question answer", changed.ID)
+		}
 		if changed.State != orkarun.Running {
 			return fmt.Errorf("the Run %s has already ended (%s): orka report ends only a Running Run", changed.ID, changed.State)
 		}
@@ -67,16 +74,14 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	_, _ = fmt.Fprintln(stdout, "orka: Run "+safetext.Escape(*runID)+" ended with the outcome "+string(reported.Outcome))
+	_, _ = fmt.Fprintln(stdout, "orka: Run "+safetext.Escape(runID)+" ended with the outcome "+string(reported.Outcome))
 	return 0
 }
 
 // checkReport checks every part of the report before orka opens the Run Record, and returns every problem at once.
 func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Run, error) {
 	var problems []error
-	if runID == "" {
-		problems = append(problems, errors.New("no Run: give --run, or run orka report from the Worker's command, where ORKA_RUN is set"))
-	} else if _, _, _, err := orkarun.ParseID(runID); err != nil {
+	if _, _, _, err := orkarun.ParseID(runID); err != nil {
 		problems = append(problems, err)
 	}
 	outcome, err := orkarun.ParseOutcome(outcomeText)
@@ -107,7 +112,7 @@ func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Ru
 // checkLink accepts only an http or https address with a host, and no spaces or control characters.
 func checkLink(link string) error {
 	bad := fmt.Errorf("link %q is not an http or https address", link)
-	if strings.ContainsFunc(link, func(character rune) bool { return character <= ' ' || character == 0x7f }) {
+	if strings.ContainsFunc(link, func(character rune) bool { return character == ' ' || safetext.IsUnsafe(character) }) {
 		return bad
 	}
 	address, err := url.Parse(link)
@@ -115,6 +120,24 @@ func checkLink(link string) error {
 		return bad
 	}
 	return nil
+}
+
+// resolveRun gives the Run that a command changes: ORKA_RUN, which orka set for the Worker, or --run outside a Worker.
+// Inside a Worker, a different --run is refused, so an agent that a Task misleads cannot end another Task's Run.
+func resolveRun(runFlag string) (string, error) {
+	fromWorker, inWorker := os.LookupEnv(worker.RunVariable)
+	// An empty ORKA_RUN still means a Worker, so ORKA_RUN= cannot turn the check off.
+	switch {
+	case inWorker && runFlag != "" && runFlag != fromWorker:
+		return "", fmt.Errorf("this command runs in the Run %q, so it cannot change the Run %s", fromWorker, runFlag)
+	case inWorker && fromWorker == "":
+		return "", errors.New("ORKA_RUN is set but empty: run the command as orka gave it to the Worker")
+	case inWorker:
+		return fromWorker, nil
+	case runFlag != "":
+		return runFlag, nil
+	}
+	return "", errors.New("no Run: give --run, or run the command from the Worker, where ORKA_RUN is set")
 }
 
 // reportProject gives ORKA_PROJECT, so a command that changed folder still finds its project, or else the current folder.

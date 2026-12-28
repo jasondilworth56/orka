@@ -6,10 +6,13 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
@@ -91,21 +94,17 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 	if len(loop.config.Settings.Steps) == 0 {
 		return nil
 	}
-	openRecords := 0
-	for _, runs := range runsByTask {
-		for _, counted := range runs {
-			if !counted.State.Ended() {
-				openRecords++
-			}
-		}
+	agentStep := loop.config.Settings.IsAgent(loop.config.Settings.Steps[0].Worker)
+	limit := MaxOpenRuns
+	if agentStep {
+		limit = MaxOpenAgentRuns
 	}
-	// A Worker can report and then go on working, so a live process counts even when its Run has ended.
-	open := max(openRecords, len(loop.processes))
+	open := loop.openRuns(runsByTask, agentStep)
 
 	var changes []event.Event
 	for _, id := range slices.Sorted(maps.Keys(current)) {
 		candidate := current[id]
-		if open >= MaxOpenRuns {
+		if open >= limit {
 			break
 		}
 		if candidate.State != task.Ready || blocked[id] || hasOpenRun(runsByTask[id]) || loop.startFailedBefore(candidate) {
@@ -118,6 +117,26 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 		}
 	}
 	return changes
+}
+
+// openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
+// so a live process or tab counts even when its Run has ended.
+func (loop *looper) openRuns(runsByTask map[string][]run.Run, agents bool) int {
+	records := 0
+	for _, runs := range runsByTask {
+		for _, counted := range runs {
+			if !counted.State.Ended() && loop.config.Settings.IsAgent(counted.Worker) == agents {
+				records++
+			}
+		}
+	}
+	live := 0
+	for _, handle := range loop.processes {
+		if _, isTab := handle.(*worker.Tab); isTab == agents {
+			live++
+		}
+	}
+	return max(records, live)
 }
 
 // startFailedBefore reports whether a Run of this Task failed to start while the Task looked exactly as it does now.
@@ -149,23 +168,27 @@ func (loop *looper) startRun(ready task.Task, now time.Time) (bool, []event.Even
 		loop.rememberStartFailed(ready)
 		return false, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
 	}
-	process, err := loop.startProcess(ready, created)
+	handle, err := loop.startWorker(ready, created, step)
 	if err != nil {
 		loop.rememberStartFailed(ready)
-		return false, loop.failRun(created.ID, "orka could not start the Run: "+err.Error(), now)
+		worker.RemovePrompt(loop.config.ProjectFolder, created.ID)
+		return false, loop.failOrRemember(created.ID, "orka could not start the Run: "+err.Error(), now)
 	}
-	loop.processes[created.ID] = process
+	loop.processes[created.ID] = handle
 	loop.memory.runs[created.ID] = created
 
 	changes := []event.Event{loop.taskMoved(ready, task.InProgress, "", now), {Time: now, Kind: event.RunStarted, Run: created}}
-	return true, append(changes, loop.savePIDs(now)...)
+	return true, append(changes, loop.saveHandles(now)...)
 }
 
-// savePIDs writes the process group of each process that this copy started to the local PID file.
-func (loop *looper) savePIDs(now time.Time) []event.Event {
+// saveHandles writes the process group of each process that this copy started to the local PID file.
+// Tabs need no file, because orka finds them by label.
+func (loop *looper) saveHandles(now time.Time) []event.Event {
 	pids := make(map[string]int, len(loop.processes))
-	for id, process := range loop.processes {
-		pids[id] = process.PID()
+	for id, handle := range loop.processes {
+		if process, isProcess := handle.(*worker.Process); isProcess {
+			pids[id] = process.PID()
+		}
 	}
 	if err := worker.SavePIDs(loop.config.ProjectFolder, pids); err != nil {
 		return []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
@@ -173,11 +196,35 @@ func (loop *looper) savePIDs(now time.Time) []event.Event {
 	return nil
 }
 
-// startProcess moves the Task to In Progress, opens the log file if the settings ask for one, and starts the Worker.
-func (loop *looper) startProcess(ready task.Task, created run.Run) (*worker.Process, error) {
+// startWorker moves the Task to In Progress and starts its Worker: an agent in a tab, or a program.
+func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
 	if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
 		return nil, err
 	}
+	if loop.config.Settings.IsAgent(created.Worker) {
+		return loop.startAgent(ready, created, step)
+	}
+	return loop.startProgram(created)
+}
+
+// startAgent builds the prompt from the Task and the Step Kind, and opens the agent's tab.
+func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
+	body, err := loop.taskSource.TaskBody(ready.ID)
+	if err != nil {
+		return nil, err
+	}
+	text, err := loop.config.Prompts.Build(prompt.Input{
+		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
+	})
+	if err != nil {
+		return nil, err
+	}
+	agent := worker.Agent{ProjectFolder: loop.config.ProjectFolder, Claude: loop.config.Claude, Orka: loop.config.Orka}
+	return agent.Start(created.ID, text, loop.exits)
+}
+
+// startProgram opens the log file if the settings ask for one, and starts the program.
+func (loop *looper) startProgram(created run.Run) (worker.Handle, error) {
 	var log *os.File
 	if loop.config.Settings.Debug {
 		opened, err := worker.OpenLog(loop.config.ProjectFolder, created.ID)
@@ -199,18 +246,89 @@ func (loop *looper) rememberStartFailed(failed task.Task) {
 	loop.memory.startFailed[failed.ID] = failed
 }
 
-// processEnded marks the Run Failed if its process ended with no report. The pass after it settles the Task.
+// processEnded marks the Run Failed if its Worker ended with no report. The pass after it settles the Task.
+// For an agent, it keeps the last lines of the tab in the failure, then closes the tab.
 func (loop *looper) processEnded(exit worker.Exit, now time.Time) []event.Event {
+	failure := exit.Describe()
+	if _, isTab := loop.processes[exit.RunID].(*worker.Tab); isTab {
+		failure = loop.endTab(exit.RunID, failure)
+	}
 	delete(loop.processes, exit.RunID)
-	return append(loop.failRun(exit.RunID, exit.Describe(), now), loop.savePIDs(now)...)
+	return append(loop.failOrRemember(exit.RunID, failure, now), loop.saveHandles(now)...)
 }
 
-// failRun marks a Running Run with no Outcome as Failed, and returns its RunEnded Event.
+// endTab ends the tab of a Run: it keeps what the tab showed in a local file, closes the tab and deletes the prompt.
+// It returns the failure with the path of that file, so the failure can say where to look.
+func (loop *looper) endTab(id, failure string) string {
+	tab, isTab := loop.processes[id].(*worker.Tab)
+	if !isTab {
+		return failure
+	}
+	captured := worker.Capture(tab.Block())
+	tab.Stop()
+	delete(loop.processes, id)
+	worker.RemovePrompt(loop.config.ProjectFolder, id)
+	if strings.TrimSpace(captured) == "" {
+		return failure
+	}
+	capturePath, err := worker.SaveCapture(loop.config.ProjectFolder, id, captured)
+	if err != nil {
+		return failure
+	}
+	return failure + ". The last lines of the tab are in " + capturePath
+}
+
+// failOrRemember marks the Run Failed, or keeps the failure to write it on a later pass if the write fails now.
+func (loop *looper) failOrRemember(id, failure string, now time.Time) []event.Event {
+	changes := loop.failRun(id, failure, now)
+	if len(changes) == 1 && changes[0].Kind == event.SourceNotWritten {
+		if loop.unwrittenFailures == nil {
+			loop.unwrittenFailures = map[string]string{}
+		}
+		loop.unwrittenFailures[id] = failure
+	}
+	return changes
+}
+
+// writeUnwrittenFailures tries again each failure that orka could not write before.
+func (loop *looper) writeUnwrittenFailures(now time.Time) []event.Event {
+	var changes []event.Event
+	for _, id := range slices.Sorted(maps.Keys(loop.unwrittenFailures)) {
+		failure := loop.unwrittenFailures[id]
+		delete(loop.unwrittenFailures, id)
+		changes = append(changes, loop.failOrRemember(id, failure, now)...)
+	}
+	return changes
+}
+
+// closeEndedTabs closes the tab of each agent Run that has ended, such as after its report.
+// It also ends an agent Run with no person that has worked longer than MaxAloneTime.
+func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Time) []event.Event {
+	var changes []event.Event
+	for _, runs := range runsByTask {
+		for _, checked := range runs {
+			if _, isTab := loop.processes[checked.ID].(*worker.Tab); !isTab {
+				continue
+			}
+			stepWorker, _ := loop.config.Settings.StepWorker(checked.Step)
+			switch {
+			case checked.State.Ended():
+				loop.endTab(checked.ID, "")
+			case !stepWorker.HasPerson() && now.Sub(checked.Started) > MaxAloneTime:
+				failure := loop.endTab(checked.ID, fmt.Sprintf("the agent worked alone for %s and gave no report", MaxAloneTime))
+				changes = append(changes, loop.failOrRemember(checked.ID, failure, now)...)
+			}
+		}
+	}
+	return changes
+}
+
+// failRun marks an open Run with no Outcome as Failed, and returns its RunEnded Event.
 // It writes nothing if a report or another writer ended the Run first.
 func (loop *looper) failRun(id, failure string, now time.Time) []event.Event {
 	var failed run.Run
 	err := loop.taskSource.UpdateRun(id, func(changed *run.Run) error {
-		if changed.State != run.Running || changed.Outcome != "" {
+		if changed.State.Ended() || changed.Outcome != "" {
 			return errAlreadyEnded
 		}
 		changed.State, changed.Failure, changed.Ended = run.Failed, failure, now
@@ -230,14 +348,15 @@ func (loop *looper) failRun(id, failure string, now time.Time) []event.Event {
 	return []event.Event{{Time: now, Kind: event.RunEnded, Run: failed}}
 }
 
-// endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left Running, once it can read what it needs.
-// A Run with no PID in the local PID file never started, so its Task goes back to Ready.
-// Any other Run's process group is ended, and the Run is Failed.
+// endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left open, once it can read what it needs.
+// A Run with no PID in the local PID file and no tab never started, so its Task goes back to Ready.
+// Any other Run's process group or tab is ended, and the Run is Failed.
 func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 	runs, _, runsErr := loop.taskSource.ListRuns()
 	tasks, _, tasksErr := loop.taskSource.ListTasks()
 	pids, pidsErr := worker.LoadPIDs(loop.config.ProjectFolder)
-	if err := errors.Join(runsErr, tasksErr, pidsErr); err != nil {
+	tabs, tabsErr := loop.findTabs()
+	if err := errors.Join(runsErr, tasksErr, pidsErr, tabsErr); err != nil {
 		if err.Error() == loop.earlierCopyError {
 			return nil
 		}
@@ -252,11 +371,19 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 
 	var changes []event.Event
 	for _, left := range runs {
-		if left.State != run.Running {
+		block, hasTab := tabs[left.ID]
+		if hasTab {
+			// The earlier copy's tab of any Run, ended or not, has no further use.
+			_ = worker.CloseBlock(block)
+		}
+		if hasTab || left.State.Ended() {
+			worker.RemovePrompt(loop.config.ProjectFolder, left.ID)
+		}
+		if left.State.Ended() {
 			continue
 		}
 		pid := pids[left.ID]
-		if pid == 0 {
+		if pid == 0 && !hasTab {
 			ended := loop.failRun(left.ID, "orka stopped before the process started", now)
 			changes = append(changes, ended...)
 			if owner, known := byID[left.TaskID]; len(ended) == 1 && ended[0].Kind == event.RunEnded && known && owner.State == task.InProgress {
@@ -264,10 +391,20 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 			}
 			continue
 		}
-		worker.KillGroup(pid)
-		changes = append(changes, loop.failRun(left.ID, "orka stopped while the Run was running", now)...)
+		if pid != 0 {
+			worker.KillGroup(pid)
+		}
+		changes = append(changes, loop.failOrRemember(left.ID, "orka stopped while the Run was running", now)...)
 	}
-	return append(changes, loop.savePIDs(now)...)
+	return append(changes, loop.saveHandles(now)...)
+}
+
+// findTabs gives the tabs that orka opened for this project, or none if no Step uses an agent, so a project with no agents needs no Rex.
+func (loop *looper) findTabs() (map[string]string, error) {
+	if len(loop.config.Settings.AgentKinds()) == 0 {
+		return nil, nil
+	}
+	return worker.FindTabs(loop.config.ProjectFolder)
 }
 
 // backToReady moves a Task whose Run never started back to Ready, so the next pass starts a new Run.

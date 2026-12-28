@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/loop"
 	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/printer"
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safetext"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/worker"
@@ -32,6 +34,9 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "report" {
 		return report(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "question" {
+		return question(args[1:], stdout, stderr)
 	}
 	flags := flag.NewFlagSet("orka", flag.ContinueOnError)
 	// The flag package prints the bad flag as it is, so refuse prints the error escaped.
@@ -55,10 +60,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	for _, private := range []string{worker.LogsFolder, worker.PIDsPath} {
+	for _, private := range []string{worker.LogsFolder, worker.PIDsPath, worker.PromptsFolder} {
 		if gittrack.Tracked(projectFolder, private) {
 			return refuse(stderr, fmt.Errorf("git tracks %s: run git rm -r --cached %s and add it to .gitignore", private, private))
 		}
+	}
+	agents, err := checkAgents(projectFolder, loaded)
+	if err != nil {
+		return refuse(stderr, err)
 	}
 	held, err := lock.Take(projectFolder)
 	if err != nil {
@@ -75,9 +84,39 @@ func run(args []string, stdout, stderr io.Writer) int {
 		printer.Print(stdout, events)
 		close(printed)
 	}()
-	loop.Run(ctx, markdownSource, loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill}, events)
+	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka}
+	loop.Run(ctx, markdownSource, config, events)
 	<-printed
 	return 0
+}
+
+// agentSetup is what the loop needs to start agent Runs.
+type agentSetup struct {
+	prompts prompt.Prompts
+	claude  string
+	orka    string
+}
+
+// checkAgents is the part of the start-up check for agent Steps: rex reaches its server, claude is installed,
+// and every prompt override can be used. A project with no agent Step needs none of them.
+func checkAgents(projectFolder string, loaded settings.Settings) (agentSetup, error) {
+	kinds := loaded.AgentKinds()
+	if len(kinds) == 0 {
+		return agentSetup{}, nil
+	}
+	var setup agentSetup
+	problems := []error{worker.CheckRex()}
+	claude, err := exec.LookPath("claude")
+	if err != nil {
+		problems = append(problems, fmt.Errorf("cannot find claude, which an agent Step needs: %w", err))
+	}
+	orka, err := os.Executable()
+	if err != nil {
+		problems = append(problems, fmt.Errorf("cannot find the path of this orka: %w", err))
+	}
+	prompts, promptProblems := prompt.Load(projectFolder, kinds)
+	setup.prompts, setup.claude, setup.orka = prompts, claude, orka
+	return setup, errors.Join(append(problems, promptProblems...)...)
 }
 
 // stopSignals returns a context that ends on the first Ctrl-C or SIGTERM, and a channel that closes on the second.

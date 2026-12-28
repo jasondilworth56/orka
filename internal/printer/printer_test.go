@@ -131,3 +131,34 @@ func TestRunFieldsFromACommittedRunRecordCannotSendEscapeSequences(t *testing.T)
 		}
 	}
 }
+
+// TestAQuestionShowsItsRunItsTextAndItsOptions proves the line for a Question that an agent asks.
+func TestAQuestionShowsItsRunItsTextAndItsOptions(t *testing.T) {
+	asked := event.Event{Time: noon, Kind: event.QuestionAsked, Run: run.Run{ID: "fix/build-1"}, Question: run.Question{Text: "Which database?", Options: []string{"postgres", "sqlite"}}}
+
+	if line := printer.Line(asked); line != "12:00:00 Question asked: fix/build-1: Which database? (postgres | sqlite)" {
+		t.Fatalf("Line = %q", line)
+	}
+}
+
+// TestAnAnswerShowsItsRunAndTheAnswer proves the line for an answered Question.
+func TestAnAnswerShowsItsRunAndTheAnswer(t *testing.T) {
+	answered := event.Event{Time: noon, Kind: event.QuestionAnswered, Run: run.Run{ID: "fix/build-1"}, Question: run.Question{Text: "Which database?", Answer: "sqlite"}}
+
+	if line := printer.Line(answered); line != "12:00:00 Question answered: fix/build-1: sqlite" {
+		t.Fatalf("Line = %q", line)
+	}
+}
+
+// TestQuestionTextCannotSendEscapeSequences proves that a Question from a pushed Run Record is escaped.
+func TestQuestionTextCannotSendEscapeSequences(t *testing.T) {
+	hostile := "\x1b]52;c;cm0gLXJmIH4K\a"
+	asked := event.Event{Time: noon, Kind: event.QuestionAsked, Run: run.Run{ID: "fix/build-1"}, Question: run.Question{Text: hostile, Options: []string{hostile}}}
+	answered := event.Event{Time: noon, Kind: event.QuestionAnswered, Run: run.Run{ID: "fix/build-1"}, Question: run.Question{Text: "x", Answer: hostile}}
+
+	for _, line := range []string{printer.Line(asked), printer.Line(answered)} {
+		if strings.ContainsAny(line, "\x1b\a") {
+			t.Errorf("Line = %q holds a control character", line)
+		}
+	}
+}

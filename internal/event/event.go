@@ -24,6 +24,9 @@ const (
 	SourceNotWritten Kind = "source not written"
 	// TaskHasNoRun is for an In Progress Task that has no Run, so nothing will move it.
 	TaskHasNoRun Kind = "task has no run"
+
+	QuestionAsked    Kind = "question asked"
+	QuestionAnswered Kind = "question answered"
 )
 
 // Event is a report from the loop that something changed.
@@ -32,8 +35,10 @@ type Event struct {
 	Kind Kind
 	// Task is the Task that changed, for the Task Kinds.
 	Task task.Task
-	// Run is the Run that started or ended, for RunStarted and RunEnded.
+	// Run is the Run that started or ended, or that a Question belongs to.
 	Run run.Run
+	// Question is the Question that was asked or answered, for QuestionAsked and QuestionAnswered.
+	Question run.Question
 	// Ref is the place in the Source that the Message is about, such as a file path or a Task ID.
 	Ref string
 	// Message is the reason for the Kinds that report a problem.
