@@ -1,7 +1,12 @@
 // Package task holds the Task and its Task State.
 package task
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // IDPattern is the rule for a Task ID, and for every name that goes into a Run ID or a file name.
 // A Task ID becomes part of a git branch name later, so it must not start with a hyphen.
@@ -52,4 +57,14 @@ func (state State) String() string {
 		return "Not Done"
 	}
 	return string(state)
+}
+
+// CompareIDs orders issue numbers as numbers, so Task 5 comes before Task 10, and other IDs as text.
+func CompareIDs(first, second string) int {
+	firstNumber, firstErr := strconv.Atoi(first)
+	secondNumber, secondErr := strconv.Atoi(second)
+	if firstErr == nil && secondErr == nil {
+		return cmp.Compare(firstNumber, secondNumber)
+	}
+	return strings.Compare(first, second)
 }

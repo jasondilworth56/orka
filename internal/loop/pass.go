@@ -119,6 +119,9 @@ func (loop *looper) readRuns(blocked map[string]bool, now time.Time) (map[string
 		runsByTask[readRun.TaskID] = append(runsByTask[readRun.TaskID], readRun)
 		runsNow[readRun.ID] = readRun
 		before, known := memory.runs[readRun.ID]
+		if !memory.runsRead && !readRun.State.Ended() {
+			changes = append(changes, event.Event{Time: now, Kind: event.RunFound, Run: readRun})
+		}
 		changes = append(changes, questionChanges(before, readRun, memory.runsRead && known, now)...)
 		// The first pass only learns the Runs, so the history of a project does not print again at each start.
 		if memory.runsRead && known && !before.State.Ended() && readRun.State.Ended() {

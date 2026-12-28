@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/lock"
@@ -21,6 +23,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safetext"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/tui"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
 
@@ -43,6 +46,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("orka", flag.ContinueOnError)
 	// The flag package prints the bad flag as it is, so refuse prints the error escaped.
 	flags.SetOutput(io.Discard)
+	plain := flags.Bool("plain", false, "print a plain line for each Event in place of the board")
 	if err := flags.Parse(args); err != nil {
 		return refuse(stderr, err)
 	}
@@ -78,18 +82,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// The kernel releases the lock when the process ends, so a failed Release changes nothing.
 	defer func() { _ = held.Release() }()
 
-	ctx, kill := stopSignals()
+	ctx, kill, press := stopSignals()
 
 	events := make(chan event.Event)
-	printed := make(chan struct{})
+	shown := make(chan struct{})
 	go func() {
-		printer.Print(stdout, events)
-		close(printed)
+		show(events, press, stdout, stderr, *plain)
+		close(shown)
 	}()
 	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka}
 	loop.Run(ctx, taskSource, config, events)
-	<-printed
+	<-shown
 	return 0
+}
+
+// show draws the board on a terminal, and prints plain lines when plain is set or stdout is not a terminal.
+// If the board fails, orka stops and prints the rest of the Events as plain lines.
+func show(events <-chan event.Event, press func(), stdout, stderr io.Writer, plain bool) {
+	file, isFile := stdout.(*os.File)
+	if plain || !isFile || !term.IsTerminal(file.Fd()) {
+		printer.Print(stdout, events)
+		return
+	}
+	if err := tui.Run(events, press, stdout); err != nil {
+		_, _ = fmt.Fprintln(stderr, "orka: the board failed, so orka stops: "+safetext.Escape(err.Error()))
+		press()
+		printer.Print(stdout, events)
+	}
 }
 
 // agentSetup is what the loop needs to start agent Runs.
@@ -123,7 +142,8 @@ func checkAgents(projectFolder string, loaded settings.Settings) (agentSetup, er
 
 // stopSignals returns a context that ends on the first Ctrl-C or SIGTERM, and a channel that closes on the second.
 // After the second, orka stops catching the signals, so a third one ends orka at once, even if a pass hangs.
-func stopSignals() (context.Context, <-chan struct{}) {
+// The board gets Ctrl-C as a key, because Bubble Tea puts the terminal in raw mode, so it calls press in place of a signal.
+func stopSignals() (context.Context, <-chan struct{}, func()) {
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -135,7 +155,13 @@ func stopSignals() (context.Context, <-chan struct{}) {
 		close(kill)
 		signal.Stop(signals)
 	}()
-	return ctx, kill
+	press := func() {
+		select {
+		case signals <- os.Interrupt:
+		default:
+		}
+	}
+	return ctx, kill, press
 }
 
 // refuse writes each line of err to stderr, with text from the project escaped, and returns exit code 1.
