@@ -233,7 +233,8 @@ func TestALocalBranchWithTheSameShortNameDoesNotChangeTheBaseBranch(t *testing.T
 	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
 	folder := project(t, strings.Replace(agentSettings("true"), "base_branch: main\n", "", 1), map[string]string{"fix.md": "---\n---\n"})
 	testproject.Git(t, folder, "init", "-q")
-	testproject.Git(t, folder, "commit", "-q", "--allow-empty", "-m", "x")
+	// CI has no git identity, so the test commit gives its own.
+	testproject.Git(t, folder, "-c", "user.name=orka test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "x")
 	testproject.Git(t, folder, "update-ref", "refs/remotes/origin/trunk", "HEAD")
 	testproject.Git(t, folder, "branch", "origin/trunk")
 	testproject.Git(t, folder, "remote", "add", "origin", "https://github.com/owner/project.git")
