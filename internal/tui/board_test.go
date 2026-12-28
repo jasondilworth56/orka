@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,20 +13,30 @@ import (
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/testproject"
 	"github.com/jasondilworth56/orka/internal/tui"
 )
 
 var noon = time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)
 
+// nobody is People for a project with no human Step.
+var nobody = tui.People{HumanStep: func(string) bool { return false }, Report: func(string, run.Outcome) error { return nil }}
+
 // fed gives a Board after each Event goes through Update, as the Bubble Tea program would send them.
 func fed(t *testing.T, events ...event.Event) tea.Model {
+	t.Helper()
+	return fedWith(t, nobody, events...)
+}
+
+// fedWith is fed for a project whose human Steps and reports people gives.
+func fedWith(t *testing.T, people tui.People, events ...event.Event) tea.Model {
 	t.Helper()
 	queue := make(chan event.Event, len(events))
 	for _, each := range events {
 		queue <- each
 	}
 	close(queue)
-	var model tea.Model = tui.New(queue, func() {})
+	var model tea.Model = tui.New(queue, func() {}, people)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	command := model.Init()
 	for command != nil {
@@ -119,7 +130,7 @@ func TestTextFromTheSourceCannotSendEscapeSequences(t *testing.T) {
 // TestCtrlCCallsStopAndTheBoardSaysThatOrkaStops proves that the key takes the place of the signal.
 func TestCtrlCCallsStopAndTheBoardSaysThatOrkaStops(t *testing.T) {
 	stops := 0
-	var model tea.Model = tui.New(make(chan event.Event), func() { stops++ })
+	var model tea.Model = tui.New(make(chan event.Event), func() { stops++ }, nobody)
 
 	model, command := model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 
@@ -134,7 +145,7 @@ func TestTheBoardEndsWhenTheLoopClosesItsEvents(t *testing.T) {
 	var output bytes.Buffer
 	finished := make(chan error, 1)
 	// The test has no terminal, so the program reads no keys.
-	program := tea.NewProgram(tui.New(events, func() {}), tea.WithInput(nil), tea.WithOutput(&output), tea.WithoutSignalHandler())
+	program := tea.NewProgram(tui.New(events, func() {}, nobody), tea.WithInput(nil), tea.WithOutput(&output), tea.WithoutSignalHandler())
 	go func() {
 		_, err := program.Run()
 		finished <- err
@@ -150,5 +161,126 @@ func TestTheBoardEndsWhenTheLoopClosesItsEvents(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the board still runs after the Events closed")
+	}
+}
+
+// report is one call that the board made to end a Run.
+type report struct {
+	runID   string
+	outcome run.Outcome
+}
+
+// humanBoard gives a Board with two human Runs that wait and one agent Run that waits for an answer.
+// The reports that the board makes go into the returned list, and each one fails with err.
+func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
+	t.Helper()
+	var reports []report
+	people := tui.People{
+		HumanStep: func(step string) bool { return step == "merge" },
+		Report: func(runID string, outcome run.Outcome) error {
+			reports = append(reports, report{runID, outcome})
+			return err
+		},
+	}
+	model := fedWith(t, people,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", Title: "Second", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "c", Title: "Third", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/build-1", TaskID: "a", Step: "build", Worker: "claude", State: run.Waiting,
+			Questions: []run.Question{{Text: "Which port?", Asked: noon}}}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "c/merge-1", TaskID: "c", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+	return model, &reports
+}
+
+// pressed sends each key to the board, and runs each command that a key gives, as the Bubble Tea program would.
+func pressed(model tea.Model, keys ...tea.KeyPressMsg) tea.Model {
+	for _, key := range keys {
+		var command tea.Cmd
+		model, command = model.Update(key)
+		if command != nil {
+			model, _ = model.Update(command())
+		}
+	}
+	return model
+}
+
+var (
+	keyR     = tea.KeyPressMsg{Code: 'r', Text: "r"}
+	keyOne   = tea.KeyPressMsg{Code: '1', Text: "1"}
+	keyTwo   = tea.KeyPressMsg{Code: '2', Text: "2"}
+	keyThree = tea.KeyPressMsg{Code: '3', Text: "3"}
+	keyDown  = tea.KeyPressMsg{Code: tea.KeyDown}
+	keyEsc   = tea.KeyPressMsg{Code: tea.KeyEscape}
+)
+
+// TestTheRKeyEndsTheFirstHumanRunThatWaitsWithTheChosenOutcome proves that the key is a front for orka report.
+func TestTheRKeyEndsTheFirstHumanRunThatWaitsWithTheChosenOutcome(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	model = pressed(model, keyR, keyOne)
+
+	if len(*reports) != 1 || (*reports)[0] != (report{"b/merge-1", run.OutcomeDone}) {
+		t.Fatalf("reports = %v", *reports)
+	}
+	testproject.AssertContains(t, shown(model), "Run b/merge-1 ended with the outcome done")
+}
+
+// TestTheKeyOffersOnlyTheOutcomesThatOrkaReportAccepts proves that the person can choose no other Outcome.
+func TestTheKeyOffersOnlyTheOutcomesThatOrkaReportAccepts(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	model = pressed(model, keyR)
+
+	testproject.AssertContains(t, shown(model), "End the Run b/merge-1 with the outcome: 1 done · 2 failed · Esc cancels")
+	pressed(model, keyThree)
+	if len(*reports) != 0 {
+		t.Fatalf("a key after the last Outcome made a report: %v", *reports)
+	}
+}
+
+// TestTheDownKeyChoosesTheNextHumanRun proves that the person can end any human Run that waits, not only the first.
+func TestTheDownKeyChoosesTheNextHumanRun(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	pressed(model, keyDown, keyDown, keyR, keyTwo)
+
+	if len(*reports) != 1 || (*reports)[0] != (report{"c/merge-1", run.OutcomeFailed}) {
+		t.Fatalf("reports = %v", *reports)
+	}
+}
+
+// TestEscapeClosesTheOutcomeChoiceWithNoReport proves that a person can change their mind.
+func TestEscapeClosesTheOutcomeChoiceWithNoReport(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	model = pressed(model, keyR, keyEsc, keyOne)
+
+	if len(*reports) != 0 || !strings.Contains(shown(model), "↑/↓ chooses a human Run") {
+		t.Fatalf("reports = %v, board:\n%s", *reports, shown(model))
+	}
+}
+
+// TestTheBoardShowsWhyAReportFailed proves that a refused report does not look like a success.
+func TestTheBoardShowsWhyAReportFailed(t *testing.T) {
+	model, _ := humanBoard(t, errors.New("the Run b/merge-1 has already ended (Done)"))
+
+	model = pressed(model, keyR, keyOne)
+
+	testproject.AssertContains(t, shown(model), "Cannot end the Run b/merge-1: the Run b/merge-1 has already ended (Done)")
+}
+
+// TestTheRKeyIgnoresARunWhoseStepHasNoHumanWorker proves that the board reads the Worker from the settings, not from the Run Record.
+func TestTheRKeyIgnoresARunWhoseStepHasNoHumanWorker(t *testing.T) {
+	model := fed(t,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/merge-1", TaskID: "a", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	model = pressed(model, keyR)
+
+	if board := shown(model); strings.Contains(board, "with the outcome") || strings.Contains(board, "▶") {
+		t.Fatalf("board:\n%s", board)
 	}
 }
