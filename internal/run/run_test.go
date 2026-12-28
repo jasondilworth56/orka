@@ -27,15 +27,24 @@ func TestARunIDThatCouldLeaveItsFolderOrNameTwoFilesIsRefused(t *testing.T) {
 	}
 }
 
-// TestOnlyDoneAndFailedAreOutcomes proves that orka report refuses any other Outcome.
-func TestOnlyDoneAndFailedAreOutcomes(t *testing.T) {
-	for _, text := range []string{"done", "failed"} {
+// TestOnlyTheOutcomesOfTheStepKindsAreOutcomes proves that a Run Record cannot hold an Outcome that no Step Kind has.
+func TestOnlyTheOutcomesOfTheStepKindsAreOutcomes(t *testing.T) {
+	for _, text := range []string{"done", "split", "punted", "failed"} {
 		if _, err := run.ParseOutcome(text); err != nil {
 			t.Errorf("ParseOutcome(%q) = %v", text, err)
 		}
 	}
-	if _, err := run.ParseOutcome("approved"); err == nil || err.Error() != `unknown outcome "approved": use done or failed` {
+	if _, err := run.ParseOutcome("approved"); err == nil || err.Error() != `unknown outcome "approved": use done, split, punted or failed` {
 		t.Errorf("ParseOutcome(\"approved\") error = %v", err)
+	}
+}
+
+// TestOnlyATriageStepCanSplitOrPuntATask proves that split and punted belong to the triage Step Kind alone.
+func TestOnlyATriageStepCanSplitOrPuntATask(t *testing.T) {
+	triage, build := run.ListOutcomes(run.OutcomesFor("triage")), run.ListOutcomes(run.OutcomesFor("build"))
+
+	if triage != "done, split, punted or failed" || build != "done or failed" {
+		t.Fatalf("triage = %q, build = %q", triage, build)
 	}
 }
 

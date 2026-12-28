@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,9 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
+	if err := checkStepOutcome(loaded, runID, reported.Outcome); err != nil {
+		return refuse(stderr, err)
+	}
 	if err := endRun(opened, loaded, runID, reported); err != nil {
 		return refuse(stderr, err)
 	}
@@ -88,6 +92,9 @@ func boardReport(projectFolder string, loaded settings.Settings) func(runID stri
 	return func(runID string, outcome orkarun.Outcome) error {
 		reported, err := checkReport(runID, string(outcome), "", nil)
 		if err != nil {
+			return err
+		}
+		if err := checkStepOutcome(loaded, runID, reported.Outcome); err != nil {
 			return err
 		}
 		opened, err := openSource(projectFolder, loaded)
@@ -127,6 +134,19 @@ func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Ru
 		}
 	}
 	return orkarun.Run{Outcome: outcome, Summary: summary, Links: links}, errors.Join(problems...)
+}
+
+// checkStepOutcome refuses an Outcome that the Run's Step does not have. The Step Kind comes from the Project Settings,
+// not from the Run Record, which an agent can edit.
+func checkStepOutcome(loaded settings.Settings, runID string, outcome orkarun.Outcome) error {
+	_, step, _, err := orkarun.ParseID(runID)
+	if err != nil {
+		return err
+	}
+	if outcomes := loaded.StepOutcomes(step); !slices.Contains(outcomes, outcome) {
+		return fmt.Errorf("the Step %s has no outcome %s: use %s", step, outcome, orkarun.ListOutcomes(outcomes))
+	}
+	return nil
 }
 
 // checkLink accepts only an http or https address with a host, and no spaces or control characters.

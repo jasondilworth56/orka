@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/strictyaml"
 	"github.com/jasondilworth56/orka/internal/task"
@@ -107,6 +108,16 @@ func (loaded Settings) StepWorker(stepName string) (Worker, bool) {
 		}
 	}
 	return Worker{}, false
+}
+
+// StepOutcomes gives the Outcomes that a Run of the named Step can end with, from the Step Kind in the settings.
+func (loaded Settings) StepOutcomes(stepName string) []run.Outcome {
+	for _, step := range loaded.Steps {
+		if step.Name == stepName {
+			return run.OutcomesFor(step.Kind)
+		}
+	}
+	return run.OutcomesFor("")
 }
 
 // AgentKinds gives the Step Kind of each Step whose Worker is an agent. It is empty when no Step uses an agent.
