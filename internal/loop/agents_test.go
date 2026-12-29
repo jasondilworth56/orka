@@ -101,6 +101,26 @@ func TestAnAgentRunEndsInDoneAndItsTabCloses(t *testing.T) {
 	}
 }
 
+// TestARunStartsWhenRexCannotNameItsTab proves that a failed rename sends an Event and does not stop the Run.
+func TestARunStartsWhenRexCannotNameItsTab(t *testing.T) {
+	state := testproject.FakeRex(t)
+	if err := os.WriteFile(filepath.Join(state, "rename-fails"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	notNamed := waitFor(t, events, event.TabNotNamed, anyEvent)
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if notNamed.Ref != started.Run.ID || started.Run.State != run.Running {
+		t.Fatalf("notNamed = %+v, started = %+v", notNamed, started.Run)
+	}
+	if tabs, err := worker.FindTabs(project); err != nil || tabs[started.Run.ID] == "" {
+		t.Fatalf("tabs = %v, %v", tabs, err)
+	}
+}
+
 // TestTheMaximumOfOneAgentRunKeepsASecondRunQueued proves that the loop waits for a free place before it starts an agent Run.
 func TestTheMaximumOfOneAgentRunKeepsASecondRunQueued(t *testing.T) {
 	testproject.FakeRex(t)
