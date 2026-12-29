@@ -138,17 +138,26 @@ func TestControlCharactersFromTheTaskAreRemoved(t *testing.T) {
 	}
 }
 
-// TestThePromptGivesTheTaskBranchAndLeavesStyleToTheRules proves that orka names the Task Branch and the Base Branch,
-// and gives no commit style of its own.
-func TestThePromptGivesTheTaskBranchAndLeavesStyleToTheRules(t *testing.T) {
-	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed, BaseBranch: "staging", TaskBranch: "orka/7-fix-login"})
+// TestThePromptGivesTheThreeBranchesAndLeavesStyleToTheRules proves that orka names the Run Branch, the Task Branch and
+// the Base Branch, and gives no commit style of its own.
+func TestThePromptGivesTheThreeBranchesAndLeavesStyleToTheRules(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed, BaseBranch: "staging",
+		TaskBranch: "orka/7-fix-login", RunBranch: "orka-runs/7/build-1"})
 
 	testproject.AssertContains(t, built, "## Where to start",
-		"You work in a Worktree of the Task Branch orka/7-fix-login. It starts from the Base Branch, staging.",
+		"You work in a Worktree of the Run Branch orka-runs/7/build-1. It starts from the Task Branch orka/7-fix-login, which starts from the Base Branch, staging.",
 		"Commit all of your changes before you report.", "Follow your own rules and the repository's rules")
 	if strings.Contains(built, "commit your work") {
 		t.Fatalf("the prompt says how to commit: %q", built)
 	}
+}
+
+// TestThePromptTellsTheAgentNotToPush proves that only orka pushes, so origin never sees a Run Branch.
+func TestThePromptTellsTheAgentNotToPush(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed, BaseBranch: "main",
+		TaskBranch: "orka/7-fix-login", RunBranch: "orka-runs/7/build-1"})
+
+	testproject.AssertContains(t, built, "do not push.", "orka puts your commits on the Task Branch, pushes it")
 }
 
 // TestThePromptNamesEachOutcomeOfTheStepInOrder proves that the agent learns the Step's list from its prompt.
@@ -172,11 +181,11 @@ func TestAPromptWithNoOutcomesIsRefused(t *testing.T) {
 
 // TestAnAgentIsToldNotToOpenAPullRequestWhenAPullRequestStepOpensIt proves that only the pull request Step opens it.
 func TestAnAgentIsToldNotToOpenAPullRequestWhenAPullRequestStepOpensIt(t *testing.T) {
-	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login",
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login", RunBranch: "orka-runs/7/build-1",
 		Outcomes: doneOrFailed, PullRequestStep: true})
 
 	testproject.AssertContains(t, built, "Do not open a pull request. The pull request Step of this Task opens it.")
-	if strings.Contains(built, "rules for commits, pushes and pull requests") {
+	if strings.Contains(built, "rules for commits and pull requests") {
 		t.Fatalf("the prompt leaves pull requests to the rules: %q", built)
 	}
 }
@@ -188,13 +197,13 @@ func TestThePullRequestAgentIsToldToFollowThePullRequestRules(t *testing.T) {
 		t.Fatal(problems)
 	}
 
-	built, err := prompts.Build(prompt.Input{Kind: "pull-request", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login",
+	built, err := prompts.Build(prompt.Input{Kind: "pull-request", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login", RunBranch: "orka-runs/7/build-1",
 		Outcomes: doneOrFailed, PullRequestStep: true})
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	testproject.AssertContains(t, built, "You do the pull request Step", "Follow your own rules and the repository's rules for commits, pushes and pull requests.")
+	testproject.AssertContains(t, built, "You do the pull request Step", "Follow your own rules and the repository's rules for commits and pull requests.")
 	if strings.Contains(built, "Do not open a pull request.") {
 		t.Fatalf("the pull request agent is told not to open one: %q", built)
 	}

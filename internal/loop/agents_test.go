@@ -3,6 +3,7 @@ package loop_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -29,8 +30,16 @@ func withAgent(person bool) settings.Settings {
 	}
 }
 
-// runningAgents starts the loop with an agent Step whose fake claude runs script. It returns the Source and the Events.
+// runningAgents makes the project a git repo and starts the loop with an agent Step whose fake claude runs script.
+// It returns the Source and the Events.
 func runningAgents(t *testing.T, project string, loaded settings.Settings, script string) (*markdown.Source, <-chan event.Event) {
+	t.Helper()
+	testproject.GitRepo(t, project)
+	return runningAgentsInRepo(t, project, loaded, script)
+}
+
+// runningAgentsInRepo starts the loop as runningAgents does, in a project that is a git repo already.
+func runningAgentsInRepo(t *testing.T, project string, loaded settings.Settings, script string) (*markdown.Source, <-chan event.Event) {
 	t.Helper()
 	markdownSource, err := markdown.Open(project)
 	if err != nil {
@@ -40,7 +49,6 @@ func runningAgents(t *testing.T, project string, loaded settings.Settings, scrip
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	testproject.GitRepo(t, project)
 	config := loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka", BaseBranch: "main"}
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan event.Event)
@@ -344,8 +352,8 @@ func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
 	}
 }
 
-// TestAnAgentRunStartsInItsOwnWorktreeOfTheTaskBranch proves that the agent works on the Task Branch, not in the project folder.
-func TestAnAgentRunStartsInItsOwnWorktreeOfTheTaskBranch(t *testing.T) {
+// TestAnAgentRunStartsInItsOwnWorktreeOfItsRunBranch proves that the agent works on its Run Branch, not in the project folder.
+func TestAnAgentRunStartsInItsOwnWorktreeOfItsRunBranch(t *testing.T) {
 	testproject.FakeRex(t)
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
 	_, events := runningAgents(t, project, withAgent(true), `{ pwd -P; git branch --show-current; } > "$ORKA_PROJECT/where.tmp"; mv "$ORKA_PROJECT/where.tmp" "$ORKA_PROJECT/where.seen"; sleep 30`)
@@ -357,7 +365,7 @@ func TestAnAgentRunStartsInItsOwnWorktreeOfTheTaskBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(resolved, ".orka", "worktrees", "fix", "build-1") + "\norka/fix\n"; seen != want {
+	if want := filepath.Join(resolved, ".orka", "worktrees", "fix", "build-1") + "\norka-runs/fix/build-1\n"; seen != want {
 		t.Fatalf("where.seen = %q, want %q", seen, want)
 	}
 }
@@ -421,6 +429,128 @@ func TestATaskHasOneAgentRunOpenAtATime(t *testing.T) {
 	if second := waitFor(t, events, event.RunStarted, anyEvent); second.Run.ID != "fix/docs-1" {
 		t.Fatalf("second = %+v", second.Run)
 	}
+}
+
+// commitScript is a fake claude that commits work.txt on its Run Branch, then writes the file committed in the project.
+const commitScript = `echo work > work.txt && git add work.txt && ` +
+	`git -c user.name=orka -c user.email=orka@example.com -c commit.gpgsign=false commit --quiet --message work && ` +
+	`echo yes > "$ORKA_PROJECT/committed"; sleep 30`
+
+// gitOutput runs git in the project and gives its output with no space at the ends, or "" if git fails.
+func gitOutput(project string, args ...string) string {
+	output, _ := exec.Command("git", append([]string{"-C", project}, args...)...).Output() //nolint:gosec // The test gives the arguments.
+	return strings.TrimSpace(string(output))
+}
+
+// repoWithIdentity makes the project a git repo with a git identity, so orka can rebase in it.
+func repoWithIdentity(t *testing.T, project string) {
+	t.Helper()
+	testproject.GitRepo(t, project)
+	testproject.Git(t, project, "config", "user.name", "orka")
+	testproject.Git(t, project, "config", "user.email", "orka@example.com")
+	testproject.Git(t, project, "config", "commit.gpgsign", "false")
+}
+
+// TestADoneRunsCommitsAreOnTheTaskBranchBeforeTheNextStepStarts proves that each Step builds on the work of the Step before it.
+func TestADoneRunsCommitsAreOnTheTaskBranchBeforeTheNextStepStarts(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withAgent(true)
+	loaded.Steps = []settings.Step{
+		{Name: "build", Kind: "build", Worker: "claude"},
+		{Name: "docs", Kind: "build", Worker: "claude", Needs: []string{"build"}},
+	}
+	markdownSource, events := runningAgents(t, project, loaded, commitScript)
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+	waitForContent(t, filepath.Join(project, "committed"))
+
+	reportDone(t, markdownSource, started.Run.ID)
+	waitFor(t, events, event.RunStarted, anyEvent)
+
+	if gitOutput(project, "show", "orka/fix:work.txt") != "work" {
+		t.Fatal("work.txt is not on the Task Branch")
+	}
+	if gitOutput(project, "branch", "--list", "orka-runs/fix/build-1") != "" {
+		t.Fatal("the Run Branch of the joined Run is still there")
+	}
+}
+
+// TestAFailedRunsCommitsStayOffTheTaskBranch proves that the half-done work of a failed Run does not join, and is not lost.
+func TestAFailedRunsCommitsStayOffTheTaskBranch(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), commitScript)
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+	waitForContent(t, filepath.Join(project, "committed"))
+
+	if err := markdownSource.UpdateRun(started.Run.ID, func(changed *run.Run) error {
+		changed.State, changed.Outcome, changed.Ended = run.Done, run.OutcomeFailed, time.Now()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.NotDone))
+
+	if gitOutput(project, "show", "orka/fix:work.txt") != "" {
+		t.Fatal("work.txt of the failed Run is on the Task Branch")
+	}
+	if gitOutput(project, "show", "orka-runs/fix/build-1:work.txt") != "work" {
+		t.Fatal("the Run Branch of the failed Run is gone")
+	}
+}
+
+// TestADoneRunThatAStoppedCopyDidNotJoinIsJoinedAtTheNextStart proves that git, not orka's memory, holds which joins are left.
+func TestADoneRunThatAStoppedCopyDidNotJoinIsJoinedAtTheNextStart(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	repoWithIdentity(t, project)
+	testproject.Git(t, project, "branch", "orka/fix", "main")
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka-runs/fix/build-1")
+	testproject.Git(t, project, "commit", "--quiet", "--allow-empty", "--message", "work")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+
+	if gitOutput(project, "log", "-1", "--format=%s", "orka/fix") != "work" {
+		t.Fatal("the commit of the Run is not on the Task Branch")
+	}
+}
+
+// TestATaskWhoseRunBranchDoesNotJoinDoesNotGoToDone proves that a Task cannot finish without the commits of its Runs.
+func TestATaskWhoseRunBranchDoesNotJoinDoesNotGoToDone(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	repoWithIdentity(t, project)
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka-runs/fix/build-1")
+	commitSame(t, project, "run")
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka/fix", "main")
+	commitSame(t, project, "task")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+
+	failed := waitFor(t, events, event.JoinFailed, anyEvent)
+
+	if failed.Ref != "fix/build-1" {
+		t.Fatalf("failed = %+v", failed)
+	}
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.TaskChanged && received.Task.State == task.Done {
+			t.Fatal("the Task went to Done without the commits of its Run")
+		}
+	}
+}
+
+// commitSame commits same.txt with the content, so two branches that do it conflict.
+func commitSame(t *testing.T, project, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(project, "same.txt"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "add", "same.txt")
+	testproject.Git(t, project, "commit", "--quiet", "--message", content)
 }
 
 // waitForContent waits up to fifteen seconds until a file has content, and returns it.

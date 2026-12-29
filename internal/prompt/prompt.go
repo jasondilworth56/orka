@@ -36,8 +36,10 @@ type Input struct {
 	Orka string
 	// BaseBranch is the Base Branch that the Task Branch starts from.
 	BaseBranch string
-	// TaskBranch is the Task Branch that the agent's Worktree checks out.
+	// TaskBranch is the Task Branch that the Run Branch starts from.
 	TaskBranch string
+	// RunBranch is the Run Branch that the agent's Worktree checks out.
+	RunBranch string
 	// Outcomes are the names of the Outcomes that the Run can end with, in order. The list always holds failed.
 	Outcomes []string
 	// PullRequestStep says whether the project has a pull request Step, which opens the pull request in place of this Run.
@@ -98,8 +100,8 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if body := strings.TrimSpace(clean(input.Body)); body != "" {
 		built.WriteString("\n" + body + "\n")
 	}
-	if input.TaskBranch != "" {
-		built.WriteString(startText(input.TaskBranch, input.BaseBranch))
+	if input.RunBranch != "" {
+		built.WriteString(startText(input))
 		built.WriteString(pullRequestText(input))
 	}
 	built.WriteString(endingText(input.Orka, input.Outcomes))
@@ -111,20 +113,21 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	return built.String(), nil
 }
 
-// startText tells the agent that it works in a Worktree of the Task Branch. How to commit and push is left to the
-// person's own rules and the repository's rules, which the agent's Harness loads.
-func startText(taskBranch, base string) string {
-	return "\n## Where to start\n\nYou work in a Worktree of the Task Branch " + taskBranch + ". It starts from the Base Branch, " + base + ".\n" +
-		"Commit your work on the Task Branch. Do not change to another branch, and do not make a branch for this Task.\n" +
-		"Commit all of your changes before you report. orka removes the Worktree when the Run ends.\n"
+// startText tells the agent that it works in a Worktree of its Run Branch, and that orka pushes the Task Branch.
+func startText(input Input) string {
+	return "\n## Where to start\n\nYou work in a Worktree of the Run Branch " + input.RunBranch + ". It starts from the Task Branch " +
+		input.TaskBranch + ", which starts from the Base Branch, " + input.BaseBranch + ".\n" +
+		"Commit your work on the Run Branch. Do not change to another branch, and do not push.\n" +
+		"Commit all of your changes before you report. When you report, orka puts your commits on the Task Branch, pushes it, and removes the Worktree.\n"
 }
 
-// pullRequestText leaves pull requests to the agent's rules, unless a pull request Step of the project opens them.
+// pullRequestText leaves commits and pull requests to the agent's rules, which its Harness loads, unless a pull request
+// Step of the project opens the pull request.
 func pullRequestText(input Input) string {
 	if !input.PullRequestStep || input.Kind == PullRequest {
-		return "Follow your own rules and the repository's rules for commits, pushes and pull requests.\n"
+		return "A pull request for this Task is for the Task Branch. Follow your own rules and the repository's rules for commits and pull requests.\n"
 	}
-	return "Follow your own rules and the repository's rules for commits and pushes.\n" +
+	return "Follow your own rules and the repository's rules for commits.\n" +
 		"Do not open a pull request. The pull request Step of this Task opens it.\n"
 }
 

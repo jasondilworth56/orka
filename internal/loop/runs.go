@@ -12,6 +12,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/runbranch"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/task"
@@ -251,32 +252,43 @@ func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.
 	return loop.startProgram(created)
 }
 
-// startAgent finds or makes the Task Branch, builds the prompt, and opens the agent's tab in a new Worktree of the branch.
+// startAgent finds or makes the Task Branch, builds the prompt, makes the Run Branch, and opens the agent's tab in a new
+// Worktree of the Run Branch.
 func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
 	body, err := loop.taskSource.TaskBody(ready.ID)
 	if err != nil {
 		return nil, err
 	}
-	branch, err := taskbranch.Ensure(loop.config.ProjectFolder, loop.config.BaseBranch, ready)
+	project := loop.config.ProjectFolder
+	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, ready)
+	if err != nil {
+		return nil, err
+	}
+	runBranch, err := runbranch.Name(created.ID)
 	if err != nil {
 		return nil, err
 	}
 	text, err := loop.config.Prompts.Build(prompt.Input{
 		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
-		BaseBranch: loop.config.BaseBranch, TaskBranch: branch, Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)),
-		PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
+		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch, RunBranch: runBranch,
+		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
 	})
 	if err != nil {
 		return nil, err
 	}
-	folder, err := worktree.Add(loop.config.ProjectFolder, created.ID, branch)
-	if err != nil {
+	if _, err := runbranch.Make(project, created.ID, taskBranch); err != nil {
 		return nil, err
 	}
-	agent := worker.Agent{ProjectFolder: loop.config.ProjectFolder, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka}
+	folder, err := worktree.Add(project, created.ID, runBranch)
+	if err != nil {
+		_ = runbranch.Delete(project, created.ID, taskBranch)
+		return nil, err
+	}
+	agent := worker.Agent{ProjectFolder: project, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka}
 	tab, err := agent.Start(created.ID, text, loop.exits)
 	if err != nil {
-		_ = worktree.Remove(loop.config.ProjectFolder, created.ID)
+		_ = worktree.Remove(project, created.ID)
+		_ = runbranch.Delete(project, created.ID, taskBranch)
 		return nil, err
 	}
 	return tab, nil
@@ -318,47 +330,34 @@ func (loop *looper) rememberStartFailed(failed task.Task) {
 // For an agent, it keeps the last lines of the tab in the failure, then closes the tab.
 func (loop *looper) processEnded(exit worker.Exit, now time.Time) []event.Event {
 	failure := exit.Describe()
-	var changes []event.Event
 	if _, isTab := loop.processes[exit.RunID].(*worker.Tab); isTab {
-		failure, changes = loop.endTab(exit.RunID, failure, now)
+		failure = loop.endTab(exit.RunID, failure)
 	}
 	delete(loop.processes, exit.RunID)
-	changes = append(changes, loop.failOrRemember(exit.RunID, failure, now)...)
+	changes := loop.failOrRemember(exit.RunID, failure, now)
 	return append(changes, loop.saveHandles(now)...)
 }
 
-// endTab ends the tab of a Run: it keeps what the tab showed in a local file, closes the tab, deletes the prompt and
-// removes the Worktree. It returns the failure with the path of that file, so the failure can say where to look,
-// and a WorktreeKept Event if the Worktree stays.
-func (loop *looper) endTab(id, failure string, now time.Time) (string, []event.Event) {
+// endTab ends the tab of a Run: it keeps what the tab showed in a local file, closes the tab and deletes the prompt.
+// It returns the failure with the path of that file, so the failure can say where to look. finishRunBranches deals
+// with the Worktree on a later pass, when the Run has ended.
+func (loop *looper) endTab(id, failure string) string {
 	tab, isTab := loop.processes[id].(*worker.Tab)
 	if !isTab {
-		return failure, nil
+		return failure
 	}
 	captured := worker.Capture(tab.Block())
 	tab.Stop()
 	delete(loop.processes, id)
 	worker.RemovePrompt(loop.config.ProjectFolder, id)
-	changes := loop.removeWorktree(id, now)
 	if strings.TrimSpace(captured) == "" {
-		return failure, changes
+		return failure
 	}
 	capturePath, err := worker.SaveCapture(loop.config.ProjectFolder, id, captured)
 	if err != nil {
-		return failure, changes
+		return failure
 	}
-	return failure + ". The last lines of the tab are in " + capturePath, changes
-}
-
-// removeWorktree removes the Worktree of an ended Run, or gives a WorktreeKept Event that names it.
-func (loop *looper) removeWorktree(id string, now time.Time) []event.Event {
-	err := worktree.Remove(loop.config.ProjectFolder, id)
-	if err == nil {
-		return nil
-	}
-	relative, _ := worktree.RelativePath(id)
-	return []event.Event{{Time: now, Kind: event.WorktreeKept, Ref: relative,
-		Message: "commit or remove the changes in it, so the next agent Run of the Task can start: " + err.Error()}}
+	return failure + ". The last lines of the tab are in " + capturePath
 }
 
 // failOrRemember marks the Run Failed, or keeps the failure to write it on a later pass if the write fails now.
@@ -437,11 +436,9 @@ func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Tim
 			stepWorker, _ := loop.config.Settings.StepWorker(checked.Step)
 			switch {
 			case checked.State.Ended():
-				_, kept := loop.endTab(checked.ID, "", now)
-				changes = append(changes, kept...)
+				loop.endTab(checked.ID, "")
 			case !stepWorker.HasPerson() && now.Sub(checked.Started) > MaxAloneTime:
-				failure, kept := loop.endTab(checked.ID, fmt.Sprintf("the agent worked alone for %s and gave no report", MaxAloneTime), now)
-				changes = append(changes, kept...)
+				failure := loop.endTab(checked.ID, fmt.Sprintf("the agent worked alone for %s and gave no report", MaxAloneTime))
 				changes = append(changes, loop.failOrRemember(checked.ID, failure, now)...)
 			}
 		}

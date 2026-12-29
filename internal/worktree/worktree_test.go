@@ -73,27 +73,26 @@ func TestRemoveKeepsAWorktreeThatHasChangesThatAreNotCommitted(t *testing.T) {
 	}
 }
 
-// TestAddRemovesACleanWorktreeThatAnEarlierCopyLeftOnTheTaskBranch proves that a Worktree left by a crash does not block the Task.
-func TestAddRemovesACleanWorktreeThatAnEarlierCopyLeftOnTheTaskBranch(t *testing.T) {
+// TestCheckedOutInNamesTheWorktreeThatHasTheBranch proves how orka finds a worktree that would go stale if a branch moved.
+func TestCheckedOutInNamesTheWorktreeThatHasTheBranch(t *testing.T) {
 	project := repoWithBranch(t)
-	left := add(t, project, "7/design-1")
-
 	add(t, project, "7/build-1")
 
-	if _, err := os.Stat(left); !os.IsNotExist(err) {
-		t.Fatalf("the left Worktree is still there: %v", err)
+	folder, err := worktree.CheckedOutIn(project, "orka/7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, _ := filepath.EvalSymlinks(filepath.Join(project, ".orka", "worktrees", "7", "build-1"))
+	if folder != resolved {
+		t.Fatalf("folder = %q", folder)
 	}
 }
 
-// TestAddFailsWhenALeftWorktreeHasChangesThatAreNotCommitted proves that the next Run waits until a person deals with the work.
-func TestAddFailsWhenALeftWorktreeHasChangesThatAreNotCommitted(t *testing.T) {
+// TestCheckedOutInGivesNothingForABranchThatNoWorktreeHas proves that a branch with no checkout is free to move.
+func TestCheckedOutInGivesNothingForABranchThatNoWorktreeHas(t *testing.T) {
 	project := repoWithBranch(t)
-	left := add(t, project, "7/design-1")
-	if err := os.WriteFile(filepath.Join(left, "work.txt"), []byte("work"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	if _, err := worktree.Add(project, "7/build-1", "orka/7"); err == nil {
-		t.Fatal("Add removed a Worktree with work that is not committed")
+	if folder, err := worktree.CheckedOutIn(project, "orka/7"); err != nil || folder != "" {
+		t.Fatalf("folder = %q, %v", folder, err)
 	}
 }
