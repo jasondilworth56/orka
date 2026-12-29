@@ -19,8 +19,10 @@ import (
 	"github.com/jasondilworth56/orka/internal/worktree"
 )
 
+// Prefix holds each Task Branch.
+const Prefix = "orka/"
+
 const (
-	prefix     = "orka/"
 	maxSlug    = 40
 	localRefs  = "refs/heads/"
 	originRefs = "refs/remotes/origin/"
@@ -36,12 +38,12 @@ var ErrConflict = errors.New("the Task Branch conflicts with the Base Branch")
 // Name gives the Task Branch name of a Task that has no branch yet.
 func Name(owner task.Task) string {
 	if !isNumber(owner.ID) {
-		return prefix + owner.ID
+		return Prefix + owner.ID
 	}
 	if slug := slugOf(owner.Title); slug != "" {
-		return prefix + owner.ID + "-" + slug
+		return Prefix + owner.ID + "-" + slug
 	}
-	return prefix + owner.ID
+	return Prefix + owner.ID
 }
 
 // Ensure finds the Task Branch of a Task, or makes it from the Base Branch, and gives its name.
@@ -149,7 +151,7 @@ func rebaseApart(projectFolder, commit, onto string) (string, error) {
 // find gives the full ref of the branch that already belongs to a Task, local before origin, or "" if there is none.
 // A Task keeps its first name, so a new title does not give it a second branch.
 func find(projectFolder, id string) (string, error) {
-	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+prefix, originRefs+prefix)
+	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+Prefix, originRefs+Prefix)
 	if err != nil {
 		return "", err
 	}
@@ -165,10 +167,10 @@ func find(projectFolder, id string) (string, error) {
 
 // belongsTo reports whether a branch name is the Task Branch of the Task. The hyphen stops Task 3 from taking orka/30-x.
 func belongsTo(name, id string) bool {
-	if name == prefix+id {
+	if name == Prefix+id {
 		return true
 	}
-	return isNumber(id) && strings.HasPrefix(name, prefix+id+"-")
+	return isNumber(id) && strings.HasPrefix(name, Prefix+id+"-")
 }
 
 // slugOf gives the title in lower case, with a hyphen for each run of other characters, cut at a hyphen near maxSlug.
@@ -267,7 +269,7 @@ func batchSSH(projectFolder string) string {
 
 // Left gives the name of each local Task Branch, in order.
 func Left(projectFolder string) ([]string, error) {
-	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+prefix)
+	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+Prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +289,7 @@ func TaskOf(name string, knownIDs []string) string {
 			return id
 		}
 	}
-	rest := strings.TrimPrefix(name, prefix)
+	rest := strings.TrimPrefix(name, Prefix)
 	if number, _, _ := strings.Cut(rest, "-"); isNumber(number) {
 		return number
 	}
