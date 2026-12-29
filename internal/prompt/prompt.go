@@ -148,14 +148,18 @@ func listWords(words []string) string {
 	return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
 }
 
-// questionText tells the agent how to record a Question that it asks the person here.
+// questionText tells the agent how to ask the person here, and to record each Question and its answer.
 func questionText(orka string) string {
-	return "\n## Questions\n\nA person works with you in this session. Before you ask the person a decision, run:\n\n    " + orka +
-		` question ask --text "<the question>" --option "<first option>" --option "<second option>"` +
-		"\n\nThen ask the person here. When the person answers, run:\n\n    " + orka + ` question answer --text "<the answer>"` + "\n"
+	return "\n## Questions\n\nA person works with you in this session. Ask the person each decision that you need, one Question at a time:\n\n" +
+		"1. Run:\n\n       " + orka + ` question ask --text "<the question>" --option "<first option>" --option "<second option>"` +
+		"\n\n2. Ask the person here, and wait for the answer.\n" +
+		"3. When the person answers, run:\n\n       " + orka + ` question answer --text "<the answer>"` +
+		"\n\nDo not only write a question in your reply or in a file. Do not report until the person has answered each Question.\n"
 }
 
-const aloneText = "\n## Questions\n\nYou work alone. Nobody reads this session. Do not ask questions. If you are blocked, report failed with the reason.\n"
+const aloneText = "\n## Questions\n\nYou work alone. Nobody reads this session. Do not ask questions. " +
+	"If you must decide something that the Task does not decide, choose the option that you recommend, and give the choice and the reason in your summary. " +
+	"If you are blocked, report failed with the reason.\n"
 
 // clean removes control and bidi characters except newline and tab, so text from the Task cannot control the person's terminal.
 func clean(text string) string {
