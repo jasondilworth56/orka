@@ -165,6 +165,20 @@ func TestAnUnknownStateIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\nstate: doing\n---\n"}), `unknown state "doing"`)
 }
 
+// TestAPriorityFieldGivesTheTaskItsPriority proves that the priority field gives the Task its Priority.
+func TestAPriorityFieldGivesTheTaskItsPriority(t *testing.T) {
+	tasks, taskErrors := listTasks(t, testproject.WithTasks(t, map[string]string{"a.md": "---\npriority: high\n---\n"}))
+
+	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].Priority != task.High {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAnUnknownPriorityIsATaskError proves that a Priority outside high, medium and low is not read.
+func TestAnUnknownPriorityIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\npriority: urgent\n---\n"}), `unknown priority "urgent": use high, medium or low`)
+}
+
 // TestNotDoneWithNoReasonIsATaskError proves that a Not Done Task must say why.
 func TestNotDoneWithNoReasonIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\nstate: not done\n---\n"}), "reason")
