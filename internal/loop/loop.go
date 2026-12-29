@@ -31,6 +31,8 @@ type Config struct {
 	ProjectFolder string
 	// Kill closes when orka must end every process group at once, such as on a second Ctrl-C.
 	Kill <-chan struct{}
+	// Drain closes when the person starts a drain. A nil Drain never closes.
+	Drain <-chan struct{}
 	// Prompts are the prompts of the Step Kinds, read when orka started.
 	Prompts prompt.Prompts
 	// Claude and Orka are the full paths of claude and of this orka, for agent Runs.
@@ -54,6 +56,10 @@ type looper struct {
 	// earlierCopyEnded is true once the Runs that an earlier copy left Running are ended.
 	earlierCopyEnded bool
 	earlierCopyError string
+	// draining is true once the person starts a drain, so no pass starts a Run.
+	draining bool
+	// drained is true once a drain has no agent or program Run open, so Run can return.
+	drained bool
 	// unwrittenFailures holds each failure that orka could not write, by Run ID, so a later pass tries it again
 	// and the Run does not stay open for ever.
 	unwrittenFailures map[string]string
@@ -61,7 +67,8 @@ type looper struct {
 
 // Run ends the Runs of an earlier copy, then makes one pass at once and one pass each interval until ctx ends.
 // When ctx ends, it stops each process that it started and marks its Run Failed. It closes events when it returns.
-func Run(ctx context.Context, taskSource source.Source, config Config, events chan<- event.Event) {
+// It returns true when a drain ends because no agent or program Run is open, and false when ctx ends first.
+func Run(ctx context.Context, taskSource source.Source, config Config, events chan<- event.Event) bool {
 	defer close(events)
 	ticker := time.NewTicker(config.Settings.Interval)
 	defer ticker.Stop()
@@ -74,16 +81,24 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 	}
 	defer loop.killOnPanic()
 
+	drain := config.Drain
 	var pending []event.Event
 waiting:
 	// The context check comes first, so no pass starts a Run after Ctrl-C.
 	// The Events of an exit go out before the pass, which can wait on the Source for a while.
 	for ctx.Err() == nil && send(ctx, events, pending) && send(ctx, events, loop.pass(ctx, time.Now())) {
+		if loop.drained {
+			break
+		}
 		select {
 		case <-ticker.C:
 			pending = nil
 		case exit := <-loop.exits:
 			pending = loop.processEnded(exit, time.Now())
+		case <-drain:
+			drain = nil
+			loop.draining = true
+			pending = []event.Event{{Time: time.Now(), Kind: event.DrainStarted, Message: "orka starts no new Runs and exits when its agent and program Runs end"}}
 		case <-ctx.Done():
 			break waiting
 		}
@@ -92,6 +107,7 @@ waiting:
 	for _, change := range loop.stopAll(time.Now()) {
 		events <- change
 	}
+	return loop.drained
 }
 
 // send sends each Event, and reports false if ctx ended first.

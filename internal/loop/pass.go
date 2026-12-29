@@ -92,7 +92,18 @@ func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 	if !loop.earlierCopyEnded {
 		return changes
 	}
+	if loop.draining {
+		loop.finishDrainIfIdle(runsByTask)
+		return changes
+	}
 	return append(changes, loop.startRuns(ctx, current, runsByTask, blocked, now)...)
+}
+
+// finishDrainIfIdle marks the drain finished once no agent or program Run is open. A human Run does not count.
+func (loop *looper) finishDrainIfIdle(runsByTask map[string][]run.Run) {
+	if loop.openRuns(runsByTask, true)+loop.openRuns(runsByTask, false) == 0 {
+		loop.drained = true
+	}
 }
 
 // readRuns lists the Runs and groups them by Task. It adds the Task of each Run Record that it cannot read to blocked,
