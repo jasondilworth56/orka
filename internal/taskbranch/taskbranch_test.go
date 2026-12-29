@@ -1,9 +1,12 @@
 package taskbranch_test
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/taskbranch"
@@ -146,5 +149,74 @@ func TestPushDoesNothingInARepoWithNoOrigin(t *testing.T) {
 
 	if err := taskbranch.Push(project, name); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// sshRemote gives the project an origin that git reaches through a fake ssh, which runs the shell script.
+func sshRemote(t *testing.T, project, script string) string {
+	t.Helper()
+	fakeSSH := filepath.Join(t.TempDir(), "ssh")
+	if err := os.WriteFile(fakeSSH, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // The fake ssh must run.
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_SSH_COMMAND", fakeSSH)
+	testproject.Git(t, project, "remote", "add", "origin", "ssh://orka.invalid/repo.git")
+	return ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+}
+
+// TestPushStopsSSHFromAskingOnTheTerminal proves that ssh never asks for a password or a host key in orka's terminal.
+func TestPushStopsSSHFromAskingOnTheTerminal(t *testing.T) {
+	project := repo(t)
+	seen := filepath.Join(t.TempDir(), "ssh.args")
+	name := sshRemote(t, project, `echo "$@" > `+seen+`; exit 255`)
+
+	if err := taskbranch.Push(project, name); err == nil {
+		t.Fatal("Push gave no error")
+	}
+
+	args, err := os.ReadFile(seen) //nolint:gosec // The test gives the path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "BatchMode=yes") {
+		t.Fatalf("ssh args = %q", args)
+	}
+}
+
+// TestPushGivesUpWhenTheRemoteDoesNotAnswer proves that a hung push cannot stop the loop.
+func TestPushGivesUpWhenTheRemoteDoesNotAnswer(t *testing.T) {
+	taskbranch.SetPushLimit(t, 500*time.Millisecond)
+	project := repo(t)
+	name := sshRemote(t, project, "exec sleep 60")
+
+	started := time.Now()
+	err := taskbranch.Push(project, name)
+
+	if err == nil {
+		t.Fatal("Push gave no error")
+	}
+	if waited := time.Since(started); waited > 10*time.Second {
+		t.Fatalf("Push waited %s", waited)
+	}
+}
+
+// TestPushKeepsTheSSHCommandFromTheGitConfig proves that BatchMode does not throw away the person's own ssh setup.
+func TestPushKeepsTheSSHCommandFromTheGitConfig(t *testing.T) {
+	project := repo(t)
+	seen := filepath.Join(t.TempDir(), "ssh.args")
+	name := sshRemote(t, project, `echo "$@" > `+seen+`; exit 255`)
+	testproject.Git(t, project, "config", "core.sshCommand", os.Getenv("GIT_SSH_COMMAND")+" -i my-key")
+	t.Setenv("GIT_SSH_COMMAND", "")
+
+	if err := taskbranch.Push(project, name); err == nil {
+		t.Fatal("Push gave no error")
+	}
+
+	args, err := os.ReadFile(seen) //nolint:gosec // The test gives the path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "-i my-key -o BatchMode=yes") {
+		t.Fatalf("ssh args = %q", args)
 	}
 }

@@ -2,12 +2,14 @@
 package taskbranch
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/settings"
@@ -20,6 +22,8 @@ const (
 	localRefs  = "refs/heads/"
 	originRefs = "refs/remotes/origin/"
 )
+
+var pushLimit = time.Minute
 
 var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -115,16 +119,33 @@ func checked(name string) (string, error) {
 }
 
 // Push pushes the Task Branch to origin, if the repo has origin. The push is a fast-forward, because a join only adds commits.
+// The loop waits for the push, so the push never asks for a password and gives up after pushLimit.
 func Push(projectFolder, name string) error {
 	remotes, err := gittrack.Run(projectFolder, "remote")
 	if err != nil || !slices.Contains(strings.Fields(remotes), "origin") {
 		return err
 	}
-	push := gittrack.Command(projectFolder, "push", "--quiet", "origin", localRefs+name+":"+localRefs+name)
-	// The loop must not wait for ever on a password prompt that nobody sees.
-	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	ctx, cancel := context.WithTimeout(context.Background(), pushLimit)
+	defer cancel()
+	push := gittrack.CommandContext(ctx, projectFolder, "push", "--quiet", "origin", localRefs+name+":"+localRefs+name)
+	// GIT_TERMINAL_PROMPT stops only the HTTPS prompt. ssh asks on /dev/tty, which is orka's own terminal.
+	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+batchSSH(projectFolder))
+	// When git is killed, ssh can still hold the output pipe open.
+	push.WaitDelay = time.Second
 	if output, err := push.CombinedOutput(); err != nil {
 		return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+// batchSSH gives the person's own ssh command, from the environment or the git config, with BatchMode on.
+func batchSSH(projectFolder string) string {
+	command := os.Getenv("GIT_SSH_COMMAND")
+	if command == "" {
+		command, _ = gittrack.Run(projectFolder, "config", "core.sshCommand")
+	}
+	if command == "" {
+		command = "ssh"
+	}
+	return command + " -o BatchMode=yes"
 }
