@@ -72,7 +72,7 @@ func (loop *looper) removeEndedWorktree(id string) error {
 // It gives the Task Branch, and the Event Kind that fits a problem. A Worktree that a stopped copy removed is made again.
 func (loop *looper) joinRunBranch(owner task.Task, id string) (string, event.Kind, error) {
 	project := loop.config.ProjectFolder
-	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, owner)
+	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, loop.config.Settings.Source, owner)
 	if err != nil {
 		return "", event.JoinFailed, err
 	}

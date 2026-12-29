@@ -12,3 +12,5 @@ orka now does work in git itself. This does not break ADR 0016, which keeps the 
 ## Consequences
 
 Two Runs that write at the same time make two sets of commits, and orka must join them. Many worktrees use disk space, so orka must remove them (ADR 0027).
+
+Only a GitHub Source gives a Task Branch a slug, such as `orka/7-fix-login`, because each GitHub ID is a number. In a Markdown Source, a Task Branch is `orka/<ID>`. A Markdown ID can start with a number, so a slug could make two Tasks share one Task Branch.

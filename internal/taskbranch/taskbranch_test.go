@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/taskbranch"
 	"github.com/jasondilworth56/orka/internal/testproject"
@@ -22,10 +23,21 @@ func repo(t *testing.T) string {
 	return project
 }
 
-// ensure runs Ensure with main as the Base Branch and fails the test if it fails.
+var (
+	githubSource   = settings.Source{Kind: "github"}
+	markdownSource = settings.Source{Kind: "markdown"}
+)
+
+// ensure runs Ensure for a GitHub Source with main as the Base Branch and fails the test if it fails.
 func ensure(t *testing.T, project string, owner task.Task) string {
 	t.Helper()
-	name, err := taskbranch.Ensure(project, "main", owner)
+	return ensureFor(t, project, githubSource, owner)
+}
+
+// ensureFor runs Ensure for the Source with main as the Base Branch and fails the test if it fails.
+func ensureFor(t *testing.T, project string, source settings.Source, owner task.Task) string {
+	t.Helper()
+	name, err := taskbranch.Ensure(project, "main", source, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,47 +90,62 @@ func TestTask3DoesNotFindTheBranchOfTask30(t *testing.T) {
 	}
 }
 
-// TestAMarkdownTaskGetsItsIDAsTheBranchName proves that an ID that is not a number gets no slug.
+// TestAMarkdownTaskGetsItsIDAsTheBranchName proves that a Markdown Task gets no slug, even if its ID is a number.
 func TestAMarkdownTaskGetsItsIDAsTheBranchName(t *testing.T) {
-	if name := taskbranch.Name(task.Task{ID: "fix-login", Title: "Fix the login page"}); name != "orka/fix-login" {
-		t.Fatalf("name = %q", name)
+	text := taskbranch.Name(markdownSource, task.Task{ID: "fix-login", Title: "Fix the login page"})
+	number := taskbranch.Name(markdownSource, task.Task{ID: "7", Title: "Fix login"})
+
+	if text != "orka/fix-login" || number != "orka/7" {
+		t.Fatalf("names = %q and %q", text, number)
 	}
 }
 
-// TestTaskNumberSevenKeepsItsBranchWhenTheTextTaskGetsOneFirst proves that a text ID that starts with 7 does not take the branch of Task 7.
-func TestTaskNumberSevenKeepsItsBranchWhenTheTextTaskGetsOneFirst(t *testing.T) {
+// TestTaskSevenGetsItsOwnBranchWhenTheMarkdownTaskWithASlugIDGetsItsFirst proves that Task 7 does not take the branch of Task 7-fix-login.
+func TestTaskSevenGetsItsOwnBranchWhenTheMarkdownTaskWithASlugIDGetsItsFirst(t *testing.T) {
 	project := repo(t)
-	textName := ensure(t, project, task.Task{ID: "7-fix-login", Title: "Fix login"})
+	textName := ensureFor(t, project, markdownSource, task.Task{ID: "7-fix-login", Title: "Fix login"})
 
-	numberName := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	numberName := ensureFor(t, project, markdownSource, task.Task{ID: "7", Title: "Fix login"})
 
-	if numberName != "orka/7-fix-login" || textName == numberName {
+	if textName != "orka/7-fix-login" || numberName != "orka/7" {
 		t.Fatalf("names = %q and %q", textName, numberName)
 	}
 }
 
-// TestTheTextTaskGetsItsOwnBranchWhenTaskNumberSevenGetsItFirst proves that Task 7 does not give a text ID that starts with 7 its branch.
-func TestTheTextTaskGetsItsOwnBranchWhenTaskNumberSevenGetsItFirst(t *testing.T) {
+// TestTheMarkdownTaskWithASlugIDGetsItsOwnBranchWhenTaskSevenGetsItsFirst proves that Task 7-fix-login does not take the branch of Task 7.
+func TestTheMarkdownTaskWithASlugIDGetsItsOwnBranchWhenTaskSevenGetsItsFirst(t *testing.T) {
 	project := repo(t)
-	numberName := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	numberName := ensureFor(t, project, markdownSource, task.Task{ID: "7", Title: "Fix login"})
 
-	textName := ensure(t, project, task.Task{ID: "7-fix-login", Title: "Fix login"})
+	textName := ensureFor(t, project, markdownSource, task.Task{ID: "7-fix-login", Title: "Fix login"})
 
-	if numberName == textName || textName != "orka/_7-fix-login" {
+	if numberName != "orka/7" || textName != "orka/7-fix-login" {
 		t.Fatalf("names = %q and %q", numberName, textName)
+	}
+}
+
+// TestAMarkdownTaskKeepsItsBranchAfterTheTitleChanges proves that a new title does not give a Markdown Task a second branch.
+func TestAMarkdownTaskKeepsItsBranchAfterTheTitleChanges(t *testing.T) {
+	project := repo(t)
+	first := ensureFor(t, project, markdownSource, task.Task{ID: "7", Title: "Fix login"})
+
+	second := ensureFor(t, project, markdownSource, task.Task{ID: "7", Title: "Mend the sign-in page"})
+
+	if first != "orka/7" || second != first {
+		t.Fatalf("names = %q and %q", first, second)
 	}
 }
 
 // TestATitleWithNoLettersOrDigitsGivesOnlyTheID proves that an empty slug leaves no hyphen at the end.
 func TestATitleWithNoLettersOrDigitsGivesOnlyTheID(t *testing.T) {
-	if name := taskbranch.Name(task.Task{ID: "12", Title: "Ελληνικά !!"}); name != "orka/12" {
+	if name := taskbranch.Name(githubSource, task.Task{ID: "12", Title: "Ελληνικά !!"}); name != "orka/12" {
 		t.Fatalf("name = %q", name)
 	}
 }
 
 // TestALongTitleIsCutAtAHyphen proves that the slug stops at a word end and holds no more than 40 characters.
 func TestALongTitleIsCutAtAHyphen(t *testing.T) {
-	name := taskbranch.Name(task.Task{ID: "30", Title: "Git: Task Branches with readable names, and a Worktree for each Run"})
+	name := taskbranch.Name(githubSource, task.Task{ID: "30", Title: "Git: Task Branches with readable names, and a Worktree for each Run"})
 
 	if name != "orka/30-git-task-branches-with-readable-names" {
 		t.Fatalf("name = %q", name)
@@ -275,7 +302,7 @@ func TestRebasePutsTheTaskBranchOnTheLatestBaseBranch(t *testing.T) {
 	commitFile(t, project, name, "task.txt", "task")
 	commitFile(t, project, "main", "base.txt", "base")
 
-	rebased, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+	rebased, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
 
 	if err != nil || rebased != name || !moved {
 		t.Fatalf("Rebase = %q, %v, %v", rebased, moved, err)
@@ -292,7 +319,7 @@ func TestRebaseLeavesATaskBranchThatHasTheBaseBranchAsItIs(t *testing.T) {
 	commitFile(t, project, name, "task.txt", "task")
 	before := commitOf(t, project, name)
 
-	_, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+	_, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
 
 	if err != nil || moved || commitOf(t, project, name) != before {
 		t.Fatalf("Rebase moved = %v, err = %v", moved, err)
@@ -307,7 +334,7 @@ func TestRebaseOnAConflictGivesErrConflictAndLeavesTheTaskBranchAsItWas(t *testi
 	commitFile(t, project, "main", "same.txt", "base")
 	before := commitOf(t, project, name)
 
-	_, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+	_, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
 
 	if !errors.Is(err, taskbranch.ErrConflict) || moved {
 		t.Fatalf("Rebase moved = %v, err = %v", moved, err)
@@ -324,7 +351,7 @@ func TestRebaseOnAConflictGivesErrConflictAndLeavesTheTaskBranchAsItWas(t *testi
 func TestRebaseOfATaskWithNoTaskBranchDoesNothing(t *testing.T) {
 	project := repoWithIdentity(t)
 
-	name, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+	name, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
 
 	if name != "" || moved || err != nil {
 		t.Fatalf("Rebase = %q, %v, %v", name, moved, err)
@@ -345,7 +372,7 @@ func TestPushRebasedReplacesTheTaskBranchOnOrigin(t *testing.T) {
 	testproject.Git(t, project, "fetch", "--quiet", "origin")
 	commitFile(t, project, "main", "base.txt", "base")
 	testproject.Git(t, project, "push", "--quiet", "origin", "main")
-	if _, _, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"}); err != nil {
+	if _, _, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -410,7 +437,7 @@ func TestARebasedTaskBranchThatOriginDoesNotHaveIsUnpushed(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitFile(t, project, "main", "base.txt", "base")
-	if _, _, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"}); err != nil {
+	if _, _, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"}); err != nil {
 		t.Fatal(err)
 	}
 
