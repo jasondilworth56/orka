@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
@@ -37,6 +38,10 @@ type Config struct {
 	Orka   string
 	// BaseBranch is the Base Branch, which each agent Run starts from.
 	BaseBranch string
+	// Chooser is the Model Chooser. It is nil when Routing is off, and then each Harness uses its default model.
+	Chooser *modelchooser.Chooser
+	// CacheFolder holds the cached lists of the models of each Harness.
+	CacheFolder string
 }
 
 // looper holds what one call of Run keeps while it runs.
@@ -73,7 +78,7 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 waiting:
 	// The context check comes first, so no pass starts a Run after Ctrl-C.
 	// The Events of an exit go out before the pass, which can wait on the Source for a while.
-	for ctx.Err() == nil && send(ctx, events, pending) && send(ctx, events, loop.pass(time.Now())) {
+	for ctx.Err() == nil && send(ctx, events, pending) && send(ctx, events, loop.pass(ctx, time.Now())) {
 		select {
 		case <-ticker.C:
 			pending = nil

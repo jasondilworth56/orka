@@ -219,6 +219,33 @@ func TestAMaximumOfAgentRunsBelowOneIsRefused(t *testing.T) {
 	}
 }
 
+// TestRoutingIsNotOffForAProjectWhoseSettingsGiveNoRouting proves that a project follows the User Settings by default.
+func TestRoutingIsNotOffForAProjectWhoseSettingsGiveNoRouting(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n"))
+
+	if err != nil || loaded.RoutingOff() {
+		t.Fatalf("RoutingOff = %v, %v", loaded.RoutingOff(), err)
+	}
+}
+
+// TestRoutingFalseTurnsRoutingOffForTheProject proves the override of the User Settings.
+func TestRoutingFalseTurnsRoutingOffForTheProject(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\nrouting: false\nsource:\n  kind: markdown\n"))
+
+	if err != nil || !loaded.RoutingOff() {
+		t.Fatalf("RoutingOff = %v, %v", loaded.RoutingOff(), err)
+	}
+}
+
+// TestRoutingTrueIsRefused proves that a project cannot turn Routing on with no sign-in.
+func TestRoutingTrueIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nrouting: true\nsource:\n  kind: markdown\n"))
+
+	if message != ".orka/settings.yaml: routing: true cannot turn Routing on: use orka sign-in openrouter, and remove routing from the settings" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
 // TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone proves the default interval.
 func TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone(t *testing.T) {
 	loaded, err := settings.Load(projectWithSettings(t, withOneStep))

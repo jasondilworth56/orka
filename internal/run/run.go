@@ -63,10 +63,12 @@ func ListOutcomes(outcomes []Outcome) string {
 
 // Run is one time that a Worker does a Step on a Task.
 type Run struct {
-	ID      string
-	TaskID  string
-	Step    string
-	Worker  string
+	ID     string
+	TaskID string
+	Step   string
+	Worker string
+	// Model is the model that the Model Chooser picked for an agent Run. It is empty when the Harness used its default.
+	Model   string
 	State   State
 	Outcome Outcome
 	Summary string

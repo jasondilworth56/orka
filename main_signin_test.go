@@ -85,7 +85,13 @@ func signInWith(t *testing.T, server *fakeopenrouter.Server, browse func(address
 // startupRouting starts orka in a new project and gives its Routing line.
 func startupRouting(t *testing.T) string {
 	t.Helper()
-	orka := start(t, project(t, validSettings, nil))
+	return startupRoutingWith(t, validSettings)
+}
+
+// startupRoutingWith starts orka in a new project with the settings text and gives its Routing line.
+func startupRoutingWith(t *testing.T, settingsText string) string {
+	t.Helper()
+	orka := start(t, project(t, settingsText, nil))
 	line := orka.waitForLine(t, "Routing: ")
 	orka.stop(t)
 	return line
@@ -128,6 +134,20 @@ func TestRoutingIsOffBeforeTheSignInAndOnAfterIt(t *testing.T) {
 	after := startupRouting(t)
 	if !strings.HasSuffix(before, "Routing: off") || code != 0 || !strings.Contains(stdout, "Routing is on.") || !strings.HasSuffix(after, "Routing: on") {
 		t.Fatalf("before = %q, sign-in = %q, %d, after = %q", before, stdout, code, after)
+	}
+}
+
+// TestTheProjectSettingsCanTurnRoutingOffAfterTheSignIn proves the override of the User Settings for one project.
+func TestTheProjectSettingsCanTurnRoutingOffAfterTheSignIn(t *testing.T) {
+	server, _ := withFakeOpenRouter(t)
+	if _, _, code := signIn(t, server); code != 0 {
+		t.Fatalf("sign-in exit code = %d", code)
+	}
+
+	line := startupRoutingWith(t, "version: 1\nrouting: false\nsource:\n  kind: markdown\n")
+
+	if !strings.HasSuffix(line, "Routing: off for this project") {
+		t.Fatalf("Routing line = %q", line)
 	}
 }
 

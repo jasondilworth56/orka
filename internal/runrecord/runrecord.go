@@ -36,6 +36,7 @@ type fields struct {
 	Version   int              `yaml:"version"`
 	ID        string           `yaml:"id,omitempty"`
 	Worker    string           `yaml:"worker"`
+	Model     string           `yaml:"model,omitempty"`
 	State     string           `yaml:"state"`
 	Outcome   string           `yaml:"outcome,omitempty"`
 	Started   time.Time        `yaml:"started"`
@@ -58,7 +59,7 @@ type questionFields struct {
 // Encode writes the fields of a Run as YAML in the given Style.
 func Encode(written run.Run, style Style) ([]byte, error) {
 	encoded := fields{
-		Version: Version, Worker: written.Worker, State: string(written.State), Outcome: string(written.Outcome),
+		Version: Version, Worker: written.Worker, Model: written.Model, State: string(written.State), Outcome: string(written.Outcome),
 		Started: written.Started.UTC(), Ended: utcOrZero(written.Ended), Links: written.Links,
 		Failure: written.Failure, Questions: writeQuestions(written.Questions),
 	}
@@ -177,7 +178,7 @@ func check(decoded fields, summary, id string) (run.Run, error) {
 		return run.Run{}, errors.New("a Run Record needs worker and started")
 	}
 	checked := run.Run{
-		ID: id, TaskID: taskID, Step: step, Worker: decoded.Worker, State: state, Outcome: outcome,
+		ID: id, TaskID: taskID, Step: step, Worker: decoded.Worker, Model: decoded.Model, State: state, Outcome: outcome,
 		Summary: summary, Links: decoded.Links, Failure: decoded.Failure, Questions: questions,
 		Started: decoded.Started, Ended: decoded.Ended,
 	}
