@@ -28,8 +28,9 @@ const recentLines = 5
 var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
 
 // Run shows the board until the events channel closes. On Ctrl-C it calls stop and goes on drawing while orka stops.
-func Run(events <-chan event.Event, stop func(), people People, output io.Writer) error {
-	program := tea.NewProgram(New(events, stop, people), tea.WithOutput(output), tea.WithoutSignalHandler())
+// When the person confirms a drain, it calls startDrain.
+func Run(events <-chan event.Event, stop, startDrain func(), people People, output io.Writer) error {
+	program := tea.NewProgram(New(events, stop, startDrain, people), tea.WithOutput(output), tea.WithoutSignalHandler())
 	_, err := program.Run()
 	return err
 }
@@ -59,13 +60,18 @@ type People struct {
 
 // Board is the Bubble Tea model of the board.
 type Board struct {
-	events   <-chan event.Event
-	stop     func()
-	people   People
-	tasks    map[string]task.Task
-	openRuns map[string]run.Run
-	recent   []string
-	stopping bool
+	events     <-chan event.Event
+	stop       func()
+	startDrain func()
+	people     People
+	tasks      map[string]task.Task
+	openRuns   map[string]run.Run
+	recent     []string
+	stopping   bool
+	// draining is true once the loop says that a drain started.
+	draining bool
+	// confirmingDrain is true after the first d, until the next key.
+	confirmingDrain bool
 	// selected is the ID of the human Run that the r key ends. If that Run is not waiting, the first one that waits is selected.
 	selected string
 	choosing bool
@@ -74,9 +80,10 @@ type Board struct {
 	height   int
 }
 
-// New gives a Board that reads events, calls stop when the person presses Ctrl-C, and lets the person end human Runs.
-func New(events <-chan event.Event, stop func(), people People) Board {
-	return Board{events: events, stop: stop, people: people, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+// New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
+// confirms a drain, and lets the person end human Runs.
+func New(events <-chan event.Event, stop, startDrain func(), people People) Board {
+	return Board{events: events, stop: stop, startDrain: startDrain, people: people, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -128,11 +135,20 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		board.notice = "Ending the Run " + safetext.Escape(selected.ID) + "…"
 		return board, board.reportCmd(selected.ID, outcome)
 	}
+	if board.confirmingDrain {
+		board.confirmingDrain = false
+		if key == "d" {
+			board.startDrain()
+		}
+		return board, nil
+	}
 	switch key {
 	case "up", "down":
 		board.selected = board.moveSelection(key == "down")
 	case "r":
 		board.choosing = found
+	case "d":
+		board.confirmingDrain = !board.draining
 	}
 	return board, nil
 }
@@ -214,6 +230,8 @@ func (board Board) apply(received event.Event) Board {
 		board.tasks[received.Task.ID] = received.Task
 	case event.TaskGone:
 		delete(board.tasks, received.Task.ID)
+	case event.DrainStarted:
+		board.draining = true
 	case event.RunFound, event.RunStarted, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
 		if received.Run.State.Ended() {
 			delete(board.openRuns, received.Run.ID)
@@ -248,6 +266,9 @@ func (board Board) View() tea.View {
 		drawn = append(drawn, board.column(state, columnWidth, columnHeight))
 	}
 	heading := titleStyle.Render("orka") + faintStyle.Render(fmt.Sprintf("  %d Tasks, %d open Runs", len(board.tasks), len(board.openRuns)))
+	if board.draining {
+		heading += warnStyle.Render(fmt.Sprintf("  draining: %d agent and program Runs still open", board.openWorkRuns()))
+	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, drawn...)
 	view := tea.NewView(heading + "\n\n" + body + "\n" + footer)
 	view.AltScreen = true
@@ -309,6 +330,17 @@ func (board Board) footer() string {
 	return strings.Join(append(lines, warnStyle.Render(board.help())), "\n")
 }
 
+// openWorkRuns counts the open Runs of agents and programs. A human Run goes on without orka, so it does not count.
+func (board Board) openWorkRuns() int {
+	count := 0
+	for _, open := range board.openRuns {
+		if !board.people.HumanStep(open.Step) {
+			count++
+		}
+	}
+	return count
+}
+
 // help gives the keys that the person can use now.
 func (board Board) help() string {
 	selected, found := board.selectedRun()
@@ -322,10 +354,14 @@ func (board Board) help() string {
 		return "End the Run " + safetext.Escape(selected.ID) + " with the outcome: " + strings.Join(append(choices, "Esc cancels"), " · ")
 	case board.stopping:
 		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
+	case board.confirmingDrain:
+		return "Press d again to drain orka · any other key cancels"
+	case board.draining:
+		return "Draining: orka starts no new Runs · Ctrl-C stops orka"
 	case found:
-		return "↑/↓ chooses a human Run · r ends it · Ctrl-C stops orka"
+		return "↑/↓ chooses a human Run · r ends it · d drains · Ctrl-C stops orka"
 	}
-	return "Ctrl-C stops orka"
+	return "d drains · Ctrl-C stops orka"
 }
 
 // taskIDsIn gives the IDs of the Tasks in a Task State, in the loop's order.

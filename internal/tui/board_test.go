@@ -41,7 +41,7 @@ func fedWith(t *testing.T, people tui.People, events ...event.Event) tea.Model {
 		queue <- each
 	}
 	close(queue)
-	var model tea.Model = tui.New(queue, func() {}, people)
+	var model tea.Model = tui.New(queue, func() {}, func() {}, people)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	command := model.Init()
 	for command != nil {
@@ -154,7 +154,7 @@ func TestTextFromTheSourceCannotSendEscapeSequences(t *testing.T) {
 // TestCtrlCCallsStopAndTheBoardSaysThatOrkaStops proves that the key takes the place of the signal.
 func TestCtrlCCallsStopAndTheBoardSaysThatOrkaStops(t *testing.T) {
 	stops := 0
-	var model tea.Model = tui.New(make(chan event.Event), func() { stops++ }, nobody)
+	var model tea.Model = tui.New(make(chan event.Event), func() { stops++ }, func() {}, nobody)
 
 	model, command := model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 
@@ -169,7 +169,7 @@ func TestTheBoardEndsWhenTheLoopClosesItsEvents(t *testing.T) {
 	var output bytes.Buffer
 	finished := make(chan error, 1)
 	// The test has no terminal, so the program reads no keys.
-	program := tea.NewProgram(tui.New(events, func() {}, nobody), tea.WithInput(nil), tea.WithOutput(&output), tea.WithoutSignalHandler())
+	program := tea.NewProgram(tui.New(events, func() {}, func() {}, nobody), tea.WithInput(nil), tea.WithOutput(&output), tea.WithoutSignalHandler())
 	go func() {
 		_, err := program.Run()
 		finished <- err
@@ -332,5 +332,100 @@ func TestTheRKeyIgnoresARunWhoseStepHasNoHumanWorker(t *testing.T) {
 
 	if board := shown(model); strings.Contains(board, "with the outcome") || strings.Contains(board, "▶") {
 		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// keyD is the d key, which asks for a drain.
+var keyD = tea.KeyPressMsg{Code: 'd', Text: "d"}
+
+// mergeSteps is People for a project whose merge Step has a Human Worker.
+func mergeSteps() tui.People {
+	return tui.People{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+}
+
+// drainCounter gives a Board whose drain counts each call, and the counter.
+func drainCounter() (tea.Model, *int) {
+	drains := new(int)
+	var model tea.Model = tui.New(make(chan event.Event), func() {}, func() { *drains++ }, nobody)
+	return model, drains
+}
+
+// TestASecondDPressStartsTheDrain proves that the first d only asks, and the second d starts the drain.
+func TestASecondDPressStartsTheDrain(t *testing.T) {
+	model, drains := drainCounter()
+
+	model = pressed(model, keyD)
+	if *drains != 0 {
+		t.Fatalf("the first d started a drain")
+	}
+	pressed(model, keyD)
+
+	if *drains != 1 {
+		t.Fatalf("drains = %d, want 1 after the second d", *drains)
+	}
+}
+
+// TestAnyOtherKeyCancelsTheDrainQuestion proves that a drain needs two d presses in a row.
+func TestAnyOtherKeyCancelsTheDrainQuestion(t *testing.T) {
+	model, drains := drainCounter()
+	keyX := tea.KeyPressMsg{Code: 'x', Text: "x"}
+
+	model = pressed(model, keyD, keyX, keyD)
+
+	if *drains != 0 {
+		t.Fatalf("drains = %d, want 0 because x cancelled the first d", *drains)
+	}
+	testproject.AssertContains(t, shown(model), "Press d again to drain orka")
+}
+
+// TestTheBoardSaysThatOrkaDrainsAndCountsItsAgentAndProgramRuns proves that a human Run does not count as a Run to wait for.
+func TestTheBoardSaysThatOrkaDrainsAndCountsItsAgentAndProgramRuns(t *testing.T) {
+	model := fedWith(t, mergeSteps(),
+		event.Event{Time: noon, Kind: event.DrainStarted, Message: "orka starts no new Runs"},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/build-1", TaskID: "a", Step: "build", Worker: "claude", State: run.Running}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/merge-1", TaskID: "a", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	board := shown(model)
+	testproject.AssertContains(t, board, "draining: 1 agent and program Runs still open", "Draining: orka starts no new Runs")
+}
+
+// TestReportsStillWorkWhileOrkaDrains proves that a waiting human Run can end during a drain.
+func TestReportsStillWorkWhileOrkaDrains(t *testing.T) {
+	var reports []report
+	people := tui.People{
+		HumanStep:    func(step string) bool { return step == "merge" },
+		StepOutcomes: outcomesOfStep,
+		Report: func(runID string, outcome run.Outcome) error {
+			reports = append(reports, report{runID, outcome})
+			return nil
+		},
+	}
+	model := fedWith(t, people,
+		event.Event{Time: noon, Kind: event.DrainStarted, Message: "orka starts no new Runs"},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	pressed(model, keyR, keyOne)
+
+	if len(reports) != 1 || reports[0] != (report{"b/merge-1", run.OutcomeDone}) {
+		t.Fatalf("reports = %v", reports)
+	}
+}
+
+// TestTheDKeyStartsNoSecondDrainOnceOrkaDrains proves that the drain key does nothing after a drain has started.
+func TestTheDKeyStartsNoSecondDrainOnceOrkaDrains(t *testing.T) {
+	events := make(chan event.Event, 1)
+	events <- event.Event{Time: noon, Kind: event.DrainStarted, Message: "orka starts no new Runs"}
+	drains := 0
+	var model tea.Model = tui.New(events, func() {}, func() { drains++ }, nobody)
+	model, _ = model.Update(model.Init()())
+
+	model = pressed(model, keyD, keyD)
+
+	if drains != 0 {
+		t.Fatalf("drains = %d, want 0 once orka drains", drains)
 	}
 }
