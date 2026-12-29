@@ -275,3 +275,10 @@ func TestAnAgentIsToldHowToReadEarlierRunsOnlyWhenTheyExist(t *testing.T) {
 		t.Fatalf("a Run with no earlier Runs got text about them:\n%s", without)
 	}
 }
+
+// TestAnAgentAfterABackToRuleIsToldToActOnEachFinding proves that the prompt asks for a reason for each finding that changes no code.
+func TestAnAgentAfterABackToRuleIsToldToActOnEachFinding(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "/bin/orka", Outcomes: doneOrFailed, EarlierRuns: true, SentBack: true})
+
+	testproject.AssertContains(t, built, "Act on each finding", "say why in your summary", "/bin/orka runs")
+}

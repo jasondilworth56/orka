@@ -243,9 +243,22 @@ func (loop *looper) askChooser(ctx context.Context, ready task.Task, step settin
 	if err != nil {
 		return "", err
 	}
-	return loop.config.Chooser.Choose(ctx, modelchooser.Input{
-		TaskTitle: ready.Title, TaskBody: body, Step: step.Name, StepKind: step.Kind, Models: models,
-	})
+	input := modelchooser.Input{TaskTitle: ready.Title, TaskBody: body, Step: step.Name, StepKind: step.Kind, Models: models}
+	if sender, sent := loop.sentBackBy(ready.ID, step.Name); sent {
+		input.SentBackOutcome, input.SentBackSummary = string(sender.Outcome), sender.Summary
+	}
+	return loop.config.Chooser.Choose(ctx, input)
+}
+
+// sentBackBy gives the Run that sent the Task back to the named Step, if a new Run of the Step comes after it.
+func (loop *looper) sentBackBy(taskID, stepName string) (run.Run, bool) {
+	var taskRuns []run.Run
+	for _, other := range loop.memory.runs {
+		if other.TaskID == taskID {
+			taskRuns = append(taskRuns, other)
+		}
+	}
+	return sentBackBy(loop.config.Settings, taskRuns, stepName)
 }
 
 // saveHandles writes the process group of each process that this copy started to the local PID file.
@@ -298,6 +311,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
 		EarlierRuns: len(run.EarlierRuns(slices.Collect(maps.Values(loop.memory.runs)), created)) > 0,
 	}
+	_, input.SentBack = loop.sentBackBy(ready.ID, step.Name)
 	checkout := taskBranch
 	if step.Kind == prompt.Rebase {
 		input.RebaseOnto = shortRef(taskbranch.BaseRef(project, loop.config.BaseBranch))

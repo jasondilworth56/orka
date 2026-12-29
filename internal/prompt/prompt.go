@@ -49,6 +49,8 @@ type Input struct {
 	PullRequestStep bool
 	// EarlierRuns says that earlier Runs on the Task exist, so the prompt tells the agent how to read their output.
 	EarlierRuns bool
+	// SentBack says that a Run sent the Task back to this Step, so the prompt tells the agent to act on its findings.
+	SentBack bool
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -108,6 +110,9 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if input.EarlierRuns {
 		built.WriteString(earlierRunsText(input.Orka))
 	}
+	if input.SentBack {
+		built.WriteString(sentBackText(input.Orka))
+	}
 	switch {
 	case input.RebaseOnto != "":
 		built.WriteString(rebaseStartText(input))
@@ -129,6 +134,14 @@ func (prompts Prompts) Build(input Input) (string, error) {
 func earlierRunsText(orka string) string {
 	return "\n## Earlier Runs\n\nEarlier Runs on this Task left output in their Run Records, such as a design or review findings. To read it, run:\n\n    " +
 		orka + " runs\n\nThe command prints each earlier Run with its Outcome, summary and links.\n"
+}
+
+// sentBackText tells the agent that a Run sent the Task back to this Step. A Run with no change and no reason would
+// only send the Task back again.
+func sentBackText(orka string) string {
+	return "\n## Why this Run comes again\n\nThe latest Run that sent the Task back to this Step left findings. Read them with `" + orka + " runs`.\n" +
+		"Act on each finding. If you do not change the code for a finding, say why in your summary, one reason for each finding.\n" +
+		"Do not report done only because earlier commits exist or because `make check` passes. The findings say what is still wrong.\n"
 }
 
 // startText tells the agent that it works in a Worktree of its Run Branch, and that orka pushes the Task Branch.
