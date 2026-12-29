@@ -70,6 +70,14 @@ func (stamp Stamp) Marker() string {
 	return fmt.Sprintf("%d:%d:%d", inode, stamp.info.Size(), stamp.info.ModTime().UnixNano())
 }
 
+// Perm gives the permission bits of the file that ReadStamped read, or 0 for an empty Stamp.
+func (stamp Stamp) Perm() fs.FileMode {
+	if stamp.info == nil {
+		return 0
+	}
+	return stamp.info.Mode().Perm()
+}
+
 // ReadRegular reads relativePath in projectFolder if it is a regular file of at most limit bytes.
 func ReadRegular(projectFolder, relativePath string, limit int64) ([]byte, error) {
 	content, _, err := ReadStamped(projectFolder, relativePath, limit)
@@ -102,12 +110,11 @@ func ReadStamped(projectFolder, relativePath string, limit int64) ([]byte, Stamp
 }
 
 // WriteAtomic writes content to relativePath in one step, so a reader sees the old file or the new one, never a part.
-// With an empty Stamp it writes at mode perm. With a Stamp from ReadStamped it keeps the file's mode,
-// and returns ErrChanged if the file is not the same file, or its size or time changed.
+// The file gets mode perm. With a Stamp from ReadStamped, it returns ErrChanged if the file
+// is not the same file, or its size or time changed.
 func WriteAtomic(projectFolder, relativePath string, content []byte, perm fs.FileMode, before Stamp) error {
 	check := func(*os.Root) error { return nil }
 	if before.info != nil {
-		perm = before.info.Mode().Perm()
 		check = func(root *os.Root) error {
 			now, err := root.Lstat(relativePath)
 			if err != nil || !now.Mode().IsRegular() || !os.SameFile(before.info, now) ||

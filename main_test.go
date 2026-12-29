@@ -27,6 +27,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	orkaBinary = filepath.Join(folder, "orka")
+	// Keep every test away from the User Settings of the person who runs the tests.
+	if err := os.Setenv("ORKA_HOME", filepath.Join(folder, "home")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if output, err := exec.Command("go", "build", "-o", orkaBinary, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "go build: %v\n%s", err, output)
 		os.Exit(1)
@@ -145,6 +150,7 @@ func TestOrkaPrintsOneLineForEachTaskWithItsState(t *testing.T) {
 		"read-settings.md":     "---\ntitle: Read settings\nstate: done\n---\n",
 	})
 	orka := start(t, folder)
+	orka.waitForLine(t, "Routing: off")
 
 	first, second := orka.nextLine(t), orka.nextLine(t)
 
@@ -265,6 +271,7 @@ func TestANewCopyStartsAfterTheFirstIsKilled(t *testing.T) {
 	_ = first.command.Wait()
 
 	second := start(t, folder)
+	second.waitForLine(t, "Routing: off")
 
 	if line := second.nextLine(t); !strings.HasSuffix(line, " Task found: a (Ready)") {
 		t.Fatalf("line = %q", line)

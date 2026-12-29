@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/charmbracelet/x/term"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/tui"
+	"github.com/jasondilworth56/orka/internal/usersettings"
 	"github.com/jasondilworth56/orka/internal/worker"
 	"github.com/jasondilworth56/orka/internal/worktree"
 )
@@ -47,6 +49,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "task" {
 		return task(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "sign-in" {
+		return signIn(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "sign-out" {
+		return signOut(args[1:], stdout, stderr)
 	}
 	flags := flag.NewFlagSet("orka", flag.ContinueOnError)
 	// The flag package prints the bad flag as it is, so refuse prints the error escaped.
@@ -84,6 +92,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
+	userEvents, err := userSettingsEvents()
+	if err != nil {
+		return refuse(stderr, err)
+	}
 	held, err := lock.Take(projectFolder)
 	if err != nil {
 		return refuse(stderr, err)
@@ -99,6 +111,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		show(events, press, tui.People{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
 		close(shown)
 	}()
+	for _, userEvent := range userEvents {
+		events <- userEvent
+	}
 	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base}
 	loop.Run(ctx, taskSource, config, events)
 	<-shown
@@ -152,6 +167,27 @@ func checkAgents(projectFolder string, loaded settings.Settings, opened source.S
 	prompts, promptProblems := prompt.Load(projectFolder, kinds)
 	setup.prompts, setup.claude, setup.orka, setup.base = prompts, claude, orka, base
 	return setup, errors.Join(append(problems, promptProblems...)...)
+}
+
+// userSettingsEvents gives the start-up Events of the User Settings: whether Routing is on, and a warning if git can see secrets.yaml.
+func userSettingsEvents() ([]event.Event, error) {
+	folder, err := usersettings.Folder()
+	if err != nil {
+		return nil, err
+	}
+	routing, err := usersettings.Routing(folder)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if !routing {
+		return []event.Event{{Time: now, Kind: event.Routing, Message: "off"}}, nil
+	}
+	userEvents := []event.Event{{Time: now, Kind: event.Routing, Message: "on"}}
+	if usersettings.GitCanSeeSecrets(folder) {
+		userEvents = append(userEvents, event.Event{Time: now, Kind: event.SecretsInGit, Message: usersettings.GitWarning})
+	}
+	return userEvents, nil
 }
 
 // stopSignals returns a context that ends on the first Ctrl-C or SIGTERM, and a channel that closes on the second.
