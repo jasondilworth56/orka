@@ -56,8 +56,10 @@ type Settings struct {
 	// Debug makes orka write a log file of each Run's output.
 	Debug bool `yaml:"debug"`
 	// MaxAgentRuns is the maximum of agent Runs at the same time. If it is nil, AgentRunMaximum gives the default.
-	MaxAgentRuns *int   `yaml:"max_agent_runs"`
-	Source       Source `yaml:"source"`
+	MaxAgentRuns *int `yaml:"max_agent_runs"`
+	// Routing false turns Routing off for this project. A project cannot turn it on: only the User Settings can.
+	Routing *bool  `yaml:"routing"`
+	Source  Source `yaml:"source"`
 	// BaseBranch is the Base Branch. If it is empty, orka uses the repo's default branch.
 	BaseBranch string            `yaml:"base_branch"`
 	Workers    map[string]Worker `yaml:"workers"`
@@ -70,6 +72,11 @@ func (loaded Settings) AgentRunMaximum() int {
 		return DefaultMaxAgentRuns
 	}
 	return *loaded.MaxAgentRuns
+}
+
+// RoutingOff reports whether the settings turn Routing off for this project.
+func (loaded Settings) RoutingOff() bool {
+	return loaded.Routing != nil && !*loaded.Routing
 }
 
 // Worker is one named Worker: a program that runs a shell command, an agent in a Harness, or a human.
@@ -401,6 +408,9 @@ func check(loaded *Settings) []error {
 	problems = append(problems, readInterval(loaded)...)
 	if loaded.MaxAgentRuns != nil && *loaded.MaxAgentRuns < 1 {
 		problems = append(problems, fmt.Errorf("max_agent_runs %d is less than 1: use 1 or more", *loaded.MaxAgentRuns))
+	}
+	if loaded.Routing != nil && *loaded.Routing {
+		problems = append(problems, errors.New("routing: true cannot turn Routing on: use orka sign-in openrouter, and remove routing from the settings"))
 	}
 	if loaded.BaseBranch != "" {
 		if err := CheckBranchName(loaded.BaseBranch); err != nil {

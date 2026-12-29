@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
@@ -28,7 +29,7 @@ type passMemory struct {
 }
 
 // pass reads the Source once, settles and starts Runs, and returns the Events for what changed since the last pass.
-func (loop *looper) pass(now time.Time) []event.Event {
+func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 	memory := &loop.memory
 	var changes []event.Event
 	if !loop.earlierCopyEnded {
@@ -88,7 +89,7 @@ func (loop *looper) pass(now time.Time) []event.Event {
 	if !loop.earlierCopyEnded {
 		return changes
 	}
-	return append(changes, loop.startRuns(current, runsByTask, blocked, now)...)
+	return append(changes, loop.startRuns(ctx, current, runsByTask, blocked, now)...)
 }
 
 // readRuns lists the Runs and groups them by Task. It adds the Task of each Run Record that it cannot read to blocked,

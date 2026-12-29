@@ -36,6 +36,8 @@ const (
 
 	// Routing says at start-up whether Routing is on, in its Message.
 	Routing Kind = "routing"
+	// ModelNotChosen is for an agent Run that the Model Chooser could not pick a model for. The Run starts with the default model.
+	ModelNotChosen Kind = "model not chosen"
 	// SecretsInGit warns at start-up that git can see secrets.yaml.
 	SecretsInGit Kind = "secrets in git"
 

@@ -1,13 +1,17 @@
 package loop_test
 
 import (
+	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/loop"
 	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/source"
 	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
@@ -441,6 +445,56 @@ func TestATaskStaysInProgressAfterABackToOutcome(t *testing.T) {
 	for _, received := range collectFor(events, 10*testInterval) {
 		if received.Kind == event.TaskChanged && received.Task.State != task.InProgress {
 			t.Fatalf("the Task moved after changes-needed: %+v", received.Task)
+		}
+	}
+}
+
+// sourceThatReportsDuringARead is a Markdown Source that runs a report once, during the next read of the Runs, as a slow
+// GitHub read lets an agent report while a pass reads.
+type sourceThatReportsDuringARead struct {
+	*markdown.Source
+	mutex  sync.Mutex
+	report func()
+}
+
+// ListRuns runs the report that waits, if there is one, and then reads the Runs.
+func (slow *sourceThatReportsDuringARead) ListRuns() ([]run.Run, []source.TaskError, error) {
+	slow.mutex.Lock()
+	waiting := slow.report
+	slow.report = nil
+	slow.mutex.Unlock()
+	if waiting != nil {
+		waiting()
+	}
+	return slow.Source.ListRuns()
+}
+
+// TestAStepStartsOnceWhenTheStepThatItNeedsEndsDuringAPass proves that a Run never starts before the Run that it needs ended.
+func TestAStepStartsOnceWhenTheStepThatItNeedsEndsDuringAPass(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := &sourceThatReportsDuringARead{Source: markdownSource}
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan event.Event)
+	go loop.Run(ctx, slow, loop.Config{Settings: withTwoSteps(), ProjectFolder: project}, events)
+	t.Cleanup(func() {
+		cancel()
+		for range events {
+		}
+	})
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+
+	slow.mutex.Lock()
+	slow.report = func() { report(t, markdownSource, first.Run.ID, run.OutcomeDone) }
+	slow.mutex.Unlock()
+	second := waitFor(t, events, event.RunStarted, anyEvent)
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("after %s, a second Run of the Step started: %s", second.Run.ID, received.Run.ID)
 		}
 	}
 }
