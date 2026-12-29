@@ -243,3 +243,24 @@ func TestThePullRequestAgentIsToldToFollowThePullRequestRules(t *testing.T) {
 		t.Fatalf("the pull request agent is told not to open one: %q", built)
 	}
 }
+
+// TestTheRebasePromptGivesTheTaskBranchAndTheRefToRebaseOn proves that a rebase agent knows what to rebase, and on what.
+func TestTheRebasePromptGivesTheTaskBranchAndTheRefToRebaseOn(t *testing.T) {
+	prompts, problems := prompt.Load(t.TempDir(), []string{"rebase"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+
+	built, err := prompts.Build(prompt.Input{Kind: "rebase", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login",
+		RebaseOnto: "origin/main", Outcomes: []string{"resolved", "cannot-resolve", "failed"}})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	testproject.AssertContains(t, built, "You do the rebase Step",
+		"You work in a Worktree of the Task Branch orka/7-fix-login. orka could not rebase it on origin/main",
+		"do not push.", "orka pushes the Task Branch and removes the Worktree.")
+	if strings.Contains(built, "Run Branch") {
+		t.Fatalf("the rebase prompt names a Run Branch: %q", built)
+	}
+}
