@@ -582,3 +582,18 @@ func TestTheUnblockStepDoesNotStartWhileTheLoopIsUnderItsMaximum(t *testing.T) {
 		}
 	}
 }
+
+// TestAtItsMaximumAHumanUnblockRunWaitsForAPerson proves that the Task waits on an unblock Run that a person does.
+func TestAtItsMaximumAHumanUnblockRunWaitsForAPerson(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withABackToRuleAtMaximum(1)
+	loaded.Workers["human"] = settings.Worker{Kind: "human"}
+	loaded.Steps[len(loaded.Steps)-1].Worker = "human"
+	markdownSource, events, _ := runningWith(t, project, loaded)
+
+	secondChangesNeeded(t, markdownSource, events)
+
+	if unblock := waitFor(t, events, event.RunStarted, runIs("fix/unblock-1")); unblock.Run.State != run.Waiting {
+		t.Fatalf("the unblock Run is %s, want waiting", unblock.Run.State)
+	}
+}
