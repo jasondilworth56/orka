@@ -16,6 +16,7 @@ import (
 
 // rebaseFirst rebases the Task Branch of an In Progress Task on the latest Base Branch before its next Steps start, and
 // gives the Steps to start. A clean rebase needs no Run. A conflict gives the rebase Step in place of the Steps.
+// orka pushes a rebased Task Branch with a lease, and pushes it again on a later pass if origin still has the old one.
 // orka rebases only when no Run of the Task is going (ADR 0026), so a Task with an open Run gets its Steps as they are.
 // A Task whose Task Branch orka cannot rebase, and that no rebase Run can take, starts nothing.
 func (loop *looper) rebaseFirst(candidate task.Task, runs []run.Run, steps []settings.Step, now time.Time) ([]settings.Step, []event.Event) {
@@ -36,7 +37,7 @@ func (loop *looper) rebaseFirst(candidate task.Task, runs []run.Run, steps []set
 		return nil, loop.rebaseProblem(candidate.ID, err, now)
 	}
 	delete(loop.memory.rebaseErrors, candidate.ID)
-	if !moved {
+	if !moved && !taskbranch.Unpushed(project, name) {
 		return steps, nil
 	}
 	if err := taskbranch.PushRebased(project, name); err != nil {

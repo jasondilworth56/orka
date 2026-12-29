@@ -168,3 +168,34 @@ func TestAConflictWithNoRebaseStepWaitsAndSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// refuseOnceHook is a pre-receive hook that refuses the first push to the repo, and lets each later push in.
+const refuseOnceHook = "#!/bin/sh\nif [ -e refused-once ]; then exit 0; fi\ntouch refused-once\nexit 1\n"
+
+// TestARebasedTaskBranchThatOriginRefusedOnceIsPushedOnALaterPass proves that orka pushes a rebase again after a push fails.
+func TestARebasedTaskBranchThatOriginRefusedOnceIsPushedOnALaterPass(t *testing.T) {
+	testproject.FakeRex(t)
+	project := taskBehindMain(t, "base.txt", "base")
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	testproject.Git(t, project, "push", "--quiet", "origin", "main", "orka/fix")
+	if err := os.WriteFile(filepath.Join(origin, "hooks", "pre-receive"), []byte(refuseOnceHook), 0o700); err != nil { //nolint:gosec // git runs only an executable hook.
+		t.Fatal(err)
+	}
+	loaded := withRebaseStep()
+	loaded.Steps = append(loaded.Steps, settings.Step{Name: "review", Kind: "build", Worker: "claude", Needs: []string{"build"}})
+	markdownSource, events := runningAgentsInRepo(t, project, loaded, "sleep 30")
+	waitFor(t, events, event.TaskBranchNotPushed, anyEvent)
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	reportOutcome(t, markdownSource, build.Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if review.Run.ID != "fix/review-1" {
+		t.Fatalf("review = %+v", review.Run)
+	}
+	if gitOutput(origin, "rev-parse", "orka/fix") != gitOutput(project, "rev-parse", "orka/fix") {
+		t.Fatal("origin does not have the rebased Task Branch")
+	}
+}
