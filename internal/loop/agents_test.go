@@ -90,11 +90,13 @@ func TestAnAgentRunEndsInDoneAndItsTabCloses(t *testing.T) {
 	}
 }
 
-// TestOnlyOneAgentRunIsOpenAtATime proves that two agents never work in the one project folder.
-func TestOnlyOneAgentRunIsOpenAtATime(t *testing.T) {
+// TestTheMaximumOfOneAgentRunKeepsASecondRunQueued proves that the loop waits for a free place before it starts an agent Run.
+func TestTheMaximumOfOneAgentRunKeepsASecondRunQueued(t *testing.T) {
 	testproject.FakeRex(t)
 	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\n---\n"})
-	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+	loaded, maximum := withAgent(true), 1
+	loaded.MaxAgentRuns = &maximum
+	markdownSource, events := runningAgents(t, project, loaded, "sleep 30")
 
 	first := waitFor(t, events, event.RunStarted, anyEvent)
 	for _, received := range collectFor(events, 20*testInterval) {
@@ -126,6 +128,22 @@ func TestTheSettingsCanLetTwoAgentRunsBeOpenAtATime(t *testing.T) {
 	}
 	if first.Run.TaskID != "a" || second.Run.TaskID != "b" {
 		t.Fatalf("first = %+v, second = %+v", first.Run, second.Run)
+	}
+}
+
+// TestWithNoMaximumInTheSettingsTwoAgentRunsAreOpenAndAThirdStaysQueued proves the default maximum of agent Runs in the loop.
+func TestWithNoMaximumInTheSettingsTwoAgentRunsAreOpenAndAThirdStaysQueued(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\n---\n", "c.md": "---\n---\n"})
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	waitFor(t, events, event.RunStarted, anyEvent)
+	waitFor(t, events, event.RunStarted, anyEvent)
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a third agent Run started: %+v", received.Run)
+		}
 	}
 }
 
