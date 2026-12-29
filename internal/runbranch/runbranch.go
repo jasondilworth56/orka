@@ -106,17 +106,31 @@ func rebase(folder, onto string) error {
 	return fmt.Errorf("%w: %w", ErrConflict, err)
 }
 
-// Delete deletes a joined Run Branch. It refuses one whose commits are not on the Task Branch.
-func Delete(projectFolder, runID, taskBranch string) error {
+// Delete deletes a joined Run Branch. It refuses one with a commit that into does not hold, by Joined.
+func Delete(projectFolder, runID, into string) error {
 	name, err := Name(runID)
 	if err != nil {
 		return err
 	}
-	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", localRefs+name, localRefs+taskBranch); err != nil {
-		return fmt.Errorf("the commits of %s are not on the Task Branch %s: %w", name, taskBranch, err)
+	joined, err := Joined(projectFolder, runID, into)
+	if err != nil {
+		return err
+	}
+	if !joined {
+		return fmt.Errorf("the commits of %s are not on %s", name, strings.TrimPrefix(into, localRefs))
 	}
 	_, err = gittrack.Run(projectFolder, "branch", "--delete", "--force", name)
 	return err
+}
+
+// Joined reports whether into, a branch or a full ref, holds each commit of the Run Branch, or a commit with the same change.
+// A join rebases the commits, so they get new IDs, and only their changes can show that they joined.
+func Joined(projectFolder, runID, into string) (bool, error) {
+	name, err := Name(runID)
+	if err != nil {
+		return false, err
+	}
+	return gittrack.Holds(projectFolder, into, localRefs+name)
 }
 
 // Left gives the Run ID of each Run Branch that exists, in order.

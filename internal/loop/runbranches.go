@@ -91,7 +91,7 @@ func (loop *looper) joinRunBranch(owner task.Task, id string) (string, event.Kin
 	if err := worktree.Remove(project, id); err != nil {
 		return "", event.WorktreeKept, err
 	}
-	if err := runbranch.Delete(project, id, taskBranch); err != nil {
+	if err := runbranch.Delete(project, id, "refs/heads/"+taskBranch); err != nil {
 		return "", event.JoinFailed, err
 	}
 	return taskBranch, "", nil

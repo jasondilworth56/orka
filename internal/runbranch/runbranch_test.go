@@ -248,3 +248,34 @@ func TestLeftGivesTheRunIDOfEachRunBranch(t *testing.T) {
 		t.Fatalf("left = %v, %v", left, err)
 	}
 }
+
+// TestARunBranchWhoseChangesAreOnTheTaskBranchUnderNewCommitsIsJoined proves that a rebased join still counts as joined.
+func TestARunBranchWhoseChangesAreOnTheTaskBranchUnderNewCommitsIsJoined(t *testing.T) {
+	project := repo(t)
+	folder := start(t, project, "7/build-1")
+	commitFile(t, folder, "work.txt", "work")
+	other := start(t, project, "7/docs-1")
+	commitFile(t, other, "docs.txt", "docs")
+	join(t, project, "7/docs-1")
+	testproject.Git(t, other, "cherry-pick", "orka-runs/7/build-1")
+	join(t, project, "7/docs-1")
+
+	joined, err := runbranch.Joined(project, "7/build-1", taskBranch)
+
+	if err != nil || !joined {
+		t.Fatalf("joined = %v, %v", joined, err)
+	}
+}
+
+// TestARunBranchWithACommitThatTheTaskBranchDoesNotHaveIsNotJoined proves the rule that keeps work that did not join.
+func TestARunBranchWithACommitThatTheTaskBranchDoesNotHaveIsNotJoined(t *testing.T) {
+	project := repo(t)
+	folder := start(t, project, "7/build-1")
+	commitFile(t, folder, "work.txt", "work")
+
+	joined, err := runbranch.Joined(project, "7/build-1", taskBranch)
+
+	if err != nil || joined {
+		t.Fatalf("joined = %v, %v", joined, err)
+	}
+}
