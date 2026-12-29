@@ -102,11 +102,14 @@ func question(input Input) string {
 		"Task:\n" + taskBody
 }
 
-// pick finds the model in the answer of the decision model, which can wrap the name in quotes or end it with a full stop.
+// pick finds the model in the answer of the decision model, which can wrap the name in quotes, end it with a full stop,
+// or give its reason after the name.
 func pick(answer string, models []string) (string, error) {
-	picked := strings.Trim(strings.TrimSpace(answer), "`\"'.")
-	if slices.Contains(models, picked) {
-		return picked, nil
+	picked := strings.TrimSpace(answer)
+	if words := strings.Fields(picked); len(words) > 0 {
+		if first := strings.Trim(words[0], "`\"'.,:"); slices.Contains(models, first) {
+			return first, nil
+		}
 	}
 	if len(picked) > maxShownPick {
 		picked = strings.ToValidUTF8(picked[:maxShownPick], "") + "..."

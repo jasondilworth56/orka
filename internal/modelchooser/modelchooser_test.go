@@ -62,6 +62,17 @@ func TestAPickInQuotesWithAFullStopIsStillThePick(t *testing.T) {
 	}
 }
 
+// TestAPickWithAReasonAfterItIsStillThePick proves that the Chooser reads the name when the decision model explains its pick.
+func TestAPickWithAReasonAfterItIsStillThePick(t *testing.T) {
+	chooser, _ := fakeChooser(t, "opus\n\nThis is a design task that requires:\n1. Understanding")
+
+	model, err := chooser.Choose(context.Background(), typoFix)
+
+	if err != nil || model != "opus" {
+		t.Fatalf("model = %q, %v", model, err)
+	}
+}
+
 // TestAPickThatIsNotAModelOfTheHarnessIsRefused proves that a Task text cannot make the Harness run a model that it does not have.
 func TestAPickThatIsNotAModelOfTheHarnessIsRefused(t *testing.T) {
 	chooser, _ := fakeChooser(t, "gpt-5")
