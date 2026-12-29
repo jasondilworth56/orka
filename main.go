@@ -42,6 +42,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "report" {
 		return report(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "runs" {
+		return earlierRuns(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "question" {
 		return question(args[1:], stdout, stderr)
 	}

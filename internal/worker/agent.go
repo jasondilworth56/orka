@@ -47,7 +47,7 @@ type Agent struct {
 	Folder string
 	// Claude is the full path of the claude command, because rex runs it with no shell.
 	Claude string
-	// Orka is the full path of this orka, for the rule that lets the agent run orka report and orka question.
+	// Orka is the full path of this orka, for the rule that lets the agent run orka report, orka question and orka runs.
 	Orka string
 	// Model is the model that Claude Code runs. If it is empty, Claude Code uses its default model.
 	Model string
@@ -86,6 +86,7 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 		args = append(args, "--model", agent.Model)
 	}
 	args = append(args, "--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
+		"Bash("+agent.Orka+" runs)", "Bash("+agent.Orka+" runs *)",
 		"--", "Read the file "+promptPath+" and do what it says. It is your whole task in this session.")
 	output, err := rex(args...)
 	if err != nil {

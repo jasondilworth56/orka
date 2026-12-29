@@ -35,7 +35,8 @@ func TestAnAgentStartsInATabWithItsRunItsProjectAndItsPrompt(t *testing.T) {
 	realProject, _ := filepath.EvalSymlinks(project)
 	promptPath := filepath.Join(project, ".orka", "run-prompts", "fix", "build-1.md")
 	want := strings.Join([]string{"fix/build-1", project, realProject, "--allowedTools",
-		"Bash(/usr/local/bin/orka report *)", "Bash(/usr/local/bin/orka question *)", "--",
+		"Bash(/usr/local/bin/orka report *)", "Bash(/usr/local/bin/orka question *)",
+		"Bash(/usr/local/bin/orka runs)", "Bash(/usr/local/bin/orka runs *)", "--",
 		"Read the file " + promptPath + " and do what it says. It is your whole task in this session.", ""}, "\n")
 	if err != nil || string(seen) != want {
 		t.Fatalf("seen = %q, %v\nwant %q", seen, err, want)

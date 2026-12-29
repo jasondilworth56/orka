@@ -47,6 +47,8 @@ type Input struct {
 	Outcomes []string
 	// PullRequestStep says whether the project has a pull request Step, which opens the pull request in place of this Run.
 	PullRequestStep bool
+	// EarlierRuns says that earlier Runs on the Task exist, so the prompt tells the agent how to read their output.
+	EarlierRuns bool
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -103,6 +105,9 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if body := strings.TrimSpace(clean(input.Body)); body != "" {
 		built.WriteString("\n" + body + "\n")
 	}
+	if input.EarlierRuns {
+		built.WriteString(earlierRunsText(input.Orka))
+	}
 	switch {
 	case input.RebaseOnto != "":
 		built.WriteString(rebaseStartText(input))
@@ -117,6 +122,13 @@ func (prompts Prompts) Build(input Input) (string, error) {
 		built.WriteString(aloneText)
 	}
 	return built.String(), nil
+}
+
+// earlierRunsText tells the agent that orka runs prints the output of earlier Runs. The command reads the Run Records
+// of the Source, so this text is the same for each kind of Source.
+func earlierRunsText(orka string) string {
+	return "\n## Earlier Runs\n\nEarlier Runs on this Task left output in their Run Records, such as a design or review findings. To read it, run:\n\n    " +
+		orka + " runs\n\nThe command prints each earlier Run with its Outcome, summary and links.\n"
 }
 
 // startText tells the agent that it works in a Worktree of its Run Branch, and that orka pushes the Task Branch.

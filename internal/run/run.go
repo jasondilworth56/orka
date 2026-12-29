@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,23 @@ type Question struct {
 // HasOpenQuestion reports whether the last Question has no answer yet.
 func (checked Run) HasOpenQuestion() bool {
 	return len(checked.Questions) > 0 && checked.Questions[len(checked.Questions)-1].Answered.IsZero()
+}
+
+// EarlierRuns gives the Runs on the same Task as current that started before current, oldest first.
+func EarlierRuns(runs []Run, current Run) []Run {
+	var earlier []Run
+	for _, other := range runs {
+		if other.TaskID == current.TaskID && other.ID != current.ID && other.Started.Before(current.Started) {
+			earlier = append(earlier, other)
+		}
+	}
+	slices.SortFunc(earlier, func(first, second Run) int {
+		if byStart := first.Started.Compare(second.Started); byStart != 0 {
+			return byStart
+		}
+		return strings.Compare(first.ID, second.ID)
+	})
+	return earlier
 }
 
 // NumberPattern is the rule for the number of a Run. It has no leading zero, so one Run cannot have two file names.

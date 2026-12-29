@@ -649,3 +649,42 @@ func waitForContent(t *testing.T, path string) string {
 	t.Fatalf("%s has no content after fifteen seconds", path)
 	return ""
 }
+
+// TestARunIsToldHowToReadEarlierRunsOnlyWhenTheTaskHasThem proves that the loop gives the earlier-Runs text to the second Run of a Task, not the first.
+func TestARunIsToldHowToReadEarlierRunsOnlyWhenTheTaskHasThem(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	person := true
+	loaded := settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"claude": {Kind: "agent", Harness: "claude-code", Person: &person}},
+		Steps:    []settings.Step{{Name: "design", Kind: "design", Worker: "claude"}, {Name: "build", Kind: "build", Worker: "claude", Needs: []string{"design"}}},
+	}
+	prompts, problems := prompt.Load(project, []string{"design", "build"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	testproject.GitRepo(t, project)
+	markdownSource, events := runningLoop(t, loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka", BaseBranch: "main"})
+
+	design := waitFor(t, events, event.RunStarted, anyEvent)
+	designPrompt := readRunPrompt(t, project, design.Run.ID)
+	reportDone(t, markdownSource, design.Run.ID)
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+	buildPrompt := readRunPrompt(t, project, build.Run.ID)
+
+	if strings.Contains(designPrompt, "Earlier Runs") {
+		t.Fatalf("the first Run of the Task got text about earlier Runs:\n%s", designPrompt)
+	}
+	testproject.AssertContains(t, buildPrompt, "## Earlier Runs", "orka runs")
+}
+
+// readRunPrompt reads the prompt file that orka wrote for a Run.
+func readRunPrompt(t *testing.T, project, runID string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(project, ".orka", "run-prompts", runID+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}

@@ -264,3 +264,14 @@ func TestTheRebasePromptGivesTheTaskBranchAndTheRefToRebaseOn(t *testing.T) {
 		t.Fatalf("the rebase prompt names a Run Branch: %q", built)
 	}
 }
+
+// TestAnAgentIsToldHowToReadEarlierRunsOnlyWhenTheyExist proves that a Run with no earlier Runs gets no extra text.
+func TestAnAgentIsToldHowToReadEarlierRunsOnlyWhenTheyExist(t *testing.T) {
+	with := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "/bin/orka", Outcomes: doneOrFailed, EarlierRuns: true})
+	without := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "/bin/orka", Outcomes: doneOrFailed})
+
+	testproject.AssertContains(t, with, "## Earlier Runs", "    /bin/orka runs\n")
+	if strings.Contains(without, "Earlier Runs") || strings.Contains(without, "orka runs") {
+		t.Fatalf("a Run with no earlier Runs got text about them:\n%s", without)
+	}
+}

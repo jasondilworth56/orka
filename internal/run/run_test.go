@@ -3,6 +3,7 @@ package run_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/run"
 )
@@ -69,5 +70,21 @@ func TestOnlyDoneAndFailedRunsHaveEnded(t *testing.T) {
 func TestAnUnknownRunStateIsAnError(t *testing.T) {
 	if _, err := run.ParseState("finished"); err == nil {
 		t.Fatal("ParseState(\"finished\") passed")
+	}
+}
+
+// TestEarlierRunsAreTheOtherRunsOfTheSameTaskThatStartedFirst proves that EarlierRuns leaves out later Runs, other Tasks and the Run itself.
+func TestEarlierRunsAreTheOtherRunsOfTheSameTaskThatStartedFirst(t *testing.T) {
+	start := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	design := run.Run{ID: "fix/design-1", TaskID: "fix", Started: start}
+	review := run.Run{ID: "fix/review-1", TaskID: "fix", Started: start.Add(time.Hour)}
+	build := run.Run{ID: "fix/build-1", TaskID: "fix", Started: start.Add(2 * time.Hour)}
+	otherTask := run.Run{ID: "other/design-1", TaskID: "other", Started: start}
+	later := run.Run{ID: "fix/docs-1", TaskID: "fix", Started: start.Add(3 * time.Hour)}
+
+	earlier := run.EarlierRuns([]run.Run{later, build, otherTask, review, design}, build)
+
+	if len(earlier) != 2 || earlier[0].ID != design.ID || earlier[1].ID != review.ID {
+		t.Fatalf("EarlierRuns = %+v", earlier)
 	}
 }
