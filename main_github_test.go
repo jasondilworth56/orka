@@ -3,6 +3,7 @@ package main_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,5 +80,65 @@ func TestAGitHubRepoThatOrkaCannotReachIsRefused(t *testing.T) {
 
 	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, "cannot reach the GitHub repo owner/missing") {
 		t.Fatalf("stderr = %q", message)
+	}
+}
+
+// signInAsApp installs the app on the fake GitHub, and runs orka sign-in github-app with its key, in a new User Settings folder.
+func signInAsApp(t *testing.T, server *fakegithub.Server) {
+	t.Helper()
+	t.Setenv("ORKA_HOME", filepath.Join(t.TempDir(), "orka"))
+	keyPath := filepath.Join(t.TempDir(), "orka.private-key.pem")
+	if err := os.WriteFile(keyPath, server.InstallApp(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := runOrka(t, t.TempDir(), nil, "sign-in", "github-app", "--id", strconv.Itoa(fakegithub.AppID), "--private-key", keyPath); code != 0 {
+		t.Fatalf("sign-in github-app = %q, %d", stderr, code)
+	}
+}
+
+// TestWithAGitHubAppTheRunRecordComesFromTheApp proves that orka and orka report write to GitHub as the app.
+func TestWithAGitHubAppTheRunRecordComesFromTheApp(t *testing.T) {
+	server := withFakeGitHub(t)
+	signInAsApp(t, server)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Fix it"})
+	folder := project(t, githubSettings(`orka report --outcome done --summary "Done as the app."`), nil)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run ended: 7/build-1 (Done: done) Done as the app.")
+	orka.waitForLine(t, "Task changed: 7 (Done) Fix it")
+
+	comments := server.Comments(7)
+	if len(comments) != 1 || comments[0].Login != fakegithub.AppLogin {
+		t.Fatalf("comments = %+v", comments)
+	}
+}
+
+// TestTheGitHubAppSignInRefusesAFileThatIsNotAKey proves that orka keeps nothing when the key file is wrong.
+func TestTheGitHubAppSignInRefusesAFileThatIsNotAKey(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "orka")
+	t.Setenv("ORKA_HOME", home)
+	keyPath := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(keyPath, []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, code := runOrka(t, t.TempDir(), nil, "sign-in", "github-app", "--id", "4242", "--private-key", keyPath)
+
+	if _, err := os.Stat(filepath.Join(home, "secrets.yaml")); code == 0 || !strings.Contains(stderr, "RSA PRIVATE KEY") || !os.IsNotExist(err) {
+		t.Fatalf("sign-in github-app = %q, %d; secrets.yaml stat = %v", stderr, code, err)
+	}
+}
+
+// TestAfterTheGitHubAppSignOutOrkaUsesThePersonsToken proves that orka sign-out github-app gives back the behaviour with no app.
+func TestAfterTheGitHubAppSignOutOrkaUsesThePersonsToken(t *testing.T) {
+	server := withFakeGitHub(t)
+	signInAsApp(t, server)
+	folder := project(t, githubSettings("true"), nil)
+	if _, stderr, code := runOrka(t, folder, nil, "sign-out", "github-app"); code != 0 {
+		t.Fatalf("sign-out github-app = %q, %d", stderr, code)
+	}
+
+	if _, stderr, code := runOrka(t, folder, nil, "task", "create", "--title", "Add a cache"); code != 0 || server.GetIssue(1).Author != server.Login {
+		t.Fatalf("task create = %q, %d; author = %q", stderr, code, server.GetIssue(1).Author)
 	}
 }
