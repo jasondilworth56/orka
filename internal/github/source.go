@@ -24,6 +24,7 @@ const (
 	labelWaiting   = "orka:waiting: human"
 	labelSkip      = "orka:skip"
 	notDonePrefix  = "orka:not done: "
+	priorityPrefix = "priority: "
 	maxReason      = 35
 	maxComment     = 65536
 	lockWait       = 10 * time.Second
@@ -243,7 +244,7 @@ func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
 	if read.PullRequest != nil || read.SubIssues.Total > 0 || hasLabel(read, labelSkip) || !githubSource.trusted(read) {
 		return task.Task{}, false
 	}
-	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read)}
+	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read)}
 	switch {
 	case read.State == "closed" && read.StateReason == "not_planned":
 		mapped.State, mapped.NotDoneReason = task.NotDone, notDoneReason(read)
@@ -320,6 +321,16 @@ func hasLabel(read issue, name string) bool {
 		}
 	}
 	return false
+}
+
+// priorityOf gives the highest Priority label of the issue, or NoPriority if it has none.
+func priorityOf(read issue) task.Priority {
+	for _, priority := range []task.Priority{task.High, task.Medium, task.Low} {
+		if hasLabel(read, priorityPrefix+string(priority)) {
+			return priority
+		}
+	}
+	return task.NoPriority
 }
 
 // notDoneReason gives the reason from an orka:not done: label, or "not planned".
