@@ -29,6 +29,10 @@ const (
 	// WorktreeKept is for the Worktree of an ended Run that orka could not remove, such as one with changes that are not committed.
 	// The next agent Run of its Task cannot start until a person deals with it.
 	WorktreeKept Kind = "worktree kept"
+	// JoinFailed is for a Done Run whose commits orka could not put on the Task Branch. Its Task waits until a person deals with it.
+	JoinFailed Kind = "join failed"
+	// TaskBranchNotPushed is for a Task Branch that orka joined a Run onto but could not push to origin.
+	TaskBranchNotPushed Kind = "task branch not pushed"
 
 	QuestionAsked    Kind = "question asked"
 	QuestionAnswered Kind = "question answered"
