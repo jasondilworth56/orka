@@ -213,3 +213,35 @@ func TestASkipWritesNoRunRecordWhenTheTaskCannotMoveToInProgress(t *testing.T) {
 		t.Fatalf("a skipped Run Record exists for a Task that stayed Ready: %v", err)
 	}
 }
+
+// TestASkipIgnoresARunOfAnotherStepThatEndsInTheFuture proves that the Step after a skipped Step starts once when a Run of an unrelated Step ends later than this clock.
+func TestASkipIgnoresARunOfAnotherStepThatEndsInTheFuture(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	past, now, future := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339), time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md",
+		"---\nversion: 1\nworker: script\nstate: done\noutcome: done\nstarted: "+past+"\nended: "+now+"\n---\n")
+	testproject.WriteRunRecord(t, project, "fix", "docs-1.md",
+		"---\nversion: 1\nworker: script\nstate: done\noutcome: done\nstarted: "+now+"\nended: "+future+"\n---\n")
+	loaded := settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: "sleep 30"}},
+		Steps: []settings.Step{
+			{Name: "build", Worker: "script"},
+			{Name: "docs", Worker: "script", Needs: []string{"build"}},
+			{Name: "review", Worker: "script", Needs: []string{"build"}, OnlyWithLabel: label(triageLabel)},
+			{Name: "pr", Worker: "script", Needs: []string{"review"}},
+		},
+	}
+	_, events, _ := runningWith(t, project, loaded)
+
+	starts := 0
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted && received.Run.Step == "pr" {
+			starts++
+		}
+	}
+
+	if starts != 1 {
+		t.Fatalf("orka started the pr Step %d times, want 1", starts)
+	}
+}

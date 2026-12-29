@@ -180,7 +180,7 @@ func (loop *looper) skipStep(ready task.Task, step settings.Step, runs []run.Run
 		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
 		ready.State = task.InProgress
 	}
-	skippedAt := skipTime(runs)
+	skippedAt := loop.skipTime(step, runs)
 	skipped, err := loop.taskSource.CreateRun(run.Run{
 		TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: run.Done, Outcome: run.OutcomeSkipped,
 		Summary: "Skipped: the Task has no label " + *step.OnlyWithLabel + ".", Started: skippedAt, Ended: skippedAt,
@@ -193,18 +193,45 @@ func (loop *looper) skipStep(ready task.Task, step settings.Step, runs []run.Run
 	return skipped, append(changes, event.Event{Time: now, Kind: event.StepSkipped, Run: skipped})
 }
 
-// skipTime gives this clock, or the latest time on the Runs if it is later. readFlow counts a Run only if it started
-// after its needs ended, and clock skew between copies of orka or a hand edit can put a need's end after this clock.
-func skipTime(runs []run.Run) time.Time {
-	latest := time.Now()
-	for _, earlier := range runs {
-		for _, recorded := range []time.Time{earlier.Started, earlier.Ended} {
-			if recorded.After(latest) {
-				latest = recorded
-			}
+// skipTime gives this clock, or a later time if readFlow needs one for the skipped Run to count. readFlow counts a Run
+// only if it started after the latest Runs of its needs ended, the first Step started, and any Run that sent the Task
+// back to it ended. Clock skew between copies of orka or a hand edit can put one of those times after this clock.
+// Runs of other Steps do not matter here: a later Step that starts before they end is not a problem of the skip.
+func (loop *looper) skipTime(step settings.Step, runs []run.Run) time.Time {
+	earliest := time.Now()
+	later := func(recorded time.Time) {
+		if recorded.After(earliest) {
+			earliest = recorded
 		}
 	}
-	return latest
+	for _, need := range step.Needs {
+		if latest, found := latestRunOf(runs, need); found {
+			later(latest.Ended)
+		}
+	}
+	if first, found := loop.config.Settings.FirstStep(); found {
+		if latest, found := latestRunOf(runs, first.Name); found {
+			later(latest.Started)
+		}
+	}
+	for _, sender := range runs {
+		if target, isBack := loop.config.Settings.BackToTarget(sender.Step, sender.Outcome); isBack && target == step.Name && sender.State == run.Done {
+			later(sender.Ended)
+		}
+	}
+	return earliest
+}
+
+// latestRunOf gives the latest Run of the named Step, as readFlow chooses it.
+func latestRunOf(runs []run.Run, stepName string) (run.Run, bool) {
+	var latest run.Run
+	found := false
+	for _, candidate := range runs {
+		if candidate.Step == stepName && (!found || isLater(candidate, latest)) {
+			latest, found = candidate, true
+		}
+	}
+	return latest, found
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
