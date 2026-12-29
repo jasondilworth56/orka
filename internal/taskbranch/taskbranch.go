@@ -24,6 +24,7 @@ const (
 	maxSlug    = 40
 	localRefs  = "refs/heads/"
 	originRefs = "refs/remotes/origin/"
+	digitMark  = "_"
 )
 
 var pushLimit = time.Minute
@@ -36,7 +37,7 @@ var ErrConflict = errors.New("the Task Branch conflicts with the Base Branch")
 // Name gives the Task Branch name of a Task that has no branch yet.
 func Name(owner task.Task) string {
 	if !isNumber(owner.ID) {
-		return prefix + owner.ID
+		return prefix + branchID(owner.ID)
 	}
 	if slug := slugOf(owner.Title); slug != "" {
 		return prefix + owner.ID + "-" + slug
@@ -165,10 +166,19 @@ func find(projectFolder, id string) (string, error) {
 
 // belongsTo reports whether a branch name is the Task Branch of the Task. The hyphen stops Task 3 from taking orka/30-x.
 func belongsTo(name, id string) bool {
-	if name == prefix+id {
-		return true
+	if !isNumber(id) {
+		return name == prefix+branchID(id)
 	}
-	return isNumber(id) && strings.HasPrefix(name, prefix+id+"-")
+	return name == prefix+id || strings.HasPrefix(name, prefix+id+"-")
+}
+
+// branchID gives the part of a Task Branch name that holds a text ID. A number Task's branch starts with its digits,
+// so the mark keeps a text ID such as "7-fix-login" from taking the branch of Task 7.
+func branchID(id string) string {
+	if strings.IndexAny(id, "0123456789") == 0 {
+		return digitMark + id
+	}
+	return id
 }
 
 // slugOf gives the title in lower case, with a hyphen for each run of other characters, cut at a hyphen near maxSlug.

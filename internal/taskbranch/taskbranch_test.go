@@ -85,6 +85,30 @@ func TestAMarkdownTaskGetsItsIDAsTheBranchName(t *testing.T) {
 	}
 }
 
+// TestTaskNumberSevenKeepsItsBranchWhenTheTextTaskGetsOneFirst proves that a text ID that starts with 7 does not take the branch of Task 7.
+func TestTaskNumberSevenKeepsItsBranchWhenTheTextTaskGetsOneFirst(t *testing.T) {
+	project := repo(t)
+	textName := ensure(t, project, task.Task{ID: "7-fix-login", Title: "Fix login"})
+
+	numberName := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+
+	if numberName != "orka/7-fix-login" || textName == numberName {
+		t.Fatalf("names = %q and %q", textName, numberName)
+	}
+}
+
+// TestTheTextTaskGetsItsOwnBranchWhenTaskNumberSevenGetsItFirst proves that Task 7 does not give a text ID that starts with 7 its branch.
+func TestTheTextTaskGetsItsOwnBranchWhenTaskNumberSevenGetsItFirst(t *testing.T) {
+	project := repo(t)
+	numberName := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+
+	textName := ensure(t, project, task.Task{ID: "7-fix-login", Title: "Fix login"})
+
+	if numberName == textName || textName != "orka/_7-fix-login" {
+		t.Fatalf("names = %q and %q", numberName, textName)
+	}
+}
+
 // TestATitleWithNoLettersOrDigitsGivesOnlyTheID proves that an empty slug leaves no hyphen at the end.
 func TestATitleWithNoLettersOrDigitsGivesOnlyTheID(t *testing.T) {
 	if name := taskbranch.Name(task.Task{ID: "12", Title: "Ελληνικά !!"}); name != "orka/12" {
