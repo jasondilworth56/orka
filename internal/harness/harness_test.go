@@ -70,6 +70,18 @@ func TestAListInTheCacheThatIsOlderThanADayIsListedAgain(t *testing.T) {
 	}
 }
 
+// TestAListInTheCacheFromTheFutureIsListedAgain proves that a clock that goes back cannot keep an old list in use.
+func TestAListInTheCacheFromTheFutureIsListedAgain(t *testing.T) {
+	cacheFolder := t.TempDir()
+	writeCachedList(t, cacheFolder, noon.Add(time.Hour), "cached-model")
+
+	models, err := harness.Models(cacheFolder, harness.ClaudeCode, noon)
+
+	if err != nil || slices.Contains(models, "cached-model") {
+		t.Fatalf("models = %v, %v", models, err)
+	}
+}
+
 // TestACacheFileThatOrkaCannotReadIsListedAgain proves that a broken cache file does not stop Routing.
 func TestACacheFileThatOrkaCannotReadIsListedAgain(t *testing.T) {
 	cacheFolder := t.TempDir()

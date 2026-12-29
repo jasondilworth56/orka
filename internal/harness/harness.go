@@ -31,11 +31,18 @@ type cachedList struct {
 	Models  []string  `yaml:"models"`
 }
 
+// isFresh reports whether a list made at listed is less than CacheMaxAge old. A list from the future, after the clock
+// went back, is not fresh.
+func isFresh(listed, now time.Time) bool {
+	age := now.Sub(listed)
+	return age >= 0 && age < CacheMaxAge
+}
+
 // Models gives the models of the named Harness from the cache in cacheFolder.
 // If the cached list is missing, cannot be read or is older than CacheMaxAge, it lists the models again and caches them.
 func Models(cacheFolder, name string, now time.Time) ([]string, error) {
 	cachePath := cacheSubfolder + "/" + name + ".yaml"
-	if cached, ok := readCache(cacheFolder, cachePath); ok && now.Sub(cached.Listed) < CacheMaxAge {
+	if cached, ok := readCache(cacheFolder, cachePath); ok && isFresh(cached.Listed, now) {
 		return cached.Models, nil
 	}
 	models, err := list(name)
