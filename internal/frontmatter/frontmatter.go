@@ -16,8 +16,9 @@ const byteOrderMark = "\ufeff"
 var (
 	errNoFrontmatter = errors.New("no frontmatter: start the file with a --- line")
 	errNotClosed     = errors.New("no closing --- line after the frontmatter")
-	// orka writes only its own fixed words, so a plain YAML scalar always holds them as they are.
-	safeValue = regexp.MustCompile(`^[a-z][a-z ]*[a-z]$`)
+	// orka writes Task States and Not Done Reasons, which can be Outcome names such as changes-needed.
+	// A value that starts with a letter and holds no colon or other mark stays as it is in a plain YAML scalar.
+	safeValue = regexp.MustCompile(`^[a-z][a-z0-9 -]*[a-z0-9]$`)
 )
 
 // Field is one key and the value that SetFields gives it.

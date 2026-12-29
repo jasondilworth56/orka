@@ -23,6 +23,31 @@ func TestGitCannotSeeSecretsWhenTheRepoIgnoresTheFile(t *testing.T) {
 	}
 }
 
+// TestTheCacheFolderIsInOrkaHomeWhenItIsSet proves that a second setup on one machine has its own cache.
+func TestTheCacheFolderIsInOrkaHomeWhenItIsSet(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ORKA_HOME", home)
+
+	folder, err := usersettings.CacheFolder()
+
+	if err != nil || folder != filepath.Join(home, "cache") {
+		t.Fatalf("CacheFolder = %q, %v", folder, err)
+	}
+}
+
+// TestTheCacheFolderIsDotCacheOrkaWhenOrkaHomeIsNotSet proves the place that ADR 0036 gives the cache.
+func TestTheCacheFolderIsDotCacheOrkaWhenOrkaHomeIsNotSet(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ORKA_HOME", "")
+	t.Setenv("HOME", home)
+
+	folder, err := usersettings.CacheFolder()
+
+	if err != nil || folder != filepath.Join(home, ".cache", "orka") {
+		t.Fatalf("CacheFolder = %q, %v", folder, err)
+	}
+}
+
 // TestAnAllowedFileThatOtherUsersCanChangeIsRefused proves that another user cannot allow a command for the person.
 func TestAnAllowedFileThatOtherUsersCanChangeIsRefused(t *testing.T) {
 	folder := t.TempDir()

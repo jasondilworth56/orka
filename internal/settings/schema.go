@@ -38,14 +38,14 @@ func Schema(project Settings) []byte {
 	})
 	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
 		"name":   pattern("The name of the Step.", nameRule.String()),
-		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it, or for triage or pull-request. The triage Step is the only Step with no needs.", prompt.Kinds),
+		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it, or for triage, pull-request or rebase. Only the triage Step and the rebase Step have no needs. orka starts the rebase Step when a rebase on the Base Branch has a conflict.", prompt.Kinds),
 		"worker": nameFrom("The name of a Worker from workers.", workerNames),
 		"needs": map[string]any{
 			"description": "The names of the Steps that must be Done before this Step starts. A Step that needs no Step starts first.",
 			"type":        "array",
 			"items":       nameFrom("The name of a Step from steps.", stepNames),
 		},
-		"outcomes": outcomesSchema(),
+		"outcomes": outcomesSchema(stepNames),
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
 		"kind": enum("The kind of Source.", SourceKinds),
@@ -59,6 +59,11 @@ func Schema(project Settings) []byte {
 			"description": "The maximum of agent Runs at the same time. Human Runs do not count. The default is " + strconv.Itoa(DefaultMaxAgentRuns) + ".",
 			"type":        "integer",
 			"minimum":     1,
+		},
+		"routing": map[string]any{
+			"description": "false turns Routing off for this project. Only orka sign-in openrouter turns it on.",
+			"type":        "boolean",
+			"const":       false,
 		},
 		"source":      source,
 		"base_branch": pattern("The Base Branch. If it is empty, orka uses the default branch of the repo.", branchName.String()),
@@ -99,12 +104,13 @@ func readNames(projectFolder string) Settings {
 }
 
 // outcomesSchema gives the schema of a Step's outcomes list: each item is a name, or a map of one name to its rule.
-func outcomesSchema() map[string]any {
+func outcomesSchema(stepNames []string) map[string]any {
 	name := "^" + run.OutcomePattern + "$"
 	rules := []string{string(RuleNext), string(RuleStop)}
 	return map[string]any{
 		"description": "The Outcomes that a Run of the Step can end with, in order. Give a name, or a name and its rule: " +
-			"next lets the Steps that need this Step start, stop makes the Task Not Done. A plain done goes on, and every other plain name stops. " +
+			"next lets the Steps that need this Step start, stop makes the Task Not Done, and {back to: <Step>} sends the Task back to a Step " +
+			"that this Step needs, which runs again with every Step after it. A plain done goes on, and every other plain name stops. " +
 			"orka adds failed at the end. If the key is missing, the Step gets the Outcomes of its Step Kind.",
 		"type":     "array",
 		"minItems": 1,
@@ -112,11 +118,16 @@ func outcomesSchema() map[string]any {
 		"items": map[string]any{"oneOf": []any{
 			map[string]any{"type": "string", "pattern": name},
 			map[string]any{
-				"type":                 "object",
-				"minProperties":        1,
-				"maxProperties":        1,
-				"propertyNames":        map[string]any{"pattern": name},
-				"additionalProperties": map[string]any{"enum": rules},
+				"type":          "object",
+				"minProperties": 1,
+				"maxProperties": 1,
+				"propertyNames": map[string]any{"pattern": name},
+				"additionalProperties": map[string]any{"oneOf": []any{
+					map[string]any{"type": "string", "enum": rules},
+					object("Send the Task back to an earlier Step.", []string{backToKey}, map[string]any{
+						backToKey: nameFrom("The name of a Step that this Step needs.", stepNames),
+					}),
+				}},
 			},
 		}},
 	}

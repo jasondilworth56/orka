@@ -41,15 +41,26 @@ func runningAgents(t *testing.T, project string, loaded settings.Settings, scrip
 // runningAgentsInRepo starts the loop as runningAgents does, in a project that is a git repo already.
 func runningAgentsInRepo(t *testing.T, project string, loaded settings.Settings, script string) (*markdown.Source, <-chan event.Event) {
 	t.Helper()
-	markdownSource, err := markdown.Open(project)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prompts, problems := prompt.Load(project, []string{"build"})
+	return runningLoop(t, agentConfig(t, project, loaded, script))
+}
+
+// agentConfig gives the loop Config for a project with an agent Step whose fake claude runs script. Routing is off.
+func agentConfig(t *testing.T, project string, loaded settings.Settings, script string) loop.Config {
+	t.Helper()
+	prompts, problems := prompt.Load(project, loaded.AgentKinds())
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	config := loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka", BaseBranch: "main"}
+	return loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka", BaseBranch: "main"}
+}
+
+// runningLoop starts the loop with config on the Markdown Source of its project, and gives the Source and the Events.
+func runningLoop(t *testing.T, config loop.Config) (*markdown.Source, <-chan event.Event) {
+	t.Helper()
+	markdownSource, err := markdown.Open(config.ProjectFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan event.Event)
 	go loop.Run(ctx, markdownSource, config, events)

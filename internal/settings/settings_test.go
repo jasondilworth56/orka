@@ -219,6 +219,33 @@ func TestAMaximumOfAgentRunsBelowOneIsRefused(t *testing.T) {
 	}
 }
 
+// TestRoutingIsNotOffForAProjectWhoseSettingsGiveNoRouting proves that a project follows the User Settings by default.
+func TestRoutingIsNotOffForAProjectWhoseSettingsGiveNoRouting(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\nsource:\n  kind: markdown\n"))
+
+	if err != nil || loaded.RoutingOff() {
+		t.Fatalf("RoutingOff = %v, %v", loaded.RoutingOff(), err)
+	}
+}
+
+// TestRoutingFalseTurnsRoutingOffForTheProject proves the override of the User Settings.
+func TestRoutingFalseTurnsRoutingOffForTheProject(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, "version: 1\nrouting: false\nsource:\n  kind: markdown\n"))
+
+	if err != nil || !loaded.RoutingOff() {
+		t.Fatalf("RoutingOff = %v, %v", loaded.RoutingOff(), err)
+	}
+}
+
+// TestRoutingTrueIsRefused proves that a project cannot turn Routing on with no sign-in.
+func TestRoutingTrueIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, "version: 1\nrouting: true\nsource:\n  kind: markdown\n"))
+
+	if message != ".orka/settings.yaml: routing: true cannot turn Routing on: use orka sign-in openrouter, and remove routing from the settings" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
 // TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone proves the default interval.
 func TestTheIntervalIsThirtySecondsWhenTheSettingsGiveNone(t *testing.T) {
 	loaded, err := settings.Load(projectWithSettings(t, withOneStep))
@@ -659,4 +686,155 @@ func TestMoreThanNineOutcomesWithFailedAreRefused(t *testing.T) {
 		"      - a1\n      - a2\n      - a3\n      - a4\n      - a5\n      - a6\n      - a7\n      - a8\n      - a9\n")))
 
 	testproject.AssertContains(t, message, "steps[0].outcomes has 10 Outcomes with failed: the maximum is 9")
+}
+
+// withRebase gives withTriage with a rebase Step that a person does.
+const withRebase = withTriage + "  - name: rebase\n    kind: rebase\n    worker: human\n"
+
+// TestARebaseStepWithNoNeedsLoadsNextToATriageStep proves that the rebase Step stays apart from the flow of the other Steps.
+func TestARebaseStepWithNoNeedsLoadsNextToATriageStep(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withRebase))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebase, found := loaded.RebaseStep(); !found || rebase.Name != "rebase" {
+		t.Fatalf("RebaseStep = %+v, %v", rebase, found)
+	}
+}
+
+// TestTheRebaseStepIsNeverTheFirstStep proves that a new Task does not start with a rebase Run.
+func TestTheRebaseStepIsNeverTheFirstStep(t *testing.T) {
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  human:\n    kind: human\n" +
+		"steps:\n  - name: rebase\n    kind: rebase\n    worker: human\n  - name: build\n    worker: human\n"
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := loaded.FirstStep(); first.Name != "build" {
+		t.Fatalf("FirstStep = %+v", first)
+	}
+}
+
+// TestARebaseStepWithNeedsIsRefused proves that orka, not another Step, starts the rebase Step.
+func TestARebaseStepWithNeedsIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"    needs: [build]\n"))
+
+	if message != ".orka/settings.yaml: steps[2].needs: orka starts the rebase Step on a conflict, so it needs no Step" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAStepThatNeedsTheRebaseStepIsRefused proves that no Step waits for a rebase that may never happen.
+func TestAStepThatNeedsTheRebaseStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"  - name: docs\n    worker: human\n    needs: [rebase]\n"))
+
+	if message != `.orka/settings.yaml: steps[3].needs "rebase": no Step can need the rebase Step` {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestTwoRebaseStepsAreRefused proves that a project has at most one rebase Step.
+func TestTwoRebaseStepsAreRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"  - name: rebase-again\n    kind: rebase\n    worker: human\n"))
+
+	if message != ".orka/settings.yaml: steps[3]: only one Step can have the kind rebase" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestARebaseStepGetsResolvedThatGoesOnAndCannotResolveThatStops proves the Outcomes of the rebase Step Kind (ADR 0028).
+func TestARebaseStepGetsResolvedThatGoesOnAndCannotResolveThatStops(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withRebase))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.StepOutcomes("rebase"); !reflect.DeepEqual(got, []run.Outcome{"resolved", "cannot-resolve", "failed"}) {
+		t.Fatalf("StepOutcomes = %v", got)
+	}
+	if next, stop := loaded.OutcomeRule("rebase", "resolved"), loaded.OutcomeRule("rebase", "cannot-resolve"); next != settings.RuleNext || stop != settings.RuleStop {
+		t.Fatalf("rules = %q, %q", next, stop)
+	}
+}
+
+const withBuildAndReview = "version: 1\nsource:\n  kind: markdown\nworkers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+	"steps:\n  - name: build\n    kind: build\n    worker: claude\n  - name: docs\n    kind: docs\n    worker: claude\n" +
+	"  - name: review\n    kind: review\n    worker: claude\n    needs: [build]\n"
+
+// withReviewOutcomes gives withBuildAndReview with the outcomes list in YAML under the review Step.
+func withReviewOutcomes(list string) string {
+	return withBuildAndReview + "    outcomes:\n" + list
+}
+
+// TestABackToRuleReadsAsTheRuleBackWithItsStep proves that the map form names the Step that the Task goes back to.
+func TestABackToRuleReadsAsTheRuleBackWithItsStep(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target, isBack := loaded.BackToTarget("review", "changes-needed")
+
+	if rule := loaded.OutcomeRule("review", "changes-needed"); rule != settings.RuleBack || !isBack || target != "build" {
+		t.Fatalf("rule = %q, target = %q, back = %v", rule, target, isBack)
+	}
+}
+
+// TestAnOutcomeWithAnotherRuleHasNoBackToTarget proves that only a back to rule sends the Task back.
+func TestAnOutcomeWithAnotherRuleHasNoBackToTarget(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if target, isBack := loaded.BackToTarget("review", "done"); isBack {
+		t.Fatalf("done goes back to %q", target)
+	}
+}
+
+// TestABackToRuleWhoseStepIsNotANeedIsRefused proves that a Task cannot go back to a Step that does not come before.
+func TestABackToRuleWhoseStepIsNotANeedIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: docs}\n")))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: back to "docs" is not a Step that review needs`)
+}
+
+// TestABackToRuleToItsOwnStepIsRefused proves that a Step cannot send the Task back to itself.
+func TestABackToRuleToItsOwnStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: review}\n")))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: back to "review" is not a Step that review needs`)
+}
+
+// TestABackToRuleToAStepNeededThroughAnotherStepLoads proves that the target can be any earlier Step, not only a direct need.
+func TestABackToRuleToAStepNeededThroughAnotherStepLoads(t *testing.T) {
+	text := withBuildAndReview + "  - name: ship\n    kind: merge\n    worker: claude\n    needs: [review]\n    outcomes:\n      - done\n      - conflict: {back to: build}\n"
+
+	if _, err := settings.Load(projectWithSettings(t, text)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFailedWithABackToRuleIsRefused proves that a failed Run never sends the Task back.
+func TestFailedWithABackToRuleIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - failed: {back to: build}\n")))
+
+	testproject.AssertContains(t, message, "steps[2].outcomes[1]: the rule of failed is always stop")
+}
+
+// TestARuleMapWithAnUnknownKeyIsRefused proves that a typo in the back to key does not load.
+func TestARuleMapWithAnUnknownKeyIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back: build}\n")))
+
+	testproject.AssertContains(t, message, "line 22: a rule that is a map has one key, back to, with a Step name")
+}
+
+// TestThePlainRuleBackIsRefused proves that the rule back always names its Step.
+func TestThePlainRuleBackIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: back\n")))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: unknown rule "back"`)
 }

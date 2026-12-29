@@ -39,12 +39,18 @@ const (
 	OutcomeSplit  Outcome = "split"
 	OutcomePunted Outcome = "punted"
 	OutcomeFailed Outcome = "failed"
+
+	OutcomeResolved      Outcome = "resolved"
+	OutcomeCannotResolve Outcome = "cannot-resolve"
 )
 
 // OutcomesFor gives the Outcomes that a Run of a Step with the Step Kind can end with, in the order that a person sees them.
 func OutcomesFor(kind string) []Outcome {
-	if kind == prompt.Triage {
+	switch kind {
+	case prompt.Triage:
 		return []Outcome{OutcomeDone, OutcomeSplit, OutcomePunted, OutcomeFailed}
+	case prompt.Rebase:
+		return []Outcome{OutcomeResolved, OutcomeCannotResolve, OutcomeFailed}
 	}
 	return []Outcome{OutcomeDone, OutcomeFailed}
 }
@@ -63,10 +69,12 @@ func ListOutcomes(outcomes []Outcome) string {
 
 // Run is one time that a Worker does a Step on a Task.
 type Run struct {
-	ID      string
-	TaskID  string
-	Step    string
-	Worker  string
+	ID     string
+	TaskID string
+	Step   string
+	Worker string
+	// Model is the model that the Model Chooser picked for an agent Run. It is empty when the Harness used its default.
+	Model   string
 	State   State
 	Outcome Outcome
 	Summary string

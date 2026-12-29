@@ -56,8 +56,10 @@ type Settings struct {
 	// Debug makes orka write a log file of each Run's output.
 	Debug bool `yaml:"debug"`
 	// MaxAgentRuns is the maximum of agent Runs at the same time. If it is nil, AgentRunMaximum gives the default.
-	MaxAgentRuns *int   `yaml:"max_agent_runs"`
-	Source       Source `yaml:"source"`
+	MaxAgentRuns *int `yaml:"max_agent_runs"`
+	// Routing false turns Routing off for this project. A project cannot turn it on: only the User Settings can.
+	Routing *bool  `yaml:"routing"`
+	Source  Source `yaml:"source"`
 	// BaseBranch is the Base Branch. If it is empty, orka uses the repo's default branch.
 	BaseBranch string            `yaml:"base_branch"`
 	Workers    map[string]Worker `yaml:"workers"`
@@ -70,6 +72,11 @@ func (loaded Settings) AgentRunMaximum() int {
 		return DefaultMaxAgentRuns
 	}
 	return *loaded.MaxAgentRuns
+}
+
+// RoutingOff reports whether the settings turn Routing off for this project.
+func (loaded Settings) RoutingOff() bool {
+	return loaded.Routing != nil && !*loaded.Routing
 }
 
 // Worker is one named Worker: a program that runs a shell command, an agent in a Harness, or a human.
@@ -109,12 +116,19 @@ const (
 	RuleNext Rule = "next"
 	// RuleStop makes the Task Not Done, with the Outcome as the Not Done Reason.
 	RuleStop Rule = "stop"
+	// RuleBack sends the Task back to an earlier Step, which runs again with every Step that needs it.
+	RuleBack Rule = "back"
 )
+
+// backToKey is the key of a "back to" rule, such as changes-needed: {back to: build}.
+const backToKey = "back to"
 
 // StepOutcome is one Outcome of a Step, with its rule.
 type StepOutcome struct {
 	Name run.Outcome
 	Rule Rule
+	// BackTo is the Step that the Task goes back to, for RuleBack only.
+	BackTo string
 }
 
 // StepOutcomes is the outcomes list of a Step, as written.
@@ -124,7 +138,7 @@ type StepOutcomes []StepOutcome
 const maxOutcomes = 9
 
 // UnmarshalYAML reads each item as a plain name with its default rule, or as a map of one name to its rule.
-// The start-up check checks the names and the rules.
+// The rule is next, stop, or a map such as {back to: build}. The start-up check checks the names and the rules.
 func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.SequenceNode {
 		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: outcomes must be a list of Outcome names", node.Line)}}
@@ -137,6 +151,13 @@ func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 			read = append(read, StepOutcome{Name: run.Outcome(item.Value), Rule: defaultRule(run.Outcome(item.Value))})
 		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.ScalarNode:
 			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: Rule(item.Content[1].Value)})
+		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.MappingNode:
+			target, problem := readBackTo(item.Content[1])
+			if problem != "" {
+				problems = append(problems, problem)
+				continue
+			}
+			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: RuleBack, BackTo: target})
 		default:
 			problems = append(problems, fmt.Sprintf("line %d: an Outcome is a name, or one name and its rule, such as approved: next", item.Line))
 		}
@@ -148,9 +169,17 @@ func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// defaultRule gives the rule of an Outcome written as a plain name: done goes on, and every other Outcome stops.
+// readBackTo reads a rule such as {back to: build} and gives the Step name, or a problem if the map is not that form.
+func readBackTo(rule *yaml.Node) (string, string) {
+	if len(rule.Content) != 2 || rule.Content[0].Value != backToKey || rule.Content[1].Kind != yaml.ScalarNode {
+		return "", fmt.Sprintf("line %d: a rule that is a map has one key, back to, with a Step name, such as {back to: build}", rule.Line)
+	}
+	return rule.Content[1].Value, ""
+}
+
+// defaultRule gives the rule of an Outcome written as a plain name: done and resolved go on, and every other Outcome stops.
 func defaultRule(outcome run.Outcome) Rule {
-	if outcome == run.OutcomeDone {
+	if outcome == run.OutcomeDone || outcome == run.OutcomeResolved {
 		return RuleNext
 	}
 	return RuleStop
@@ -201,6 +230,16 @@ func (loaded Settings) OutcomeRule(stepName string, outcome run.Outcome) Rule {
 		}
 	}
 	return RuleStop
+}
+
+// BackToTarget gives the Step that an Outcome of the named Step sends the Task back to, if its rule is RuleBack.
+func (loaded Settings) BackToTarget(stepName string, outcome run.Outcome) (string, bool) {
+	for _, listed := range stepOutcomeList(loaded.step(stepName)) {
+		if listed.Name == outcome && listed.Rule == RuleBack {
+			return listed.BackTo, true
+		}
+	}
+	return "", false
 }
 
 // step gives the named Step, or an empty Step if the settings have no Step with that name.
@@ -370,6 +409,9 @@ func check(loaded *Settings) []error {
 	if loaded.MaxAgentRuns != nil && *loaded.MaxAgentRuns < 1 {
 		problems = append(problems, fmt.Errorf("max_agent_runs %d is less than 1: use 1 or more", *loaded.MaxAgentRuns))
 	}
+	if loaded.Routing != nil && *loaded.Routing {
+		problems = append(problems, errors.New("routing: true cannot turn Routing on: use orka sign-in openrouter, and remove routing from the settings"))
+	}
 	if loaded.BaseBranch != "" {
 		if err := CheckBranchName(loaded.BaseBranch); err != nil {
 			problems = append(problems, fmt.Errorf("base_branch: %w", err))
@@ -444,12 +486,12 @@ func checkWorkers(workers map[string]Worker) []error {
 	return problems
 }
 
-// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage or
-// pull request. A human or a program can triage (ADR 0003) or reach the code host (ADR 0042).
+// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage,
+// pull request or rebase. A human or a program can triage (ADR 0003), reach the code host (ADR 0042) or rebase (ADR 0028).
 func checkStepKind(index int, step Step, worker Worker) []error {
 	kinds := strings.Join(prompt.Kinds, ", ")
 	switch {
-	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest:
+	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest && step.Kind != prompt.Rebase:
 		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
 	case worker.Kind != "agent":
 		return nil
@@ -530,10 +572,46 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 		}
 	}
 	problems = append(problems, checkTriage(steps)...)
+	problems = append(problems, checkRebase(steps)...)
 	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
 		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
 	}
+	return append(problems, checkBackToTargets(steps)...)
+}
+
+// checkBackToTargets checks that each "back to" rule names a Step that its own Step needs, directly or through other
+// Steps. A later Step, or the Step itself, would make the Task go forwards or wait for ever.
+func checkBackToTargets(steps []Step) []error {
+	needsOf := make(map[string][]string, len(steps))
+	for _, step := range steps {
+		needsOf[step.Name] = step.Needs
+	}
+	var problems []error
+	for index, step := range steps {
+		earlier := allNeeds(needsOf, step.Name)
+		for item, outcome := range step.Outcomes {
+			if outcome.Rule == RuleBack && outcome.BackTo != "" && !earlier[outcome.BackTo] {
+				problems = append(problems, fmt.Errorf("steps[%d].outcomes[%d]: back to %q is not a Step that %s needs", index, item, outcome.BackTo, step.Name))
+			}
+		}
+	}
 	return problems
+}
+
+// allNeeds gives each Step that the named Step needs, directly or through other Steps. It ends on a loop of needs too.
+func allNeeds(needsOf map[string][]string, name string) map[string]bool {
+	found := map[string]bool{}
+	var visit func(name string)
+	visit = func(name string) {
+		for _, need := range needsOf[name] {
+			if !found[need] {
+				found[need] = true
+				visit(need)
+			}
+		}
+	}
+	visit(name)
+	return found
 }
 
 // checkOutcomes checks the outcomes list of the Step at index, if the Step has one.
@@ -556,8 +634,8 @@ func checkOutcomes(index int, outcomes StepOutcomes) []error {
 		}
 		seen[outcome.Name] = true
 		switch {
-		case outcome.Rule != RuleNext && outcome.Rule != RuleStop:
-			problems = append(problems, fmt.Errorf("%s: unknown rule %q: use next or stop", path, outcome.Rule))
+		case outcome.Rule != RuleNext && outcome.Rule != RuleStop && (outcome.Rule != RuleBack || outcome.BackTo == ""):
+			problems = append(problems, fmt.Errorf("%s: unknown rule %q: use next or stop, or {back to: <Step>}", path, outcome.Rule))
 		case outcome.Name == run.OutcomeFailed && outcome.Rule != RuleStop:
 			problems = append(problems, fmt.Errorf("%s: the rule of failed is always stop", path))
 		}
@@ -580,11 +658,38 @@ func checkTriage(steps []Step) []error {
 	}
 	for index, step := range steps {
 		switch {
-		case index == triageIndex:
+		case index == triageIndex, step.Kind == prompt.Rebase:
 		case step.Kind == prompt.Triage:
 			problems = append(problems, fmt.Errorf("steps[%d]: only one Step can have the kind triage", index))
 		case len(step.Needs) == 0:
 			problems = append(problems, fmt.Errorf("steps[%d].needs is missing: only the triage Step can have no needs", index))
+		}
+	}
+	return problems
+}
+
+// checkRebase checks that a project has at most one rebase Step, and that it is apart from the other Steps.
+// orka starts it on a conflict, not after another Step (ADR 0028).
+func checkRebase(steps []Step) []error {
+	var problems []error
+	rebaseSteps := 0
+	for index, step := range steps {
+		if step.Kind != prompt.Rebase {
+			continue
+		}
+		rebaseSteps++
+		if rebaseSteps > 1 {
+			problems = append(problems, fmt.Errorf("steps[%d]: only one Step can have the kind rebase", index))
+		}
+		if len(step.Needs) > 0 {
+			problems = append(problems, fmt.Errorf("steps[%d].needs: orka starts the rebase Step on a conflict, so it needs no Step", index))
+		}
+	}
+	for index, step := range steps {
+		for _, need := range step.Needs {
+			if slices.ContainsFunc(steps, func(other Step) bool { return other.Name == need && other.Kind == prompt.Rebase }) {
+				problems = append(problems, fmt.Errorf("steps[%d].needs %q: no Step can need the rebase Step", index, need))
+			}
 		}
 	}
 	return problems
@@ -624,10 +729,20 @@ func findNeedsLoop(steps []Step) []string {
 	return nil
 }
 
-// FirstStep gives the first Step in the settings that needs no other Step.
+// FirstStep gives the first Step in the settings that needs no other Step, other than the rebase Step.
 func (loaded Settings) FirstStep() (Step, bool) {
 	for _, step := range loaded.Steps {
-		if len(step.Needs) == 0 {
+		if len(step.Needs) == 0 && step.Kind != prompt.Rebase {
+			return step, true
+		}
+	}
+	return Step{}, false
+}
+
+// RebaseStep gives the rebase Step of the project, if it has one.
+func (loaded Settings) RebaseStep() (Step, bool) {
+	for _, step := range loaded.Steps {
+		if step.Kind == prompt.Rebase {
 			return step, true
 		}
 	}

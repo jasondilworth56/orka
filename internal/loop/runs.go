@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/harness"
+	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/runbranch"
@@ -93,11 +96,14 @@ func runNumber(numbered run.Run) int {
 
 // startRuns starts a Run for each Step that a Task can start now, up to the maximum of agent Runs in the settings for
 // agents and MaxOpenRuns for programs. Human Runs have no maximum. In Progress Tasks come before Ready Tasks.
-func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
 	maxAgents := loop.config.Settings.AgentRunMaximum()
 	var changes []event.Event
 	for _, id := range startedFirst(current) {
+		if ctx.Err() != nil {
+			break
+		}
 		candidate := current[id]
 		if blocked[id] {
 			continue
@@ -105,12 +111,14 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 		if loop.startFailedBefore(candidate) {
 			continue
 		}
-		for _, step := range loop.stepsToStart(candidate, runsByTask[id]) {
+		steps, rebaseChanges := loop.rebaseFirst(candidate, runsByTask[id], loop.stepsToStart(candidate, runsByTask[id]), now)
+		changes = append(changes, rebaseChanges...)
+		for _, step := range steps {
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
 			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
 				continue
 			}
-			started, startChanges := loop.startRun(candidate, step, now)
+			started, startChanges := loop.startRun(ctx, candidate, step, now)
 			changes = append(changes, startChanges...)
 			if !started {
 				break
@@ -168,35 +176,68 @@ func hasOpenRun(runs []run.Run) bool {
 
 // startRun writes the Run Record, moves the Task to In Progress and starts the process, in that order.
 // If a step after the Run Record fails, the Run is Failed at once, so it does not stay Running with no process.
-func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time) (bool, []event.Event) {
+func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings.Step, now time.Time) (bool, []event.Event) {
 	state := run.Running
 	if loop.config.Settings.HumanStep(step.Name) {
 		state = run.Waiting
 	}
+	model, changes := loop.chooseModel(ctx, ready, step, now)
+	// After Ctrl-C, the Model Chooser fails with the ended context, which is not a reason to report.
+	if ctx.Err() != nil {
+		return false, nil
+	}
 	// The pass read the Source after now, so a Run that it needs can have ended after now. readFlow counts a Run only if it
-	// started after its needs ended.
-	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: state, Started: time.Now()})
+	// started after its needs ended, and stopStaleRuns stops one that does not count.
+	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, State: state, Started: time.Now()})
 	if err != nil {
 		loop.rememberStartFailed(ready)
-		return false, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
+		return false, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
 	}
 	handle, err := loop.startWorker(ready, created, step)
 	if err != nil {
 		loop.rememberStartFailed(ready)
 		worker.RemovePrompt(loop.config.ProjectFolder, created.ID)
-		return false, loop.failOrRemember(created.ID, "orka could not start the Run: "+err.Error(), now)
+		return false, append(changes, loop.failOrRemember(created.ID, "orka could not start the Run: "+err.Error(), now)...)
 	}
 	if handle != nil {
 		loop.processes[created.ID] = handle
 	}
 	loop.memory.runs[created.ID] = created
 
-	var changes []event.Event
 	if ready.State != task.InProgress {
 		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
 	}
 	changes = append(changes, event.Event{Time: now, Kind: event.RunStarted, Run: created})
 	return true, append(changes, loop.saveHandles(now)...)
+}
+
+// chooseModel asks the Model Chooser for the model of an agent Run, when Routing is on.
+// If it cannot choose, the Run starts with the Harness's default model, and an Event says why.
+func (loop *looper) chooseModel(ctx context.Context, ready task.Task, step settings.Step, now time.Time) (string, []event.Event) {
+	stepWorker := loop.config.Settings.Workers[step.Worker]
+	if loop.config.Chooser == nil || stepWorker.Kind != "agent" {
+		return "", nil
+	}
+	model, err := loop.askChooser(ctx, ready, step, stepWorker.Harness, now)
+	if err != nil {
+		return "", []event.Event{{Time: now, Kind: event.ModelNotChosen, Ref: ready.ID, Message: err.Error() + ": the Harness uses its default model"}}
+	}
+	return model, nil
+}
+
+// askChooser gives the Model Chooser the Task, the Step and the cached models of the Harness, and gives its pick.
+func (loop *looper) askChooser(ctx context.Context, ready task.Task, step settings.Step, harnessName string, now time.Time) (string, error) {
+	models, err := harness.Models(loop.config.CacheFolder, harnessName, now)
+	if err != nil {
+		return "", err
+	}
+	body, err := loop.taskSource.TaskBody(ready.ID)
+	if err != nil {
+		return "", err
+	}
+	return loop.config.Chooser.Choose(ctx, modelchooser.Input{
+		TaskTitle: ready.Title, TaskBody: body, Step: step.Name, StepKind: step.Kind, Models: models,
+	})
 }
 
 // saveHandles writes the process group of each process that this copy started to the local PID file.
@@ -232,7 +273,7 @@ func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.
 }
 
 // startAgent finds or makes the Task Branch, builds the prompt, makes the Run Branch, and opens the agent's tab in a new
-// Worktree of the Run Branch.
+// Worktree of the Run Branch. A rebase Run has no Run Branch: its Worktree checks out the Task Branch, which it rebases.
 func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
 	body, err := loop.taskSource.TaskBody(ready.ID)
 	if err != nil {
@@ -243,27 +284,33 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 	if err != nil {
 		return nil, err
 	}
-	runBranch, err := runbranch.Name(created.ID)
-	if err != nil {
-		return nil, err
-	}
-	text, err := loop.config.Prompts.Build(prompt.Input{
+	input := prompt.Input{
 		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
-		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch, RunBranch: runBranch,
+		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch,
 		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
-	})
+	}
+	checkout := taskBranch
+	if step.Kind == prompt.Rebase {
+		input.RebaseOnto = shortRef(taskbranch.BaseRef(project, loop.config.BaseBranch))
+	} else if input.RunBranch, err = runbranch.Name(created.ID); err != nil {
+		return nil, err
+	}
+	text, err := loop.config.Prompts.Build(input)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := runbranch.Make(project, created.ID, taskBranch); err != nil {
-		return nil, err
+	if input.RunBranch != "" {
+		if _, err := runbranch.Make(project, created.ID, taskBranch); err != nil {
+			return nil, err
+		}
+		checkout = input.RunBranch
 	}
-	folder, err := worktree.Add(project, created.ID, runBranch)
+	folder, err := worktree.Add(project, created.ID, checkout)
 	if err != nil {
 		_ = runbranch.Delete(project, created.ID, taskBranch)
 		return nil, err
 	}
-	agent := worker.Agent{ProjectFolder: project, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka}
+	agent := worker.Agent{ProjectFolder: project, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka, Model: created.Model}
 	tab, err := agent.Start(created.ID, text, loop.exits)
 	if err != nil {
 		_ = worktree.Remove(project, created.ID)
@@ -271,6 +318,11 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		return nil, err
 	}
 	return tab, nil
+}
+
+// shortRef gives a branch ref as git shows it to a person, such as origin/main for refs/remotes/origin/main.
+func shortRef(ref string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "refs/heads/")
 }
 
 // outcomeNames gives the names of the Outcomes as plain text, because prompt cannot import run.
@@ -423,6 +475,65 @@ func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Tim
 		}
 	}
 	return changes
+}
+
+// stopStaleRuns stops each open Run of an In Progress Task that no longer counts, such as a Run of a Step after the
+// Step that a Run sent the Task back to (ADR 0012). It marks the Run Failed in runsByTask too, so the rest of the pass
+// sees it as ended.
+func (loop *looper) stopStaleRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+	var changes []event.Event
+	for _, id := range sortedTaskIDs(current) {
+		if blocked[id] || current[id].State != task.InProgress {
+			continue
+		}
+		runs := runsByTask[id]
+		progress := readFlow(loop.config.Settings, runs)
+		failure := staleFailure(loop.config.Settings, runs)
+		for index, checked := range runs {
+			if checked.State.Ended() || !loop.hasStep(checked.Step) || progress.counted[checked.Step] == checked.ID {
+				continue
+			}
+			changes = append(changes, loop.stopRun(checked.ID, failure, now)...)
+			runs[index].State, runs[index].Failure, runs[index].Ended = run.Failed, failure, now
+		}
+	}
+	return changes
+}
+
+// hasStep reports whether the settings have a Step with the name. A Run of a Step that the settings no longer name is
+// not stale, so orka leaves it alone.
+func (loop *looper) hasStep(stepName string) bool {
+	return slices.ContainsFunc(loop.config.Settings.Steps, func(step settings.Step) bool { return step.Name == stepName })
+}
+
+// staleFailure gives the failure of a stopped Run: it names the latest Run that sent the Task back, if there is one.
+func staleFailure(loaded settings.Settings, runs []run.Run) string {
+	var sender run.Run
+	target := ""
+	for _, candidate := range runs {
+		if stepName, isBack := loaded.BackToTarget(candidate.Step, candidate.Outcome); isBack && candidate.State == run.Done && candidate.Ended.After(sender.Ended) {
+			sender, target = candidate, stepName
+		}
+	}
+	if target == "" {
+		return "orka stopped the Run: it belongs to an earlier time through the Steps"
+	}
+	return fmt.Sprintf("orka stopped the Run: Run %s sent the Task back to %s", sender.ID, target)
+}
+
+// stopRun ends the tab or process of a Run, if this copy holds one, and marks the Run Failed with the failure.
+func (loop *looper) stopRun(id, failure string, now time.Time) []event.Event {
+	handle, held := loop.processes[id]
+	if _, isTab := handle.(*worker.Tab); isTab {
+		return loop.failOrRemember(id, loop.endTab(id, failure), now)
+	}
+	if !held {
+		return loop.failOrRemember(id, failure, now)
+	}
+	handle.Stop()
+	delete(loop.processes, id)
+	changes := loop.failOrRemember(id, failure, now)
+	return append(changes, loop.saveHandles(now)...)
 }
 
 // failRun marks an open Run with no Outcome as Failed, and returns its RunEnded Event.

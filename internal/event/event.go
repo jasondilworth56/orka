@@ -31,11 +31,16 @@ const (
 	WorktreeKept Kind = "worktree kept"
 	// JoinFailed is for a Done Run whose commits orka could not put on the Task Branch. Its Task waits until a person deals with it.
 	JoinFailed Kind = "join failed"
-	// TaskBranchNotPushed is for a Task Branch that orka joined a Run onto but could not push to origin.
+	// TaskBranchNotPushed is for a Task Branch that orka joined a Run onto or rebased, but could not push to origin.
 	TaskBranchNotPushed Kind = "task branch not pushed"
+	// RebaseFailed is for a Task Branch that orka could not rebase on the Base Branch, and that no rebase Run can take.
+	// Its Task waits until a person deals with it.
+	RebaseFailed Kind = "rebase failed"
 
 	// Routing says at start-up whether Routing is on, in its Message.
 	Routing Kind = "routing"
+	// ModelNotChosen is for an agent Run that the Model Chooser could not pick a model for. The Run starts with the default model.
+	ModelNotChosen Kind = "model not chosen"
 	// SecretsInGit warns at start-up that git can see secrets.yaml.
 	SecretsInGit Kind = "secrets in git"
 

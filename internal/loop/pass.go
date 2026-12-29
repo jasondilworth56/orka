@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
@@ -23,12 +24,14 @@ type passMemory struct {
 	waiting map[string]bool
 	// runBranchErrors holds the last problem that orka sent for the Run Branch of each Run, so it does not send it again.
 	runBranchErrors map[string]string
+	// rebaseErrors holds the last problem that orka sent for the rebase of each Task Branch, by Task ID.
+	rebaseErrors map[string]string
 	// startFailed holds each Task whose Run could not start, as it was then. orka tries it again only after it changes.
 	startFailed map[string]task.Task
 }
 
 // pass reads the Source once, settles and starts Runs, and returns the Events for what changed since the last pass.
-func (loop *looper) pass(now time.Time) []event.Event {
+func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 	memory := &loop.memory
 	var changes []event.Event
 	if !loop.earlierCopyEnded {
@@ -74,8 +77,10 @@ func (loop *looper) pass(now time.Time) []event.Event {
 	changes = append(changes, loop.writeUnwrittenFailures(now)...)
 	changes = append(changes, loop.closeEndedTabs(runsByTask, now)...)
 	if loop.earlierCopyEnded {
+		changes = append(changes, loop.stopStaleRuns(current, runsByTask, blocked, now)...)
 		changes = append(changes, loop.failRunsWithNoWorker(runsByTask, now)...)
 		changes = append(changes, loop.finishRunBranches(current, runsByTask, blocked, now)...)
+		changes = append(changes, loop.finishRebaseRuns(current, runsByTask, blocked, now)...)
 	}
 	changes = append(changes, loop.syncWaiting(current, runsByTask, now)...)
 	for _, id := range sortedTaskIDs(current) {
@@ -87,7 +92,7 @@ func (loop *looper) pass(now time.Time) []event.Event {
 	if !loop.earlierCopyEnded {
 		return changes
 	}
-	return append(changes, loop.startRuns(current, runsByTask, blocked, now)...)
+	return append(changes, loop.startRuns(ctx, current, runsByTask, blocked, now)...)
 }
 
 // readRuns lists the Runs and groups them by Task. It adds the Task of each Run Record that it cannot read to blocked,
