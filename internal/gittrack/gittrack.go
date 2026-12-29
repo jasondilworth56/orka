@@ -2,6 +2,7 @@
 package gittrack
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -9,8 +10,13 @@ import (
 
 // Command gives a git command in projectFolder that cannot run a command from a hostile repo config.
 func Command(projectFolder string, args ...string) *exec.Cmd {
+	return CommandContext(context.Background(), projectFolder, args...)
+}
+
+// CommandContext gives the git command of Command, which ctx kills when it ends.
+func CommandContext(ctx context.Context, projectFolder string, args ...string) *exec.Cmd {
 	// A pushed folder can look like a bare repo whose config runs a command, so turn both of those off.
-	return exec.Command("git", append([]string{"-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=", "-C", projectFolder}, args...)...) //nolint:gosec // Only the folder and orka's own arguments vary, and -C takes the folder as a path.
+	return exec.CommandContext(ctx, "git", append([]string{"-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=", "-C", projectFolder}, args...)...) //nolint:gosec // Only the folder and orka's own arguments vary, and -C takes the folder as a path.
 }
 
 // Tracked reports whether git tracks relativePath, or any file under it if it is a folder, in any letter case.
