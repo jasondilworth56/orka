@@ -288,6 +288,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
 		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch,
 		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
+		EarlierRuns: len(run.EarlierRuns(slices.Collect(maps.Values(loop.memory.runs)), created)) > 0,
 	}
 	checkout := taskBranch
 	if step.Kind == prompt.Rebase {
