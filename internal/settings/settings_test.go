@@ -660,3 +660,75 @@ func TestMoreThanNineOutcomesWithFailedAreRefused(t *testing.T) {
 
 	testproject.AssertContains(t, message, "steps[0].outcomes has 10 Outcomes with failed: the maximum is 9")
 }
+
+// withRebase gives withTriage with a rebase Step that a person does.
+const withRebase = withTriage + "  - name: rebase\n    kind: rebase\n    worker: human\n"
+
+// TestARebaseStepWithNoNeedsLoadsNextToATriageStep proves that the rebase Step stays apart from the flow of the other Steps.
+func TestARebaseStepWithNoNeedsLoadsNextToATriageStep(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withRebase))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebase, found := loaded.RebaseStep(); !found || rebase.Name != "rebase" {
+		t.Fatalf("RebaseStep = %+v, %v", rebase, found)
+	}
+}
+
+// TestTheRebaseStepIsNeverTheFirstStep proves that a new Task does not start with a rebase Run.
+func TestTheRebaseStepIsNeverTheFirstStep(t *testing.T) {
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  human:\n    kind: human\n" +
+		"steps:\n  - name: rebase\n    kind: rebase\n    worker: human\n  - name: build\n    worker: human\n"
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := loaded.FirstStep(); first.Name != "build" {
+		t.Fatalf("FirstStep = %+v", first)
+	}
+}
+
+// TestARebaseStepWithNeedsIsRefused proves that orka, not another Step, starts the rebase Step.
+func TestARebaseStepWithNeedsIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"    needs: [build]\n"))
+
+	if message != ".orka/settings.yaml: steps[2].needs: orka starts the rebase Step on a conflict, so it needs no Step" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestAStepThatNeedsTheRebaseStepIsRefused proves that no Step waits for a rebase that may never happen.
+func TestAStepThatNeedsTheRebaseStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"  - name: docs\n    worker: human\n    needs: [rebase]\n"))
+
+	if message != `.orka/settings.yaml: steps[3].needs "rebase": no Step can need the rebase Step` {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestTwoRebaseStepsAreRefused proves that a project has at most one rebase Step.
+func TestTwoRebaseStepsAreRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"  - name: rebase-again\n    kind: rebase\n    worker: human\n"))
+
+	if message != ".orka/settings.yaml: steps[3]: only one Step can have the kind rebase" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+// TestARebaseStepGetsResolvedThatGoesOnAndCannotResolveThatStops proves the Outcomes of the rebase Step Kind (ADR 0028).
+func TestARebaseStepGetsResolvedThatGoesOnAndCannotResolveThatStops(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withRebase))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.StepOutcomes("rebase"); !reflect.DeepEqual(got, []run.Outcome{"resolved", "cannot-resolve", "failed"}) {
+		t.Fatalf("StepOutcomes = %v", got)
+	}
+	if next, stop := loaded.OutcomeRule("rebase", "resolved"), loaded.OutcomeRule("rebase", "cannot-resolve"); next != settings.RuleNext || stop != settings.RuleStop {
+		t.Fatalf("rules = %q, %q", next, stop)
+	}
+}
