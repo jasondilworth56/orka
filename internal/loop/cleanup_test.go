@@ -3,6 +3,7 @@ package loop_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,4 +135,44 @@ func TestTheTaskBranchOfADoneTaskIsDeletedWhenOnlyOriginHasTheMerge(t *testing.T
 	runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
 
 	waitForNoBranch(t, project, "orka/fix")
+}
+
+// TestOrkaFetchesTheBaseBranchNoMoreThanOnceInFiveMinutes proves that a Task Branch that stays unmerged does not make
+// orka fetch on each pass.
+func TestOrkaFetchesTheBaseBranchNoMoreThanOnceInFiveMinutes(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: done\n---\n"})
+	repoWithIdentity(t, project)
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka/fix")
+	commitFile(t, project, "work.txt", "work")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	testproject.Git(t, project, "push", "--quiet", "origin", "main")
+	fetchLog := filepath.Join(t.TempDir(), "fetches.log")
+	countingUploadPack := filepath.Join(t.TempDir(), "upload-pack")
+	script := "#!/bin/sh\necho fetch >> '" + fetchLog + "'\nexec git-upload-pack \"$@\"\n"
+	if err := os.WriteFile(countingUploadPack, []byte(script), 0o700); err != nil { //nolint:gosec // git must run the script.
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "config", "remote.origin.uploadpack", countingUploadPack)
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+
+	for deadline := time.Now().Add(10 * time.Second); fetchCount(fetchLog) == 0 && time.Now().Before(deadline); time.Sleep(testInterval) {
+	}
+	collectFor(events, 20*testInterval)
+
+	if count := fetchCount(fetchLog); count != 1 {
+		t.Fatalf("orka fetched %d times, want 1", count)
+	}
+}
+
+// fetchCount gives the number of fetches that the counting upload-pack wrote to fetchLog.
+func fetchCount(fetchLog string) int {
+	content, err := os.ReadFile(fetchLog) //nolint:gosec // The test gives the path.
+	if err != nil {
+		return 0
+	}
+	return strings.Count(string(content), "fetch\n")
 }
