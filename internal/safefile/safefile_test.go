@@ -231,16 +231,16 @@ func TestWriteAtomicRefusesAFolderThatIsASymlink(t *testing.T) {
 	}
 }
 
-// TestAStampedWriteKeepsTheModeOfTheFile proves that a private Task file stays private after orka changes it.
-func TestAStampedWriteKeepsTheModeOfTheFile(t *testing.T) {
+// TestAStampedWriteGivesTheFileTheModeThatTheCallerAsksFor proves that the mode of the old file does not stay.
+func TestAStampedWriteGivesTheFileTheModeThatTheCallerAsksFor(t *testing.T) {
 	project := t.TempDir()
-	writeFile(t, project, "a.md", "old", 0o600)
+	writeFile(t, project, "a.md", "old", 0o400)
 	_, stamp, err := safefile.ReadStamped(project, "a.md", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := safefile.WriteAtomic(project, "a.md", []byte("new"), 0o644, stamp); err != nil {
+	if err := safefile.WriteAtomic(project, "a.md", []byte("new"), 0o600, stamp); err != nil {
 		t.Fatal(err)
 	}
 

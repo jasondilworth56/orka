@@ -100,6 +100,24 @@ func TestAReadyTaskThatRanBeforeGoesThroughEveryStepAgain(t *testing.T) {
 	}
 }
 
+// TestThePullRequestStepStartsWhenTheStepsThatItNeedsAreDone proves that the pull request opens only after the work.
+func TestThePullRequestStepStartsWhenTheStepsThatItNeedsAreDone(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withTwoSteps()
+	loaded.Steps = append(loaded.Steps, settings.Step{Name: "pull-request", Kind: "pull-request", Worker: "script", Needs: []string{"build", "check"}})
+	markdownSource, events, _ := runningWith(t, project, loaded)
+
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+	report(t, markdownSource, build.Run.ID, run.OutcomeDone)
+	check := waitFor(t, events, event.RunStarted, anyEvent)
+	report(t, markdownSource, check.Run.ID, run.OutcomeDone)
+	pullRequest := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if build.Run.ID != "fix/build-1" || check.Run.ID != "fix/check-1" || pullRequest.Run.ID != "fix/pull-request-1" {
+		t.Fatalf("Runs = %s, %s, %s", build.Run.ID, check.Run.ID, pullRequest.Run.ID)
+	}
+}
+
 // withABranchAndAJoin gives settings where review and docs both need build, and ship needs review and docs.
 func withABranchAndAJoin() settings.Settings {
 	return settings.Settings{

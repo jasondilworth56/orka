@@ -40,6 +40,8 @@ type Input struct {
 	TaskBranch string
 	// Outcomes are the names of the Outcomes that the Run can end with, in order. The list always holds failed.
 	Outcomes []string
+	// PullRequestStep says whether the project has a pull request Step, which opens the pull request in place of this Run.
+	PullRequestStep bool
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -98,6 +100,7 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	}
 	if input.TaskBranch != "" {
 		built.WriteString(startText(input.TaskBranch, input.BaseBranch))
+		built.WriteString(pullRequestText(input))
 	}
 	built.WriteString(endingText(input.Orka, input.Outcomes))
 	if input.Person {
@@ -108,13 +111,21 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	return built.String(), nil
 }
 
-// startText tells the agent that it works in a Worktree of the Task Branch. How to commit, push and open a pull request
-// is left to the person's own rules and the repository's rules, which the agent's Harness loads.
+// startText tells the agent that it works in a Worktree of the Task Branch. How to commit and push is left to the
+// person's own rules and the repository's rules, which the agent's Harness loads.
 func startText(taskBranch, base string) string {
 	return "\n## Where to start\n\nYou work in a Worktree of the Task Branch " + taskBranch + ". It starts from the Base Branch, " + base + ".\n" +
 		"Commit your work on the Task Branch. Do not change to another branch, and do not make a branch for this Task.\n" +
-		"Commit all of your changes before you report. orka removes the Worktree when the Run ends.\n" +
-		"Follow your own rules and the repository's rules for commits, pushes and pull requests.\n"
+		"Commit all of your changes before you report. orka removes the Worktree when the Run ends.\n"
+}
+
+// pullRequestText leaves pull requests to the agent's rules, unless a pull request Step of the project opens them.
+func pullRequestText(input Input) string {
+	if !input.PullRequestStep || input.Kind == PullRequest {
+		return "Follow your own rules and the repository's rules for commits, pushes and pull requests.\n"
+	}
+	return "Follow your own rules and the repository's rules for commits and pushes.\n" +
+		"Do not open a pull request. The pull request Step of this Task opens it.\n"
 }
 
 // endingText tells the agent how to end its Run with orka report, and which Outcomes it can use. A project explains

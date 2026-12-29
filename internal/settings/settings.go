@@ -92,7 +92,7 @@ func (worker Worker) HasPerson() bool {
 type Step struct {
 	Name string `yaml:"name"`
 	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one,
-	// except triage, which any Step can have.
+	// except triage and pull-request, which any Step can have.
 	Kind   string `yaml:"kind"`
 	Worker string `yaml:"worker"`
 	// Needs names the Steps that must be Done before this Step starts.
@@ -165,6 +165,21 @@ func (loaded Settings) StepWorker(stepName string) (Worker, bool) {
 		}
 	}
 	return Worker{}, false
+}
+
+// StepKind gives the Step Kind of the named Step, from the settings and not from a Run Record, which an agent can edit.
+func (loaded Settings) StepKind(stepName string) string {
+	for _, step := range loaded.Steps {
+		if step.Name == stepName {
+			return step.Kind
+		}
+	}
+	return ""
+}
+
+// HasStepKind reports whether a Step of the project has the Step Kind.
+func (loaded Settings) HasStepKind(kind string) bool {
+	return slices.ContainsFunc(loaded.Steps, func(step Step) bool { return step.Kind == kind })
 }
 
 // StepOutcomes gives the Outcomes that a Run of the named Step can end with, in order, with failed at the end.
@@ -429,12 +444,12 @@ func checkWorkers(workers map[string]Worker) []error {
 	return problems
 }
 
-// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage.
-// A human or a program can triage (ADR 0003), so triage is not only for agents.
+// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage or
+// pull request. A human or a program can triage (ADR 0003) or reach the code host (ADR 0042).
 func checkStepKind(index int, step Step, worker Worker) []error {
 	kinds := strings.Join(prompt.Kinds, ", ")
 	switch {
-	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage:
+	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest:
 		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
 	case worker.Kind != "agent":
 		return nil

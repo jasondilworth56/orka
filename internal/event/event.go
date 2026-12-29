@@ -30,6 +30,11 @@ const (
 	// The next agent Run of its Task cannot start until a person deals with it.
 	WorktreeKept Kind = "worktree kept"
 
+	// Routing says at start-up whether Routing is on, in its Message.
+	Routing Kind = "routing"
+	// SecretsInGit warns at start-up that git can see secrets.yaml.
+	SecretsInGit Kind = "secrets in git"
+
 	QuestionAsked    Kind = "question asked"
 	QuestionAnswered Kind = "question answered"
 )

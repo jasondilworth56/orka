@@ -1,7 +1,8 @@
-You do the pull request Step of a Task that orka gave you. Open a pull request for the work on the branch of the Task.
+You do the pull request Step of a Task that orka gave you. Open a pull request for the work on the Task Branch.
 
-- Find the branch of the Task and read its commits.
-- If the branch already has an open pull request, give its link in your report and do not open a second one.
+- Read the commits of the Task Branch that are not on the Base Branch.
+- Push the Task Branch to the code host.
+- If the Task Branch already has an open pull request, do not open a second one. Report the one that it has.
 - Write a title and a description that say what changed and why. Link the Task.
 - Follow the pull request rules of the repository, such as a template, if it has them.
-- Give the link of the pull request in your report.
+- Give the address of the pull request with --link when you report done. orka refuses a done report with no link.

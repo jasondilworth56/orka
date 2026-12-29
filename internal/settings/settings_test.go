@@ -481,6 +481,20 @@ func TestAHumanTriageStepLoads(t *testing.T) {
 	}
 }
 
+// TestAHumanPullRequestStepLoads proves that a person can open the pull request, as ADR 0042 lets any Worker reach the code host.
+func TestAHumanPullRequestStepLoads(t *testing.T) {
+	text := withTriage + "  - name: pull-request\n    kind: pull-request\n    worker: human\n    needs: [build]\n"
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.HasStepKind("pull-request") {
+		t.Fatalf("Steps = %+v", loaded.Steps)
+	}
+}
+
 // TestASecondStepWithNoNeedsNextToATriageStepIsRefused proves that no Step can start before triage.
 func TestASecondStepWithNoNeedsNextToATriageStepIsRefused(t *testing.T) {
 	message := loadError(t, projectWithSettings(t, strings.Replace(withTriage, "    needs: [triage]\n", "", 1)))
