@@ -161,6 +161,19 @@ func writeSecrets(t *testing.T, home, content string, perm os.FileMode) {
 	}
 }
 
+// TestTheSignInSetsAnExistingSecretsYamlToMode0600 proves that a secrets.yaml at mode 0400 does not stay at that mode.
+func TestTheSignInSetsAnExistingSecretsYamlToMode0600(t *testing.T) {
+	server, home := withFakeOpenRouter(t)
+	writeSecrets(t, home, "version: 1\n", 0o400)
+
+	stdout, stderr, code := signIn(t, server)
+
+	info, err := os.Stat(filepath.Join(home, "secrets.yaml"))
+	if code != 0 || err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("sign-in = %q, %q, %d; secrets.yaml = %v, %v", stdout, stderr, code, info, err)
+	}
+}
+
 // TestOrkaRefusesASecretsYamlThatOthersCanRead proves that orka does not use a key that other users could copy.
 func TestOrkaRefusesASecretsYamlThatOthersCanRead(t *testing.T) {
 	_, home := withFakeOpenRouter(t)

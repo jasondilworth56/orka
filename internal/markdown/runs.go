@@ -46,7 +46,7 @@ func (markdownSource *Source) SetTaskState(current task.Task, state task.State, 
 	if err != nil {
 		return fmt.Errorf("%s: %w", relativePath, err)
 	}
-	if err := safefile.WriteAtomic(markdownSource.projectFolder, relativePath, changed, 0, stamp); err != nil {
+	if err := safefile.WriteAtomic(markdownSource.projectFolder, relativePath, changed, stamp.Perm(), stamp); err != nil {
 		return fmt.Errorf("%s: %w", relativePath, err)
 	}
 	return nil

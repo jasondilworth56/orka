@@ -110,12 +110,11 @@ func ReadStamped(projectFolder, relativePath string, limit int64) ([]byte, Stamp
 }
 
 // WriteAtomic writes content to relativePath in one step, so a reader sees the old file or the new one, never a part.
-// With an empty Stamp it writes at mode perm. With a Stamp from ReadStamped it keeps the file's mode,
-// and returns ErrChanged if the file is not the same file, or its size or time changed.
+// The file gets mode perm. With a Stamp from ReadStamped, it returns ErrChanged if the file
+// is not the same file, or its size or time changed.
 func WriteAtomic(projectFolder, relativePath string, content []byte, perm fs.FileMode, before Stamp) error {
 	check := func(*os.Root) error { return nil }
 	if before.info != nil {
-		perm = before.info.Mode().Perm()
 		check = func(root *os.Root) error {
 			now, err := root.Lstat(relativePath)
 			if err != nil || !now.Mode().IsRegular() || !os.SameFile(before.info, now) ||
