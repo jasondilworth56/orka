@@ -167,27 +167,30 @@ func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, no
 	}
 }
 
-// skipStep writes the Done Run with the Outcome skipped, and moves a Ready Task to In Progress. The Run Record fixes the
+// skipStep moves a Ready Task to In Progress, then writes the Done Run with the Outcome skipped. The Run Record fixes the
 // decision, so a label that a person adds later does not start the Step. It gives a Run with no ID if it could not write.
+// The Task moves first: a skipped Run Record on a Ready Task does not count, and the next change to the Task would skip
+// the first Step again.
 func (loop *looper) skipStep(ready task.Task, step settings.Step, now time.Time) (run.Run, []event.Event) {
+	var changes []event.Event
+	if ready.State != task.InProgress {
+		if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
+			loop.rememberStartFailed(ready)
+			return run.Run{}, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
+		}
+		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
+		ready.State = task.InProgress
+	}
 	skipped, err := loop.taskSource.CreateRun(run.Run{
 		TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: run.Done, Outcome: run.OutcomeSkipped,
 		Summary: "Skipped: the Task has no label " + *step.OnlyWithLabel + ".", Started: time.Now(), Ended: time.Now(),
 	})
 	if err != nil {
 		loop.rememberStartFailed(ready)
-		return run.Run{}, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
-	}
-	loop.memory.runs[skipped.ID] = skipped
-	changes := []event.Event{{Time: now, Kind: event.StepSkipped, Run: skipped}}
-	if ready.State == task.InProgress {
-		return skipped, changes
-	}
-	if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
-		loop.rememberStartFailed(ready)
 		return run.Run{}, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
 	}
-	return skipped, append(changes, loop.taskMoved(ready, task.InProgress, "", now))
+	loop.memory.runs[skipped.ID] = skipped
+	return skipped, append(changes, event.Event{Time: now, Kind: event.StepSkipped, Run: skipped})
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,

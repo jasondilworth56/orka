@@ -1,6 +1,7 @@
 package loop_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -170,5 +171,25 @@ func TestAStepWhoseSkipDoesNotCountGetsNoRealRun(t *testing.T) {
 		if received.Kind == event.RunStarted && received.Run.Step == "review" {
 			t.Fatalf("the Step that the Task skips started: %+v", received.Run)
 		}
+	}
+}
+
+// TestASkipWritesNoRunRecordWhenTheTaskCannotMoveToInProgress proves that a Ready Task keeps no skipped Run that does not count.
+func TestASkipWritesNoRunRecordWhenTheTaskCannotMoveToInProgress(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	tasksFolder, runsFolder := filepath.Join(project, ".tasks"), filepath.Join(project, ".tasks", ".runs")
+	if err := os.MkdirAll(runsFolder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tasksFolder, 0o500); err != nil { //nolint:gosec // The Task file cannot be written, but the folder stays readable.
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tasksFolder, 0o750) }) //nolint:gosec // t.TempDir must remove the folder.
+	_, events, _ := runningWith(t, project, withALabelledStep())
+
+	waitFor(t, events, event.SourceNotWritten, anyEvent)
+
+	if _, err := os.Stat(filepath.Join(runsFolder, "fix", "triage-1.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a skipped Run Record exists for a Task that stayed Ready: %v", err)
 	}
 }
