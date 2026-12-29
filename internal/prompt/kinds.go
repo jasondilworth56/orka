@@ -9,6 +9,9 @@ var Kinds = []string{"triage", "design", "build", "review", "docs", "pull-reques
 // Triage is the Step Kind of the Step that each new Task starts with, if the project has one.
 const Triage = "triage"
 
+// PullRequest is the Step Kind of the Step that opens the pull request of a Task.
+const PullRequest = "pull-request"
+
 // IsKind reports whether kind is a Step Kind that orka knows.
 func IsKind(kind string) bool {
 	return slices.Contains(Kinds, kind)

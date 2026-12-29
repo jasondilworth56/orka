@@ -258,6 +258,51 @@ func TestATriageRunCanReportSplit(t *testing.T) {
 	}
 }
 
+// withPullRequestStep gives valid settings with a build Step and a pull request Step that needs it.
+func withPullRequestStep() string {
+	return settingsWithCommand("sleep 60", "") + "  - name: pull-request\n    kind: pull-request\n    worker: script\n    needs: [build]\n"
+}
+
+// TestADonePullRequestRunWithNoLinkIsRefused proves that the Run Record of a done pull request Step always links the pull request.
+func TestADonePullRequestRunWithNoLinkIsRefused(t *testing.T) {
+	folder := project(t, withPullRequestStep(), map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "pull-request-1.md", runningRecord)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/pull-request-1"}, "--outcome", "done")
+
+	if code != 1 || stderr != "orka: the Step pull-request opens a pull request: give its address with --link\n" {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+	if record := readFile(t, folder, ".tasks/.runs/fix/pull-request-1.md"); record != runningRecord {
+		t.Fatalf("the Run Record changed: %q", record)
+	}
+}
+
+// TestTheRunRecordOfAPullRequestRunLinksThePullRequest proves that the link of the report reaches the Run Record.
+func TestTheRunRecordOfAPullRequestRunLinksThePullRequest(t *testing.T) {
+	folder := project(t, withPullRequestStep(), map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "pull-request-1.md", runningRecord)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/pull-request-1"}, "--outcome", "done", "--link", "https://example.com/pull/7")
+
+	if code != 0 {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/pull-request-1.md"), "links:\n  - https://example.com/pull/7\n")
+}
+
+// TestAFailedPullRequestRunNeedsNoLink proves that a Worker that could not open the pull request can still report.
+func TestAFailedPullRequestRunNeedsNoLink(t *testing.T) {
+	folder := project(t, withPullRequestStep(), map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "pull-request-1.md", runningRecord)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/pull-request-1"}, "--outcome", "failed")
+
+	if code != 0 {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+}
+
 // TestABadReportNamesEveryProblem proves that orka report checks its input before it writes.
 func TestABadReportNamesEveryProblem(t *testing.T) {
 	folder := project(t, validSettings, map[string]string{"fix.md": "---\n---\n"})

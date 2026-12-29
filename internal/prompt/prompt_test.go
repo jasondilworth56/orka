@@ -149,3 +149,33 @@ func TestThePromptGivesTheTaskBranchAndLeavesStyleToTheRules(t *testing.T) {
 		t.Fatalf("the prompt says how to commit: %q", built)
 	}
 }
+
+// TestAnAgentIsToldNotToOpenAPullRequestWhenAPullRequestStepOpensIt proves that only the pull request Step opens it.
+func TestAnAgentIsToldNotToOpenAPullRequestWhenAPullRequestStepOpensIt(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login",
+		PullRequestStep: true})
+
+	testproject.AssertContains(t, built, "Do not open a pull request. The pull request Step of this Task opens it.")
+	if strings.Contains(built, "rules for commits, pushes and pull requests") {
+		t.Fatalf("the prompt leaves pull requests to the rules: %q", built)
+	}
+}
+
+// TestThePullRequestAgentIsToldToFollowThePullRequestRules proves that the pull request Step is not told to leave its own work.
+func TestThePullRequestAgentIsToldToFollowThePullRequestRules(t *testing.T) {
+	prompts, problems := prompt.Load(t.TempDir(), []string{"pull-request"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+
+	built, err := prompts.Build(prompt.Input{Kind: "pull-request", Task: fixLogin, Orka: "orka", BaseBranch: "main", TaskBranch: "orka/7-fix-login",
+		PullRequestStep: true})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	testproject.AssertContains(t, built, "You do the pull request Step", "Follow your own rules and the repository's rules for commits, pushes and pull requests.")
+	if strings.Contains(built, "Do not open a pull request.") {
+		t.Fatalf("the pull request agent is told not to open one: %q", built)
+	}
+}
