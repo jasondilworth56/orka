@@ -184,3 +184,17 @@ A Run with a stop Outcome such as `changes-needed` is a Done Run with a good rep
 
 - **A.** A `runbranch` integration test with two Run Branches from one tip. Task 35 adds the loop test when it lets two agent Runs of one Task be open. *Recommended*: Task 35 already owns the parallel loop.
 - **B.** Lift the limit of one agent Run for each Task in this Task, and take that part out of Task 35.
+
+## What the build did
+
+Nobody answered the questions before the build Run. The build took each recommended option: 1A, 2A, 3A and 4A. A person can change each one in review.
+
+The build differs from the design in these points:
+
+- `endTab` does not join. A new pass step, `finishRunBranches`, deals with each Run Branch of an ended Run that has no tab. It also does the join after a restart, so one path does both.
+- For a Run that does not join, `finishRunBranches` removes the Worktree and keeps the Run Branch.
+- `Join` refuses when any worktree has the Task Branch checked out, also one in `.orka/worktrees`. A Worktree from before this change can still have the Task Branch checked out.
+- `Join` refuses when the Worktree does not have the Run Branch checked out.
+- orka pushes the Task Branch after each join that finishes, also when the Task Branch did not move. A push that failed before then goes again.
+- A Worktree that orka cannot remove after a join gives a `WorktreeKept` Event, and blocks the Task. A failed push gives a `TaskBranchNotPushed` Event, and does not block the Task.
+- The default build and docs prompts no longer tell the agent to push and open a pull request. The pull request Step does that.
