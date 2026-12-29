@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -111,32 +112,45 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer func() { _ = held.Release() }()
 
 	ctx, kill, press := stopSignals()
+	drain, startDrain := drainSignal()
 
 	events := make(chan event.Event)
 	shown := make(chan struct{})
 	go func() {
-		show(events, press, tui.People{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
+		show(events, press, startDrain, tui.People{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
 		close(shown)
 	}()
 	for _, userEvent := range userRouting.events {
 		events <- userEvent
 	}
-	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base,
+	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Drain: drain, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base,
 		Chooser: userRouting.chooser, CacheFolder: userRouting.cacheFolder}
-	loop.Run(ctx, taskSource, config, events)
+	drained := loop.Run(ctx, taskSource, config, events)
 	<-shown
+	// The board has left the terminal's alternate screen, so this line stays on screen after orka exits.
+	if drained {
+		_, _ = fmt.Fprintln(stdout, "orka has drained: no agent or program Run is open. It is safe to start the new version of orka.")
+	}
 	return 0
+}
+
+// drainSignal returns a channel that closes when the person starts a drain, and the function that starts it.
+// Starting a drain again does nothing.
+func drainSignal() (<-chan struct{}, func()) {
+	drain := make(chan struct{})
+	var once sync.Once
+	return drain, func() { once.Do(func() { close(drain) }) }
 }
 
 // show draws the board on a terminal, and prints plain lines when plain is set or stdout is not a terminal.
 // If the board fails, orka stops and prints the rest of the Events as plain lines.
-func show(events <-chan event.Event, press func(), people tui.People, stdout, stderr io.Writer, plain bool) {
+func show(events <-chan event.Event, press, startDrain func(), people tui.People, stdout, stderr io.Writer, plain bool) {
 	file, isFile := stdout.(*os.File)
 	if plain || !isFile || !term.IsTerminal(file.Fd()) {
 		printer.Print(stdout, events)
 		return
 	}
-	if err := tui.Run(events, press, people, stdout); err != nil {
+	if err := tui.Run(events, press, startDrain, people, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "orka: the board failed, so orka stops: "+safetext.Escape(err.Error()))
 		press()
 		printer.Print(stdout, events)

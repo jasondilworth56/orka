@@ -126,6 +126,10 @@ _Avoid_: config folder, dot folder
 The settings of the person who runs orka, for all of their projects, such as the Routing setup.
 _Avoid_: global config, app settings
 
+**Drain**:
+A state that a person starts on the board, so that orka can be replaced. orka starts no new Run, and it exits when its agent and program Runs end. Human Runs stay open, because they go on without orka.
+_Avoid_: shutdown, quit, stop
+
 **Event**:
 A report from the loop that something changed, such as "Run started" or "Task done". The screen, and later a Rex block or the attention layer, show Events. They never ask the loop directly.
 _Avoid_: message, notification, update
