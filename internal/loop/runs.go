@@ -55,6 +55,9 @@ func (loop *looper) settle(settled task.Task, runs []run.Run, now time.Time) []e
 	progress := readFlow(loop.config.Settings, runs)
 	state, reason := task.NotDone, progress.notDoneReason(loop.config.Settings.Steps)
 	if reason == "" {
+		if progress.atMaximum {
+			return nil
+		}
 		if len(progress.startable(loop.config.Settings.Steps)) > 0 {
 			return nil
 		}

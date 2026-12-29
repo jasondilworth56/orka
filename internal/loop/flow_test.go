@@ -498,3 +498,102 @@ func TestAStepStartsOnceWhenTheStepThatItNeedsEndsDuringAPass(t *testing.T) {
 		}
 	}
 }
+
+// withABackToRuleAtMaximum gives withABackToRule with the back to rule allowing max rounds, and an unblock Step.
+func withABackToRuleAtMaximum(max int) settings.Settings {
+	loaded := withABackToRule()
+	loaded.Steps[1].Outcomes[1].Max = max
+	loaded.Steps = append(loaded.Steps, settings.Step{Name: "unblock", Kind: "unblock", Worker: "script"})
+	return loaded
+}
+
+// secondChangesNeeded runs two rounds of build, review and docs, and ends each round's review with changes needed.
+// The review Run starts before the docs Run in each pass, so the helper waits for them in that order.
+func secondChangesNeeded(t *testing.T, markdownSource *markdown.Source, events <-chan event.Event) {
+	t.Helper()
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	reviewOne := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/docs-1")).Run.ID, run.OutcomeDone)
+	report(t, markdownSource, reviewOne.Run.ID, "changes-needed")
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-2")).Run.ID, run.OutcomeDone)
+	reviewTwo := waitFor(t, events, event.RunStarted, runIs("fix/review-2"))
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/docs-2")).Run.ID, run.OutcomeDone)
+	report(t, markdownSource, reviewTwo.Run.ID, "changes-needed")
+}
+
+// TestABackToRuleStartsItsTargetAgainWhileItIsUnderItsMaximum proves that a send within the maximum still starts the target.
+func TestABackToRuleStartsItsTargetAgainWhileItIsUnderItsMaximum(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(2))
+
+	secondChangesNeeded(t, markdownSource, events)
+
+	waitFor(t, events, event.RunStarted, runIs("fix/build-3"))
+}
+
+// TestTheLoopStartsNoBuildRunPastItsMaximum proves that a back to rule at its maximum starts no Run of its target.
+func TestTheLoopStartsNoBuildRunPastItsMaximum(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(1))
+
+	secondChangesNeeded(t, markdownSource, events)
+
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted && received.Run.Step == "build" {
+			t.Fatalf("a build Run started past the maximum: %s", received.Run.ID)
+		}
+	}
+}
+
+// TestAtItsMaximumTheUnblockStepStarts proves that the loop at its maximum starts an unblock Run.
+func TestAtItsMaximumTheUnblockStepStarts(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(1))
+
+	secondChangesNeeded(t, markdownSource, events)
+
+	waitFor(t, events, event.RunStarted, runIs("fix/unblock-1"))
+}
+
+// TestTheTaskStaysInProgressAfterTheUnblockRunEnds proves that an unblock Run does not finish a Task that is at its maximum.
+func TestTheTaskStaysInProgressAfterTheUnblockRunEnds(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(1))
+	secondChangesNeeded(t, markdownSource, events)
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/unblock-1")).Run.ID, run.OutcomeDone)
+
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.TaskChanged && received.Task.State != task.InProgress {
+			t.Fatalf("the Task moved while it waits for an unblock Run: %+v", received.Task)
+		}
+	}
+}
+
+// TestTheUnblockStepDoesNotStartWhileTheLoopIsUnderItsMaximum proves that only a loop at its maximum starts an unblock Run.
+func TestTheUnblockStepDoesNotStartWhileTheLoopIsUnderItsMaximum(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(2))
+
+	secondChangesNeeded(t, markdownSource, events)
+
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted && received.Run.Step == "unblock" {
+			t.Fatalf("an unblock Run started under the maximum: %s", received.Run.ID)
+		}
+	}
+}
+
+// TestAtItsMaximumAHumanUnblockRunWaitsForAPerson proves that the Task waits on an unblock Run that a person does.
+func TestAtItsMaximumAHumanUnblockRunWaitsForAPerson(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withABackToRuleAtMaximum(1)
+	loaded.Workers["human"] = settings.Worker{Kind: "human"}
+	loaded.Steps[len(loaded.Steps)-1].Worker = "human"
+	markdownSource, events, _ := runningWith(t, project, loaded)
+
+	secondChangesNeeded(t, markdownSource, events)
+
+	if unblock := waitFor(t, events, event.RunStarted, runIs("fix/unblock-1")); unblock.Run.State != run.Waiting {
+		t.Fatalf("the unblock Run is %s, want waiting", unblock.Run.State)
+	}
+}

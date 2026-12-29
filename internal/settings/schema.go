@@ -124,8 +124,9 @@ func outcomesSchema(stepNames []string) map[string]any {
 				"propertyNames": map[string]any{"pattern": name},
 				"additionalProperties": map[string]any{"oneOf": []any{
 					map[string]any{"type": "string", "enum": rules},
-					object("Send the Task back to an earlier Step.", []string{backToKey}, map[string]any{
+					object("Send the Task back to an earlier Step, at most max times.", []string{backToKey}, map[string]any{
 						backToKey: nameFrom("The name of a Step that this Step needs.", stepNames),
+						maxKey:    whole("How many times the rule sends the Task back. The default is "+strconv.Itoa(DefaultBackToMax)+".", 1),
 					}),
 				}},
 			},
@@ -175,6 +176,11 @@ func pattern(description, expression string) map[string]any {
 // text gives the schema of any string.
 func text(description string) map[string]any {
 	return map[string]any{"description": description, "type": "string"}
+}
+
+// whole gives the schema of a whole number that is at least minimum.
+func whole(description string, minimum int) map[string]any {
+	return map[string]any{"description": description, "type": "integer", "minimum": minimum}
 }
 
 // boolean gives the schema of true or false.

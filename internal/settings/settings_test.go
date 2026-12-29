@@ -838,3 +838,43 @@ func TestThePlainRuleBackIsRefused(t *testing.T) {
 
 	testproject.AssertContains(t, message, `steps[2].outcomes[1]: unknown rule "back"`)
 }
+
+// TestABackToRuleWithAMaximumReadsTheMaximum proves that the max key sets how many times the rule sends the Task back.
+func TestABackToRuleWithAMaximumReadsTheMaximum(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build, max: 3}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if maximum := loaded.BackToMaximum("review", "changes-needed"); maximum != 3 {
+		t.Fatalf("maximum = %d", maximum)
+	}
+}
+
+// TestABackToRuleWithNoMaximumUsesTheDefault proves that a back to rule without max sends the Task back the default number of times.
+func TestABackToRuleWithNoMaximumUsesTheDefault(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if maximum := loaded.BackToMaximum("review", "changes-needed"); maximum != settings.DefaultBackToMax {
+		t.Fatalf("maximum = %d, want %d", maximum, settings.DefaultBackToMax)
+	}
+}
+
+// TestABackToMaximumBelowOneIsRefused proves that a back to rule cannot allow zero rounds.
+func TestABackToMaximumBelowOneIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build, max: 0}\n")))
+
+	testproject.AssertContains(t, message, "max is a whole number of 1 or more")
+}
+
+// TestTheUnblockStepIsNotTheFirstStepEvenWithNoNeeds proves that a new Task starts with a Step that orka does not start at a maximum.
+func TestTheUnblockStepIsNotTheFirstStepEvenWithNoNeeds(t *testing.T) {
+	loaded := settings.Settings{Steps: []settings.Step{{Name: "unblock", Kind: "unblock"}, {Name: "build", Kind: "build"}}}
+
+	if first, found := loaded.FirstStep(); !found || first.Name != "build" {
+		t.Fatalf("first = %+v, found = %v", first, found)
+	}
+}

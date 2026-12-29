@@ -15,6 +15,9 @@ const Rebase = "rebase"
 // PullRequest is the Step Kind of the Step that opens the pull request of a Task.
 const PullRequest = "pull-request"
 
+// Unblock is the Step Kind of the Step that orka starts when a "back to" rule reaches its maximum.
+const Unblock = "unblock"
+
 // IsKind reports whether kind is a Step Kind that orka knows.
 func IsKind(kind string) bool {
 	return slices.Contains(Kinds, kind)
