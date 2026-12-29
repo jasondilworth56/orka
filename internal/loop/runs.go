@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/harness"
+	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/runbranch"
@@ -173,28 +176,57 @@ func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time)
 	if loop.config.Settings.HumanStep(step.Name) {
 		state = run.Waiting
 	}
-	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: state, Started: now})
+	model, changes := loop.chooseModel(ready, step, now)
+	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, State: state, Started: now})
 	if err != nil {
 		loop.rememberStartFailed(ready)
-		return false, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
+		return false, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
 	}
 	handle, err := loop.startWorker(ready, created, step)
 	if err != nil {
 		loop.rememberStartFailed(ready)
 		worker.RemovePrompt(loop.config.ProjectFolder, created.ID)
-		return false, loop.failOrRemember(created.ID, "orka could not start the Run: "+err.Error(), now)
+		return false, append(changes, loop.failOrRemember(created.ID, "orka could not start the Run: "+err.Error(), now)...)
 	}
 	if handle != nil {
 		loop.processes[created.ID] = handle
 	}
 	loop.memory.runs[created.ID] = created
 
-	var changes []event.Event
 	if ready.State != task.InProgress {
 		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
 	}
 	changes = append(changes, event.Event{Time: now, Kind: event.RunStarted, Run: created})
 	return true, append(changes, loop.saveHandles(now)...)
+}
+
+// chooseModel asks the Model Chooser for the model of an agent Run, when Routing is on.
+// If it cannot choose, the Run starts with the Harness's default model, and an Event says why.
+func (loop *looper) chooseModel(ready task.Task, step settings.Step, now time.Time) (string, []event.Event) {
+	stepWorker := loop.config.Settings.Workers[step.Worker]
+	if loop.config.Chooser == nil || stepWorker.Kind != "agent" {
+		return "", nil
+	}
+	model, err := loop.askChooser(ready, step, stepWorker.Harness, now)
+	if err != nil {
+		return "", []event.Event{{Time: now, Kind: event.ModelNotChosen, Ref: ready.ID, Message: err.Error() + ": the Harness uses its default model"}}
+	}
+	return model, nil
+}
+
+// askChooser gives the Model Chooser the Task, the Step and the cached models of the Harness, and gives its pick.
+func (loop *looper) askChooser(ready task.Task, step settings.Step, harnessName string, now time.Time) (string, error) {
+	models, err := harness.Models(loop.config.CacheFolder, harnessName, now)
+	if err != nil {
+		return "", err
+	}
+	body, err := loop.taskSource.TaskBody(ready.ID)
+	if err != nil {
+		return "", err
+	}
+	return loop.config.Chooser.Choose(context.Background(), modelchooser.Input{
+		TaskTitle: ready.Title, TaskBody: body, Step: step.Name, StepKind: step.Kind, Models: models,
+	})
 }
 
 // saveHandles writes the process group of each process that this copy started to the local PID file.
@@ -261,7 +293,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		_ = runbranch.Delete(project, created.ID, taskBranch)
 		return nil, err
 	}
-	agent := worker.Agent{ProjectFolder: project, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka}
+	agent := worker.Agent{ProjectFolder: project, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka, Model: created.Model}
 	tab, err := agent.Start(created.ID, text, loop.exits)
 	if err != nil {
 		_ = worktree.Remove(project, created.ID)

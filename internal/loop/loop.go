@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
@@ -37,6 +38,10 @@ type Config struct {
 	Orka   string
 	// BaseBranch is the Base Branch, which each agent Run starts from.
 	BaseBranch string
+	// Chooser is the Model Chooser. It is nil when Routing is off, and then each Harness uses its default model.
+	Chooser *modelchooser.Chooser
+	// CacheFolder holds the cached lists of the models of each Harness.
+	CacheFolder string
 }
 
 // looper holds what one call of Run keeps while it runs.
