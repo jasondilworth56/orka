@@ -3,8 +3,10 @@ package taskbranch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/worktree"
 )
 
 const (
@@ -26,6 +29,9 @@ const (
 var pushLimit = time.Minute
 
 var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// ErrConflict is the error of a Rebase that stopped on a conflict. The Task Branch is as it was before the Rebase.
+var ErrConflict = errors.New("the Task Branch conflicts with the Base Branch")
 
 // Name gives the Task Branch name of a Task that has no branch yet.
 func Name(owner task.Task) string {
@@ -59,12 +65,85 @@ func Ensure(projectFolder, base string, owner task.Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	start := originRefs + base
-	if _, err := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", start+"^{commit}"); err != nil {
-		start = localRefs + base
-	}
-	_, err = gittrack.Run(projectFolder, "branch", "--no-track", name, start)
+	_, err = gittrack.Run(projectFolder, "branch", "--no-track", name, BaseRef(projectFolder, base))
 	return name, err
+}
+
+// BaseRef gives the full ref of the latest Base Branch: the one on origin if git knows it, or else the local one.
+func BaseRef(projectFolder, base string) string {
+	if _, err := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+base+"^{commit}"); err == nil {
+		return originRefs + base
+	}
+	return localRefs + base
+}
+
+// Rebase rebases the local Task Branch of a Task on the latest Base Branch, and gives its name and whether it moved.
+// A Task with no local Task Branch has nothing to rebase, so Rebase gives "". On a conflict, the Task Branch stays as it
+// was and the error is ErrConflict.
+func Rebase(projectFolder, base string, owner task.Task) (string, bool, error) {
+	ref, err := find(projectFolder, owner.ID)
+	name, isLocal := strings.CutPrefix(ref, localRefs)
+	if err != nil || !isLocal {
+		return "", false, err
+	}
+	onto := BaseRef(projectFolder, base)
+	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", onto, ref); err == nil {
+		return name, false, nil
+	}
+	if err := checkRebasable(projectFolder, name); err != nil {
+		return name, false, err
+	}
+	before, err := gittrack.Run(projectFolder, "rev-parse", "--verify", ref)
+	if err != nil {
+		return name, false, err
+	}
+	after, err := rebaseApart(projectFolder, before, onto)
+	if err != nil {
+		return name, false, err
+	}
+	// git moves the branch only if it is still at before, so a commit that a person made during the rebase is not lost.
+	_, err = gittrack.Run(projectFolder, "update-ref", ref, after, before)
+	return name, err == nil, err
+}
+
+// checkRebasable refuses a rebase that would leave a checkout stale, or drop commits that are on origin only.
+func checkRebasable(projectFolder, name string) error {
+	checkedOut, err := worktree.CheckedOutIn(projectFolder, name)
+	if err != nil {
+		return err
+	}
+	if checkedOut != "" {
+		return fmt.Errorf("%s has the Task Branch %s checked out: check out another branch there, so orka can rebase it", checkedOut, name)
+	}
+	if _, err := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+name); err != nil {
+		return nil
+	}
+	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", originRefs+name, localRefs+name); err != nil {
+		return fmt.Errorf("origin/%s has commits that the local Task Branch does not have: pull them, so orka can rebase it", name)
+	}
+	return nil
+}
+
+// rebaseApart rebases the commit onto the Base Branch in a temporary worktree, so no checkout of a person changes,
+// and gives the new commit. If the rebase stops on a conflict, it gives ErrConflict.
+func rebaseApart(projectFolder, commit, onto string) (string, error) {
+	parent, err := os.MkdirTemp("", "orka-rebase-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(parent)
+	folder := filepath.Join(parent, "worktree")
+	if _, err := gittrack.Run(projectFolder, "worktree", "add", "--detach", "--", folder, commit); err != nil {
+		return "", err
+	}
+	defer gittrack.Run(projectFolder, "worktree", "remove", "--force", "--", folder) //nolint:errcheck // The folder goes anyway, and the next worktree prune drops what is left.
+	if _, err := gittrack.Run(folder, "rebase", "--no-autostash", onto); err != nil {
+		if _, abortErr := gittrack.Run(folder, "rebase", "--abort"); abortErr != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	return gittrack.Run(folder, "rev-parse", "--verify", "HEAD")
 }
 
 // find gives the full ref of the branch that already belongs to a Task, local before origin, or "" if there is none.
@@ -121,18 +200,32 @@ func checked(name string) (string, error) {
 // Push pushes the Task Branch to origin, if the repo has origin. The push is a fast-forward, because a join only adds commits.
 // The loop waits for the push, so the push never asks for a password and gives up after pushLimit.
 func Push(projectFolder, name string) error {
+	return push(projectFolder, name)
+}
+
+// PushRebased pushes a rebased Task Branch to origin, if the repo has origin. It replaces the Task Branch on origin only
+// if origin still has the commit that git last saw there, so it cannot drop a commit that someone else pushed.
+func PushRebased(projectFolder, name string) error {
+	// An empty commit after the colon tells git that the branch must not be on origin yet.
+	seen, _ := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+name)
+	return push(projectFolder, name, "--force-with-lease="+localRefs+name+":"+seen)
+}
+
+// push pushes the Task Branch to origin with the extra arguments, if the repo has origin.
+func push(projectFolder, name string, extra ...string) error {
 	remotes, err := gittrack.Run(projectFolder, "remote")
 	if err != nil || !slices.Contains(strings.Fields(remotes), "origin") {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pushLimit)
 	defer cancel()
-	push := gittrack.CommandContext(ctx, projectFolder, "push", "--quiet", "origin", localRefs+name+":"+localRefs+name)
+	args := append([]string{"push", "--quiet"}, extra...)
+	command := gittrack.CommandContext(ctx, projectFolder, append(args, "origin", localRefs+name+":"+localRefs+name)...)
 	// GIT_TERMINAL_PROMPT stops only the HTTPS prompt. ssh asks on /dev/tty, which is orka's own terminal.
-	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+batchSSH(projectFolder))
+	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+batchSSH(projectFolder))
 	// When git is killed, ssh can still hold the output pipe open.
-	push.WaitDelay = time.Second
-	if output, err := push.CombinedOutput(); err != nil {
+	command.WaitDelay = time.Second
+	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil

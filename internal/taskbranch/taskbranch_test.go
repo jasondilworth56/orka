@@ -1,6 +1,7 @@
 package taskbranch_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,4 +220,148 @@ func TestPushKeepsTheSSHCommandFromTheGitConfig(t *testing.T) {
 	if !strings.Contains(string(args), "-i my-key -o BatchMode=yes") {
 		t.Fatalf("ssh args = %q", args)
 	}
+}
+
+// repoWithIdentity makes a git repo with one commit on main and a git identity, so git can rebase in it.
+func repoWithIdentity(t *testing.T) string {
+	t.Helper()
+	project := repo(t)
+	testproject.Git(t, project, "config", "user.name", "orka")
+	testproject.Git(t, project, "config", "user.email", "orka@example.com")
+	testproject.Git(t, project, "config", "commit.gpgsign", "false")
+	return project
+}
+
+// commitFile checks out the branch and commits the file with the content.
+func commitFile(t *testing.T, project, branch, file, content string) {
+	t.Helper()
+	testproject.Git(t, project, "checkout", "--quiet", branch)
+	if err := os.WriteFile(filepath.Join(project, file), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "add", file)
+	testproject.Git(t, project, "commit", "--quiet", "--message", content)
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+}
+
+// TestRebasePutsTheTaskBranchOnTheLatestBaseBranch proves that a clean rebase moves the Task Branch and keeps its commits.
+func TestRebasePutsTheTaskBranchOnTheLatestBaseBranch(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	commitFile(t, project, "main", "base.txt", "base")
+
+	rebased, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+
+	if err != nil || rebased != name || !moved {
+		t.Fatalf("Rebase = %q, %v, %v", rebased, moved, err)
+	}
+	if commitOf(t, project, name+"~1") != commitOf(t, project, "main") || commitOf(t, project, name+":task.txt") == "" {
+		t.Fatalf("%s is not its commit on top of main", name)
+	}
+}
+
+// TestRebaseLeavesATaskBranchThatHasTheBaseBranchAsItIs proves that a Task Branch with nothing new under it does not move.
+func TestRebaseLeavesATaskBranchThatHasTheBaseBranchAsItIs(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	before := commitOf(t, project, name)
+
+	_, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+
+	if err != nil || moved || commitOf(t, project, name) != before {
+		t.Fatalf("Rebase moved = %v, err = %v", moved, err)
+	}
+}
+
+// TestRebaseOnAConflictGivesErrConflictAndLeavesTheTaskBranchAsItWas proves that a failed rebase changes nothing.
+func TestRebaseOnAConflictGivesErrConflictAndLeavesTheTaskBranchAsItWas(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "same.txt", "task")
+	commitFile(t, project, "main", "same.txt", "base")
+	before := commitOf(t, project, name)
+
+	_, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+
+	if !errors.Is(err, taskbranch.ErrConflict) || moved {
+		t.Fatalf("Rebase moved = %v, err = %v", moved, err)
+	}
+	if commitOf(t, project, name) != before {
+		t.Fatalf("%s moved", name)
+	}
+	if worktrees := gitList(t, project, "worktree", "list"); strings.Count(worktrees, "\n") != 0 {
+		t.Fatalf("a worktree is left: %q", worktrees)
+	}
+}
+
+// TestRebaseOfATaskWithNoTaskBranchDoesNothing proves that a new Task gets its Task Branch from Ensure, not from Rebase.
+func TestRebaseOfATaskWithNoTaskBranchDoesNothing(t *testing.T) {
+	project := repoWithIdentity(t)
+
+	name, moved, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"})
+
+	if name != "" || moved || err != nil {
+		t.Fatalf("Rebase = %q, %v, %v", name, moved, err)
+	}
+}
+
+// TestPushRebasedReplacesTheTaskBranchOnOrigin proves that a rebased Task Branch reaches origin, although it is not a fast-forward.
+func TestPushRebasedReplacesTheTaskBranchOnOrigin(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "fetch", "--quiet", "origin")
+	commitFile(t, project, "main", "base.txt", "base")
+	testproject.Git(t, project, "push", "--quiet", "origin", "main")
+	if _, _, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := taskbranch.PushRebased(project, name); err != nil {
+		t.Fatal(err)
+	}
+
+	if commitOf(t, origin, "refs/heads/"+name) != commitOf(t, project, name) {
+		t.Fatalf("origin does not have the rebased %s", name)
+	}
+}
+
+// TestPushRebasedRefusesToDropACommitThatGitHasNotSeenOnOrigin proves the lease on the Task Branch of origin.
+func TestPushRebasedRefusesToDropACommitThatGitHasNotSeenOnOrigin(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	testproject.Git(t, other, "clone", "--quiet", "--branch", name, origin, ".")
+	testproject.Git(t, other, "-c", "user.name=other", "-c", "user.email=other@example.com", "-c", "commit.gpgsign=false",
+		"commit", "--quiet", "--allow-empty", "--message", "other")
+	testproject.Git(t, other, "push", "--quiet", "origin", "HEAD:refs/heads/"+name)
+	commitFile(t, project, name, "task.txt", "task")
+
+	if err := taskbranch.PushRebased(project, name); err == nil {
+		t.Fatal("PushRebased replaced a commit that git had not seen")
+	}
+}
+
+// gitList runs git in the project and gives its output with no space at the ends.
+func gitList(t *testing.T, project string, args ...string) string {
+	t.Helper()
+	output, err := exec.Command("git", append([]string{"-C", project}, args...)...).Output() //nolint:gosec // The test gives the arguments.
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(output))
 }
