@@ -16,6 +16,7 @@ import (
 
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safefile"
+	"github.com/jasondilworth56/orka/internal/safetext"
 )
 
 // PromptsFolder holds the prompt of each agent Run. It is local, like the logs, because a prompt holds the Task text.
@@ -56,6 +57,7 @@ type Agent struct {
 // Tab is the Rex tab of one agent Run.
 type Tab struct {
 	block      string
+	window     string
 	done       chan struct{}
 	stopping   chan struct{}
 	stopOnce   sync.Once
@@ -95,6 +97,7 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 		return nil, fmt.Errorf("cannot open a Rex tab: %w", err)
 	}
 	var opened struct {
+		WindowID string   `json:"window_id"`
 		BlockIDs []string `json:"block_ids"`
 	}
 	if err := json.Unmarshal(output, &opened); err != nil || len(opened.BlockIDs) == 0 {
@@ -103,7 +106,7 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 	}
 
 	waitContext, cancel := context.WithCancel(context.Background())
-	tab := &Tab{block: opened.BlockIDs[0], done: make(chan struct{}), stopping: make(chan struct{}), cancelWait: cancel}
+	tab := &Tab{block: opened.BlockIDs[0], window: opened.WindowID, done: make(chan struct{}), stopping: make(chan struct{}), cancelWait: cancel}
 	go func() {
 		err := waitForTab(waitContext, tab.block)
 		close(tab.done)
@@ -124,6 +127,18 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 // Block gives the Rex block ID of the tab.
 func (tab *Tab) Block() string {
 	return tab.block
+}
+
+// NameAfterRun gives the window of the tab a name that a person can read, such as "build for Task 26 (Run 1)".
+// The name leaves out the Task title, which is too long for a tab. The label of the block, which FindTabs reads, does not change.
+func (tab *Tab) NameAfterRun(runID string) error {
+	taskID, step, number, err := run.ParseID(runID)
+	if err != nil {
+		return err
+	}
+	name := safetext.Escape(fmt.Sprintf("%s for Task %s (Run %d)", step, taskID, number))
+	_, err = rex("window", "rename", tab.window, name)
+	return err
 }
 
 // Stop closes the tab, which ends Claude Code, and waits until orka no longer watches it.

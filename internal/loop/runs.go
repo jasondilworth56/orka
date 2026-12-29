@@ -205,6 +205,11 @@ func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings
 	if handle != nil {
 		loop.processes[created.ID] = handle
 	}
+	if tab, isTab := handle.(*worker.Tab); isTab {
+		if err := tab.NameAfterRun(created.ID); err != nil {
+			changes = append(changes, event.Event{Time: now, Kind: event.TabNotNamed, Ref: created.ID, Message: err.Error() + ": the tab keeps its default name"})
+		}
+	}
 	loop.memory.runs[created.ID] = created
 
 	if ready.State != task.InProgress {

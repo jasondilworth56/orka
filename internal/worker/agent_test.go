@@ -147,3 +147,27 @@ func TestCaptureCutsLongLines(t *testing.T) {
 		t.Fatalf("Capture gave %d bytes", len(captured))
 	}
 }
+
+// TestATabIsNamedAfterItsStepTaskAndRun proves the name that a person sees on the tab of the Run 26/build-1.
+func TestATabIsNamedAfterItsStepTaskAndRun(t *testing.T) {
+	state := testproject.FakeRex(t)
+	project := t.TempDir()
+	exits := make(chan worker.Exit, 1)
+	agent := worker.Agent{ProjectFolder: project, Folder: project, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "/usr/local/bin/orka"}
+	tab, err := agent.Start("26/build-1", "Do the Task.", exits)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tab.NameAfterRun("26/build-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	name, err := os.ReadFile(filepath.Join(state, strings.TrimPrefix(tab.Block(), "block:")+".window"))
+	if err != nil || string(name) != "build for Task 26 (Run 1)" {
+		t.Fatalf("name = %q, %v", name, err)
+	}
+	if tabs, err := worker.FindTabs(project); err != nil || tabs["26/build-1"] != tab.Block() {
+		t.Fatalf("tabs = %v, %v", tabs, err)
+	}
+}
