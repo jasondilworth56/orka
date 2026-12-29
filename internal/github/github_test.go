@@ -97,6 +97,26 @@ func TestTheStateMappingGivesEachIssueItsTaskState(t *testing.T) {
 	}
 }
 
+// TestAParentIssueIsNotATaskWhenAllItsSubIssuesAreDone proves that the last sub-issue closing does not make the parent Ready.
+func TestAParentIssueIsNotATaskWhenAllItsSubIssuesAreDone(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Title: "Parent", SubIssues: 2, SubIssuesDone: 2})
+
+	if tasks := listTasks(t, opened); len(tasks) != 0 {
+		t.Fatalf("tasks = %+v, want none", tasks)
+	}
+}
+
+// TestAClosedParentIssueIsNotATask proves that a parent issue closed as completed is not a Task either.
+func TestAClosedParentIssueIsNotATask(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Title: "Parent", State: "closed", StateReason: "completed", SubIssues: 2, SubIssuesDone: 2})
+
+	if tasks := listTasks(t, opened); len(tasks) != 0 {
+		t.Fatalf("tasks = %+v, want none", tasks)
+	}
+}
+
 // TestAClosedIssueLosesItsOrkaWorkLabels proves that a person who reopens it gets a Ready Task, not a Task that closes again.
 func TestAClosedIssueLosesItsOrkaWorkLabels(t *testing.T) {
 	server, opened := openFake(t)

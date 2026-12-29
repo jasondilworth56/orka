@@ -239,7 +239,8 @@ func (githubSource *Source) keepMissingOnce(current map[string]task.Task) {
 
 // mapIssue is the State Mapping. It reports false for an issue that is not a Task now.
 func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
-	if read.PullRequest != nil || hasLabel(read, labelSkip) || !githubSource.trusted(read) {
+	// A parent issue holds no work of its own: its sub-issues are the Tasks.
+	if read.PullRequest != nil || read.SubIssues.Total > 0 || hasLabel(read, labelSkip) || !githubSource.trusted(read) {
 		return task.Task{}, false
 	}
 	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read)}
@@ -254,8 +255,8 @@ func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
 		// A label that a person removed or renamed must not make orka start the same work again.
 		mapped.State = task.InProgress
 	default:
-		// An issue that waits for others is not a Task yet: it shows when its blockers and sub-issues are closed.
-		if read.Dependencies.BlockedBy > 0 || read.SubIssues.Total > read.SubIssues.Completed {
+		// An issue that waits for a blocker is not a Task yet: it shows when its blockers are closed.
+		if read.Dependencies.BlockedBy > 0 {
 			return task.Task{}, false
 		}
 		mapped.State = task.Ready
