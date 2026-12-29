@@ -660,3 +660,82 @@ func TestMoreThanNineOutcomesWithFailedAreRefused(t *testing.T) {
 
 	testproject.AssertContains(t, message, "steps[0].outcomes has 10 Outcomes with failed: the maximum is 9")
 }
+
+const withBuildAndReview = "version: 1\nsource:\n  kind: markdown\nworkers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+	"steps:\n  - name: build\n    kind: build\n    worker: claude\n  - name: docs\n    kind: docs\n    worker: claude\n" +
+	"  - name: review\n    kind: review\n    worker: claude\n    needs: [build]\n"
+
+// withReviewOutcomes gives withBuildAndReview with the outcomes list in YAML under the review Step.
+func withReviewOutcomes(list string) string {
+	return withBuildAndReview + "    outcomes:\n" + list
+}
+
+// TestABackToRuleReadsAsTheRuleBackWithItsStep proves that the map form names the Step that the Task goes back to.
+func TestABackToRuleReadsAsTheRuleBackWithItsStep(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target, isBack := loaded.BackToTarget("review", "changes-needed")
+
+	if rule := loaded.OutcomeRule("review", "changes-needed"); rule != settings.RuleBack || !isBack || target != "build" {
+		t.Fatalf("rule = %q, target = %q, back = %v", rule, target, isBack)
+	}
+}
+
+// TestAnOutcomeWithAnotherRuleHasNoBackToTarget proves that only a back to rule sends the Task back.
+func TestAnOutcomeWithAnotherRuleHasNoBackToTarget(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: build}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if target, isBack := loaded.BackToTarget("review", "done"); isBack {
+		t.Fatalf("done goes back to %q", target)
+	}
+}
+
+// TestABackToRuleWhoseStepIsNotANeedIsRefused proves that a Task cannot go back to a Step that does not come before.
+func TestABackToRuleWhoseStepIsNotANeedIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: docs}\n")))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: back to "docs" is not a Step that review needs`)
+}
+
+// TestABackToRuleToItsOwnStepIsRefused proves that a Step cannot send the Task back to itself.
+func TestABackToRuleToItsOwnStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back to: review}\n")))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: back to "review" is not a Step that review needs`)
+}
+
+// TestABackToRuleToAStepNeededThroughAnotherStepLoads proves that the target can be any earlier Step, not only a direct need.
+func TestABackToRuleToAStepNeededThroughAnotherStepLoads(t *testing.T) {
+	text := withBuildAndReview + "  - name: ship\n    kind: merge\n    worker: claude\n    needs: [review]\n    outcomes:\n      - done\n      - conflict: {back to: build}\n"
+
+	if _, err := settings.Load(projectWithSettings(t, text)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFailedWithABackToRuleIsRefused proves that a failed Run never sends the Task back.
+func TestFailedWithABackToRuleIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - failed: {back to: build}\n")))
+
+	testproject.AssertContains(t, message, "steps[2].outcomes[1]: the rule of failed is always stop")
+}
+
+// TestARuleMapWithAnUnknownKeyIsRefused proves that a typo in the back to key does not load.
+func TestARuleMapWithAnUnknownKeyIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: {back: build}\n")))
+
+	testproject.AssertContains(t, message, "line 22: a rule that is a map has one key, back to, with a Step name")
+}
+
+// TestThePlainRuleBackIsRefused proves that the rule back always names its Step.
+func TestThePlainRuleBackIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReviewOutcomes("      - done\n      - changes-needed: back\n")))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: unknown rule "back"`)
+}

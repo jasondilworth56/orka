@@ -109,12 +109,19 @@ const (
 	RuleNext Rule = "next"
 	// RuleStop makes the Task Not Done, with the Outcome as the Not Done Reason.
 	RuleStop Rule = "stop"
+	// RuleBack sends the Task back to an earlier Step, which runs again with every Step that needs it.
+	RuleBack Rule = "back"
 )
+
+// backToKey is the key of a "back to" rule, such as changes-needed: {back to: build}.
+const backToKey = "back to"
 
 // StepOutcome is one Outcome of a Step, with its rule.
 type StepOutcome struct {
 	Name run.Outcome
 	Rule Rule
+	// BackTo is the Step that the Task goes back to, for RuleBack only.
+	BackTo string
 }
 
 // StepOutcomes is the outcomes list of a Step, as written.
@@ -124,7 +131,7 @@ type StepOutcomes []StepOutcome
 const maxOutcomes = 9
 
 // UnmarshalYAML reads each item as a plain name with its default rule, or as a map of one name to its rule.
-// The start-up check checks the names and the rules.
+// The rule is next, stop, or a map such as {back to: build}. The start-up check checks the names and the rules.
 func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.SequenceNode {
 		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: outcomes must be a list of Outcome names", node.Line)}}
@@ -137,6 +144,13 @@ func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 			read = append(read, StepOutcome{Name: run.Outcome(item.Value), Rule: defaultRule(run.Outcome(item.Value))})
 		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.ScalarNode:
 			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: Rule(item.Content[1].Value)})
+		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.MappingNode:
+			target, problem := readBackTo(item.Content[1])
+			if problem != "" {
+				problems = append(problems, problem)
+				continue
+			}
+			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: RuleBack, BackTo: target})
 		default:
 			problems = append(problems, fmt.Sprintf("line %d: an Outcome is a name, or one name and its rule, such as approved: next", item.Line))
 		}
@@ -146,6 +160,14 @@ func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 	}
 	*outcomes = read
 	return nil
+}
+
+// readBackTo reads a rule such as {back to: build} and gives the Step name, or a problem if the map is not that form.
+func readBackTo(rule *yaml.Node) (string, string) {
+	if len(rule.Content) != 2 || rule.Content[0].Value != backToKey || rule.Content[1].Kind != yaml.ScalarNode {
+		return "", fmt.Sprintf("line %d: a rule that is a map has one key, back to, with a Step name, such as {back to: build}", rule.Line)
+	}
+	return rule.Content[1].Value, ""
 }
 
 // defaultRule gives the rule of an Outcome written as a plain name: done goes on, and every other Outcome stops.
@@ -201,6 +223,16 @@ func (loaded Settings) OutcomeRule(stepName string, outcome run.Outcome) Rule {
 		}
 	}
 	return RuleStop
+}
+
+// BackToTarget gives the Step that an Outcome of the named Step sends the Task back to, if its rule is RuleBack.
+func (loaded Settings) BackToTarget(stepName string, outcome run.Outcome) (string, bool) {
+	for _, listed := range stepOutcomeList(loaded.step(stepName)) {
+		if listed.Name == outcome && listed.Rule == RuleBack {
+			return listed.BackTo, true
+		}
+	}
+	return "", false
 }
 
 // step gives the named Step, or an empty Step if the settings have no Step with that name.
@@ -533,7 +565,42 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
 		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
 	}
+	return append(problems, checkBackToTargets(steps)...)
+}
+
+// checkBackToTargets checks that each "back to" rule names a Step that its own Step needs, directly or through other
+// Steps. A later Step, or the Step itself, would make the Task go forwards or wait for ever.
+func checkBackToTargets(steps []Step) []error {
+	needsOf := make(map[string][]string, len(steps))
+	for _, step := range steps {
+		needsOf[step.Name] = step.Needs
+	}
+	var problems []error
+	for index, step := range steps {
+		earlier := allNeeds(needsOf, step.Name)
+		for item, outcome := range step.Outcomes {
+			if outcome.Rule == RuleBack && outcome.BackTo != "" && !earlier[outcome.BackTo] {
+				problems = append(problems, fmt.Errorf("steps[%d].outcomes[%d]: back to %q is not a Step that %s needs", index, item, outcome.BackTo, step.Name))
+			}
+		}
+	}
 	return problems
+}
+
+// allNeeds gives each Step that the named Step needs, directly or through other Steps. It ends on a loop of needs too.
+func allNeeds(needsOf map[string][]string, name string) map[string]bool {
+	found := map[string]bool{}
+	var visit func(name string)
+	visit = func(name string) {
+		for _, need := range needsOf[name] {
+			if !found[need] {
+				found[need] = true
+				visit(need)
+			}
+		}
+	}
+	visit(name)
+	return found
 }
 
 // checkOutcomes checks the outcomes list of the Step at index, if the Step has one.
@@ -556,8 +623,8 @@ func checkOutcomes(index int, outcomes StepOutcomes) []error {
 		}
 		seen[outcome.Name] = true
 		switch {
-		case outcome.Rule != RuleNext && outcome.Rule != RuleStop:
-			problems = append(problems, fmt.Errorf("%s: unknown rule %q: use next or stop", path, outcome.Rule))
+		case outcome.Rule != RuleNext && outcome.Rule != RuleStop && (outcome.Rule != RuleBack || outcome.BackTo == ""):
+			problems = append(problems, fmt.Errorf("%s: unknown rule %q: use next or stop, or {back to: <Step>}", path, outcome.Rule))
 		case outcome.Name == run.OutcomeFailed && outcome.Rule != RuleStop:
 			problems = append(problems, fmt.Errorf("%s: the rule of failed is always stop", path))
 		}
