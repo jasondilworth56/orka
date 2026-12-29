@@ -33,12 +33,12 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run sends each command, such as "orka report ...", to its function, and otherwise starts orka in the current folder.
 // It returns 0 after Ctrl-C or SIGTERM, and 1 if orka refuses to start.
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "report" {
 		return report(args[1:], stdout, stderr)
 	}
@@ -95,6 +95,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	userRouting, err := routingSetup(loaded)
 	if err != nil {
+		return refuse(stderr, err)
+	}
+	if err := confirmCommands(projectFolder, loaded, stdin, stderr); err != nil {
 		return refuse(stderr, err)
 	}
 	held, err := lock.Take(projectFolder)

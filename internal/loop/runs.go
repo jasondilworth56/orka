@@ -177,7 +177,9 @@ func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time)
 		state = run.Waiting
 	}
 	model, changes := loop.chooseModel(ready, step, now)
-	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, State: state, Started: now})
+	// The pass read the Source after now, so a Run that it needs can have ended after now. readFlow counts a Run only if it
+	// started after its needs ended.
+	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, State: state, Started: time.Now()})
 	if err != nil {
 		loop.rememberStartFailed(ready)
 		return false, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})

@@ -3,6 +3,7 @@ package usersettings_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jasondilworth56/orka/internal/testproject"
@@ -44,5 +45,20 @@ func TestTheCacheFolderIsDotCacheOrkaWhenOrkaHomeIsNotSet(t *testing.T) {
 
 	if err != nil || folder != filepath.Join(home, ".cache", "orka") {
 		t.Fatalf("CacheFolder = %q, %v", folder, err)
+	}
+}
+
+// TestAnAllowedFileThatOtherUsersCanChangeIsRefused proves that another user cannot allow a command for the person.
+func TestAnAllowedFileThatOtherUsersCanChangeIsRefused(t *testing.T) {
+	folder := t.TempDir()
+	if err := usersettings.AllowCommands(folder, []string{usersettings.CommandHash("/project", "make")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(folder, usersettings.AllowedFile), 0o620); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := usersettings.ReadAllowed(folder); err == nil || !strings.Contains(err.Error(), "other users can change this file") {
+		t.Fatalf("ReadAllowed error = %v", err)
 	}
 }
