@@ -597,3 +597,71 @@ func TestAtItsMaximumAHumanUnblockRunWaitsForAPerson(t *testing.T) {
 		t.Fatalf("the unblock Run is %s, want waiting", unblock.Run.State)
 	}
 }
+
+// doneRunRecord is a Run Record of a Run that ended Done with the Outcome, from the start time to the end time.
+func doneRunRecord(outcome, started, ended string) string {
+	return "---\nversion: 1\nworker: script\nstate: done\noutcome: " + outcome + "\nstarted: 2026-12-28T" + started + "Z\nended: 2026-12-28T" + ended + "Z\n---\n"
+}
+
+// TestAfterARestartDuringTheUnblockRunTheNextRoundStartsItsReviewAgain proves that a send past the maximum from before the
+// restart does not hold the Task, once the Task runs build again.
+func TestAfterARestartDuringTheUnblockRunTheNextRoundStartsItsReviewAgain(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	for name, content := range map[string]string{
+		"build-1.md":   doneRunRecord("done", "10:00:00", "10:01:00"),
+		"review-1.md":  doneRunRecord("changes-needed", "10:02:00", "10:03:00"),
+		"docs-1.md":    doneRunRecord("done", "10:02:00", "10:03:00"),
+		"build-2.md":   doneRunRecord("done", "10:04:00", "10:05:00"),
+		"review-2.md":  doneRunRecord("changes-needed", "10:06:00", "10:07:00"),
+		"docs-2.md":    doneRunRecord("done", "10:06:00", "10:07:00"),
+		"unblock-1.md": "---\nversion: 1\nworker: script\nstate: running\nstarted: 2026-12-28T10:08:00Z\n---\n",
+	} {
+		testproject.WriteRunRecord(t, project, "fix", name, content)
+	}
+	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(1))
+
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-3")).Run.ID, run.OutcomeDone)
+
+	waitFor(t, events, event.RunStarted, runIs("fix/review-3"))
+}
+
+// withTwoReviewersAtMaximum gives settings where review and security both need build and both send the Task back to it.
+// Review allows one round, and security allows two.
+func withTwoReviewersAtMaximum() settings.Settings {
+	loaded := withABackToRuleAtMaximum(1)
+	loaded.Steps = []settings.Step{
+		loaded.Steps[0],
+		{Name: "review", Worker: "script", Needs: []string{"build"}, Outcomes: loaded.Steps[1].Outcomes},
+		{Name: "security", Worker: "script", Needs: []string{"build"}, Outcomes: settings.StepOutcomes{
+			{Name: "done", Rule: settings.RuleNext},
+			{Name: "changes-needed", Rule: settings.RuleBack, BackTo: "build", Max: 2},
+		}},
+		loaded.Steps[4],
+	}
+	return loaded
+}
+
+// TestASendInsideItsMaximumStartsNoBuildRunWhileAnotherSendIsPastItsMaximum proves that two reviewers cannot start build
+// next to the unblock Run (ADR 0022).
+func TestASendInsideItsMaximumStartsNoBuildRunWhileAnotherSendIsPastItsMaximum(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withTwoReviewersAtMaximum())
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	reviewOne := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+	securityOne := waitFor(t, events, event.RunStarted, runIs("fix/security-1"))
+	report(t, markdownSource, securityOne.Run.ID, run.OutcomeDone)
+	report(t, markdownSource, reviewOne.Run.ID, "changes-needed")
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-2")).Run.ID, run.OutcomeDone)
+	reviewTwo := waitFor(t, events, event.RunStarted, runIs("fix/review-2"))
+	securityTwo := waitFor(t, events, event.RunStarted, runIs("fix/security-2"))
+	report(t, markdownSource, reviewTwo.Run.ID, "changes-needed")
+	waitFor(t, events, event.RunStarted, runIs("fix/unblock-1"))
+
+	report(t, markdownSource, securityTwo.Run.ID, "changes-needed")
+
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted && received.Run.Step == "build" {
+			t.Fatalf("a build Run started next to the unblock Run: %s", received.Run.ID)
+		}
+	}
+}
