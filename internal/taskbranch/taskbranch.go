@@ -3,7 +3,9 @@ package taskbranch
 
 import (
 	"fmt"
+	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -110,4 +112,19 @@ func checked(name string) (string, error) {
 		return "", fmt.Errorf("the Task Branch: %w", err)
 	}
 	return name, nil
+}
+
+// Push pushes the Task Branch to origin, if the repo has origin. The push is a fast-forward, because a join only adds commits.
+func Push(projectFolder, name string) error {
+	remotes, err := gittrack.Run(projectFolder, "remote")
+	if err != nil || !slices.Contains(strings.Fields(remotes), "origin") {
+		return err
+	}
+	push := gittrack.Command(projectFolder, "push", "--quiet", "origin", localRefs+name+":"+localRefs+name)
+	// The loop must not wait for ever on a password prompt that nobody sees.
+	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if output, err := push.CombinedOutput(); err != nil {
+		return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }

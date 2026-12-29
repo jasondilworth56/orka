@@ -121,3 +121,30 @@ func TestTheTaskBranchOfOriginIsUsedWhenTheLocalOneIsMissing(t *testing.T) {
 		t.Fatalf("name = %q", name)
 	}
 }
+
+// TestPushPutsTheTaskBranchOnOrigin proves that joined commits reach origin.
+func TestPushPutsTheTaskBranchOnOrigin(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repo(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+
+	if commitOf(t, origin, "refs/heads/"+name) != commitOf(t, project, name) {
+		t.Fatalf("origin does not have %s", name)
+	}
+}
+
+// TestPushDoesNothingInARepoWithNoOrigin proves that a local-only project needs no remote.
+func TestPushDoesNothingInARepoWithNoOrigin(t *testing.T) {
+	project := repo(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+}
