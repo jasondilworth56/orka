@@ -121,6 +121,19 @@ func TestAWrongPrivateKeyIsRefusedWhenOrkaSignsIn(t *testing.T) {
 	}
 }
 
+// TestAnAppThatIsNotInstalledOnTheRepoIsRefusedWithAClearMessage proves that orka tells the person to install the app.
+func TestAnAppThatIsNotInstalledOnTheRepoIsRefusedWithAClearMessage(t *testing.T) {
+	server := fakegithub.New()
+	t.Cleanup(server.Close)
+	key := server.InstallApp()
+
+	_, _, err := github.NewAppClientFor(server.URL+"/", github.App{ID: fakegithub.AppID, PrivateKey: key}, "someone/other-repo")
+
+	if err == nil || !strings.Contains(err.Error(), "is not installed on someone/other-repo: install it there") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // TestAPrivateKeyThatIsNotPEMIsRefused proves that orka refuses a file that is not the key that GitHub gave.
 func TestAPrivateKeyThatIsNotPEMIsRefused(t *testing.T) {
 	if _, err := github.ParsePrivateKey([]byte("not a key")); err == nil || !strings.Contains(err.Error(), "RSA PRIVATE KEY") {
