@@ -81,3 +81,17 @@ func TestAReportOnAWaitingRunOfAProgramIsRefused(t *testing.T) {
 		t.Fatalf("report = %q, %d", stderr, code)
 	}
 }
+
+// TestOrkaReportWithALinkEndsAWaitingHumanPullRequestRunAsDone proves that a person who opened the pull request can end its Run.
+func TestOrkaReportWithALinkEndsAWaitingHumanPullRequestRunAsDone(t *testing.T) {
+	pullRequestSettings := humanSettings + "  - name: pull-request\n    kind: pull-request\n    worker: human\n    needs: [merge]\n"
+	folder := project(t, pullRequestSettings, map[string]string{"fix.md": "---\ntitle: Fix it\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "pull-request-1.md", waitingHumanRecord)
+
+	stdout, stderr, code := runReport(t, folder, nil, "--run", "fix/pull-request-1", "--outcome", "done", "--link", "https://example.com/pull/7")
+
+	if code != 0 || stdout != "orka: Run fix/pull-request-1 ended with the outcome done\n" {
+		t.Fatalf("report = %q, %q, %d", stdout, stderr, code)
+	}
+	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/pull-request-1.md"), "state: done\n", "outcome: done\n", "links:\n  - https://example.com/pull/7\n")
+}
