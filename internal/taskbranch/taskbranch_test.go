@@ -439,6 +439,28 @@ func TestATaskBranchWithACommitThatTheBaseBranchDoesNotHaveIsNotMerged(t *testin
 	}
 }
 
+// TestATaskBranchWithAChangeOnlyInAMergeCommitIsNotMerged proves that orka keeps a change that git cherry cannot see.
+func TestATaskBranchWithAChangeOnlyInAMergeCommitIsNotMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	testproject.Git(t, project, "branch", "side", "main")
+	commitFile(t, project, name, "task.txt", "task")
+	commitFile(t, project, "side", "side.txt", "side")
+	testproject.Git(t, project, "checkout", "--quiet", name)
+	testproject.Git(t, project, "merge", "--quiet", "--no-ff", "--no-commit", "side")
+	if err := os.WriteFile(filepath.Join(project, "merge.txt"), []byte("merge"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "add", "merge.txt")
+	testproject.Git(t, project, "commit", "--quiet", "--message", "merge side")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	testproject.Git(t, project, "cherry-pick", name+"~1", "side")
+
+	if merged(t, project, name) {
+		t.Fatal("a Task Branch with a change only in a merge commit is merged")
+	}
+}
+
 // TestATaskBranchWithACommitOnlyOnOriginIsNotMerged proves that orka keeps a Task Branch that someone pushed more work to.
 func TestATaskBranchWithACommitOnlyOnOriginIsNotMerged(t *testing.T) {
 	origin := t.TempDir()

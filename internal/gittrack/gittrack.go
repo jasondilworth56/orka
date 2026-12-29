@@ -39,7 +39,13 @@ func Run(projectFolder string, args ...string) (string, error) {
 }
 
 // Holds reports whether upstream holds each commit of head, or a commit with the same change, so a rebased commit counts.
+// A merge commit in head that upstream does not have counts as not held.
 func Holds(projectFolder, upstream, head string) (bool, error) {
+	// git cherry skips merge commits, so a change that only a merge commit carries would look held.
+	merges, err := Run(projectFolder, "rev-list", "--merges", "--max-count=1", upstream+".."+head)
+	if err != nil || merges != "" {
+		return false, err
+	}
 	output, err := Run(projectFolder, "cherry", upstream, head)
 	if err != nil {
 		return false, err
