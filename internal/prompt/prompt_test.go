@@ -53,6 +53,23 @@ func TestThePromptHoldsTheKindTheTaskAndTheReportCommands(t *testing.T) {
 		`/bin/orka question answer --text`)
 }
 
+// TestAnAgentWithAPersonIsToldToWaitForEachAnswerBeforeItReports proves that a Question in the chat alone is not enough.
+func TestAnAgentWithAPersonIsToldToWaitForEachAnswerBeforeItReports(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Person: true, Orka: "orka", Outcomes: doneOrFailed})
+
+	testproject.AssertContains(t, built,
+		"Ask the person here, and wait for the answer.",
+		"Do not only write a question in your reply or in a file.",
+		"Do not report until the person has answered each Question.")
+}
+
+// TestAnAgentThatWorksAloneGivesEachChoiceInItsSummary proves that a choice with nobody to ask is still visible.
+func TestAnAgentThatWorksAloneGivesEachChoiceInItsSummary(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed})
+
+	testproject.AssertContains(t, built, "choose the option that you recommend, and give the choice and the reason in your summary.")
+}
+
 // TestAnAgentWithNoPersonIsToldNotToAsk proves decision 6a in the prompt.
 func TestAnAgentWithNoPersonIsToldNotToAsk(t *testing.T) {
 	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed})
