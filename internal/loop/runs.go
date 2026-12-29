@@ -96,11 +96,14 @@ func runNumber(numbered run.Run) int {
 
 // startRuns starts a Run for each Step that a Task can start now, up to the maximum of agent Runs in the settings for
 // agents and MaxOpenRuns for programs. Human Runs have no maximum. In Progress Tasks come before Ready Tasks.
-func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
 	maxAgents := loop.config.Settings.AgentRunMaximum()
 	var changes []event.Event
 	for _, id := range startedFirst(current) {
+		if ctx.Err() != nil {
+			break
+		}
 		candidate := current[id]
 		if blocked[id] {
 			continue
@@ -113,7 +116,7 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
 				continue
 			}
-			started, startChanges := loop.startRun(candidate, step, now)
+			started, startChanges := loop.startRun(ctx, candidate, step, now)
 			changes = append(changes, startChanges...)
 			if !started {
 				break
@@ -171,12 +174,16 @@ func hasOpenRun(runs []run.Run) bool {
 
 // startRun writes the Run Record, moves the Task to In Progress and starts the process, in that order.
 // If a step after the Run Record fails, the Run is Failed at once, so it does not stay Running with no process.
-func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time) (bool, []event.Event) {
+func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings.Step, now time.Time) (bool, []event.Event) {
 	state := run.Running
 	if loop.config.Settings.HumanStep(step.Name) {
 		state = run.Waiting
 	}
-	model, changes := loop.chooseModel(ready, step, now)
+	model, changes := loop.chooseModel(ctx, ready, step, now)
+	// After Ctrl-C, the Model Chooser fails with the ended context, which is not a reason to report.
+	if ctx.Err() != nil {
+		return false, nil
+	}
 	// The pass read the Source after now, so a Run that it needs can have ended after now. readFlow counts a Run only if it
 	// started after its needs ended.
 	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, State: state, Started: time.Now()})
@@ -204,12 +211,12 @@ func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time)
 
 // chooseModel asks the Model Chooser for the model of an agent Run, when Routing is on.
 // If it cannot choose, the Run starts with the Harness's default model, and an Event says why.
-func (loop *looper) chooseModel(ready task.Task, step settings.Step, now time.Time) (string, []event.Event) {
+func (loop *looper) chooseModel(ctx context.Context, ready task.Task, step settings.Step, now time.Time) (string, []event.Event) {
 	stepWorker := loop.config.Settings.Workers[step.Worker]
 	if loop.config.Chooser == nil || stepWorker.Kind != "agent" {
 		return "", nil
 	}
-	model, err := loop.askChooser(ready, step, stepWorker.Harness, now)
+	model, err := loop.askChooser(ctx, ready, step, stepWorker.Harness, now)
 	if err != nil {
 		return "", []event.Event{{Time: now, Kind: event.ModelNotChosen, Ref: ready.ID, Message: err.Error() + ": the Harness uses its default model"}}
 	}
@@ -217,7 +224,7 @@ func (loop *looper) chooseModel(ready task.Task, step settings.Step, now time.Ti
 }
 
 // askChooser gives the Model Chooser the Task, the Step and the cached models of the Harness, and gives its pick.
-func (loop *looper) askChooser(ready task.Task, step settings.Step, harnessName string, now time.Time) (string, error) {
+func (loop *looper) askChooser(ctx context.Context, ready task.Task, step settings.Step, harnessName string, now time.Time) (string, error) {
 	models, err := harness.Models(loop.config.CacheFolder, harnessName, now)
 	if err != nil {
 		return "", err
@@ -226,7 +233,7 @@ func (loop *looper) askChooser(ready task.Task, step settings.Step, harnessName 
 	if err != nil {
 		return "", err
 	}
-	return loop.config.Chooser.Choose(context.Background(), modelchooser.Input{
+	return loop.config.Chooser.Choose(ctx, modelchooser.Input{
 		TaskTitle: ready.Title, TaskBody: body, Step: step.Name, StepKind: step.Kind, Models: models,
 	})
 }

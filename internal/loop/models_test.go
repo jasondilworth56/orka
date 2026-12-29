@@ -1,11 +1,17 @@
 package loop_test
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/loop"
 	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/testproject"
@@ -82,5 +88,59 @@ func TestWithRoutingOffClaudeCodeGetsNoModel(t *testing.T) {
 
 	if started.Run.Model != "" || strings.Contains(args, "--model") {
 		t.Fatalf("Model = %q, args = %q", started.Run.Model, args)
+	}
+}
+
+// TestCtrlCDuringTheModelChoiceStartsNoRun proves that a hung OpenRouter cannot make orka start a Run after Ctrl-C.
+func TestCtrlCDuringTheModelChoiceStartsNoRun(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix a typo\n---\n"})
+	testproject.GitRepo(t, project)
+	asked := make(chan struct{})
+	var once sync.Once
+	testEnded := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		once.Do(func() { close(asked) })
+		select {
+		case <-request.Context().Done():
+		case <-testEnded:
+		}
+	}))
+	t.Cleanup(hung.Close)
+	t.Cleanup(func() { close(testEnded) })
+	config := agentConfig(t, project, withAgent(true), "sleep 30")
+	config.Chooser = &modelchooser.Chooser{BaseURL: hung.URL, Key: fakeopenrouter.Key}
+	config.CacheFolder = t.TempDir()
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan event.Event)
+	go loop.Run(ctx, markdownSource, config, events)
+	<-asked
+
+	cancel()
+	stopped := make(chan []event.Event)
+	go func() {
+		var rest []event.Event
+		for received := range events {
+			rest = append(rest, received)
+		}
+		stopped <- rest
+	}()
+
+	select {
+	case rest := <-stopped:
+		for _, received := range rest {
+			if received.Kind == event.RunStarted {
+				t.Fatalf("a Run started after Ctrl-C: %+v", received.Run)
+			}
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop did not stop within ten seconds of Ctrl-C")
+	}
+	if runs, _, err := markdownSource.ListRuns(); err != nil || len(runs) != 0 {
+		t.Fatalf("runs = %+v, %v", runs, err)
 	}
 }

@@ -78,7 +78,7 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 waiting:
 	// The context check comes first, so no pass starts a Run after Ctrl-C.
 	// The Events of an exit go out before the pass, which can wait on the Source for a while.
-	for ctx.Err() == nil && send(ctx, events, pending) && send(ctx, events, loop.pass(time.Now())) {
+	for ctx.Err() == nil && send(ctx, events, pending) && send(ctx, events, loop.pass(ctx, time.Now())) {
 		select {
 		case <-ticker.C:
 			pending = nil
