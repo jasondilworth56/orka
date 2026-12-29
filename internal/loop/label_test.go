@@ -1,0 +1,134 @@
+package loop_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/testproject"
+)
+
+const triageLabel = "orka:triage"
+
+// label gives a pointer to the text, as a Step takes its label condition.
+func label(text string) *string { return &text }
+
+// withALabelledStep gives settings where the triage Step runs only for a Task with the triage label, and build needs it.
+func withALabelledStep() settings.Settings {
+	return settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: "sleep 30"}},
+		Steps: []settings.Step{
+			{Name: "triage", Worker: "script", OnlyWithLabel: label(triageLabel)},
+			{Name: "build", Worker: "script", Needs: []string{"triage"}},
+		},
+	}
+}
+
+// addLabelToTaskFile rewrites the Task file of fix so that its Task has the triage label.
+func addLabelToTaskFile(t *testing.T, project string) {
+	t.Helper()
+	content := "---\ntitle: Fix\nlabels: [" + triageLabel + "]\n---\n"
+	if err := os.WriteFile(filepath.Join(project, ".tasks", "fix.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAStepWithALabelConditionRunsForATaskThatHasTheLabel proves that a Task with the label gets a real Run of the Step.
+func TestAStepWithALabelConditionRunsForATaskThatHasTheLabel(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nlabels: [Orka:Triage]\n---\n"})
+	_, events, _ := runningWith(t, project, withALabelledStep())
+
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if started.Run.ID != "fix/triage-1" {
+		t.Fatalf("first Run = %s, want fix/triage-1", started.Run.ID)
+	}
+}
+
+// TestAStepSkippedForATaskWithoutTheLabelWritesASkippedRunAndTheNextStepStarts proves that the Steps that need a skipped Step start.
+func TestAStepSkippedForATaskWithoutTheLabelWritesASkippedRunAndTheNextStepStarts(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	_, events, _ := runningWith(t, project, withALabelledStep())
+
+	skipped := waitFor(t, events, event.StepSkipped, anyEvent)
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if skipped.Run.ID != "fix/triage-1" || skipped.Run.State != run.Done || skipped.Run.Outcome != run.OutcomeSkipped {
+		t.Fatalf("skipped Run = %+v", skipped.Run)
+	}
+	if started.Run.ID != "fix/build-1" {
+		t.Fatalf("first started Run = %s, want fix/build-1", started.Run.ID)
+	}
+}
+
+// TestASkippedFirstStepMovesAReadyTaskToInProgress proves that the Task shows work, though the first Step ran no Worker.
+func TestASkippedFirstStepMovesAReadyTaskToInProgress(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	_, events, _ := runningWith(t, project, withALabelledStep())
+
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.InProgress))
+}
+
+// TestATaskWhoseEveryStepIsSkippedIsDone proves that skipped Steps let a Task finish.
+func TestATaskWhoseEveryStepIsSkippedIsDone(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withALabelledStep()
+	loaded.Steps = loaded.Steps[:1]
+	_, events, _ := runningWith(t, project, loaded)
+
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+}
+
+// TestASkippedStepDoesNotRunWhenAPersonAddsTheLabelLater proves that orka reads the label once, when the Step would start.
+func TestASkippedStepDoesNotRunWhenAPersonAddsTheLabelLater(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	_, events, _ := runningWith(t, project, withALabelledStep())
+	waitFor(t, events, event.RunStarted, runIs("fix/build-1"))
+
+	addLabelToTaskFile(t, project)
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted && received.Run.Step == "triage" {
+			t.Fatalf("the skipped Step started: %+v", received.Run)
+		}
+	}
+}
+
+// TestABackToRuleReadsTheLabelAgainForTheNewTimeThroughTheSteps proves that a skipped Step can run on a later time through the Steps.
+func TestABackToRuleReadsTheLabelAgainForTheNewTimeThroughTheSteps(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withALabelledStep()
+	loaded.Workers["script"] = settings.Worker{Kind: "program", Command: untilReported}
+	loaded.Steps[1].Outcomes = settings.StepOutcomes{
+		{Name: "done", Rule: settings.RuleNext},
+		{Name: "changes-needed", Rule: settings.RuleBack, BackTo: "triage"},
+	}
+	markdownSource, events, _ := runningWith(t, project, loaded)
+	build := waitFor(t, events, event.RunStarted, runIs("fix/build-1"))
+	addLabelToTaskFile(t, project)
+
+	report(t, markdownSource, build.Run.ID, "changes-needed")
+
+	waitFor(t, events, event.RunStarted, runIs("fix/triage-2"))
+}
+
+// TestASkippedStepUsesNoPlaceOfTheAgentRunMaximum proves that a Task can skip a Step while every agent place is full.
+func TestASkippedStepUsesNoPlaceOfTheAgentRunMaximum(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{
+		"a.md": "---\nlabels: [go]\n---\n",
+		"b.md": "---\n---\n",
+	})
+	loaded, maximum := withAgent(true), 1
+	loaded.MaxAgentRuns = &maximum
+	loaded.Steps[0].OnlyWithLabel = label("go")
+	_, events := runningAgents(t, project, loaded, "sleep 30")
+	waitFor(t, events, event.RunStarted, runIs("a/build-1"))
+
+	waitFor(t, events, event.StepSkipped, runIs("b/build-1"))
+}

@@ -115,7 +115,9 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 		if loop.startFailedBefore(candidate) {
 			continue
 		}
-		steps, rebaseChanges := loop.rebaseFirst(candidate, runsByTask[id], loop.stepsToStart(candidate, runsByTask[id]), now)
+		runs, skipChanges := loop.skipUnlabelledSteps(&candidate, runsByTask[id], now)
+		changes = append(changes, skipChanges...)
+		steps, rebaseChanges := loop.rebaseFirst(candidate, runs, loop.stepsToStart(candidate, runs), now)
 		changes = append(changes, rebaseChanges...)
 		for _, step := range steps {
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
@@ -136,6 +138,49 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 		}
 	}
 	return changes
+}
+
+// skipUnlabelledSteps writes a skipped Run for each Step to start that needs a label that the Task lacks. It asks again
+// after each skip, because the Steps that need a skipped Step can start at once. It gives the Runs with the new ones.
+func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, now time.Time) ([]run.Run, []event.Event) {
+	var changes []event.Event
+	for {
+		steps := loop.stepsToStart(*candidate, runs)
+		skipping := slices.IndexFunc(steps, func(step settings.Step) bool { return step.SkipsTask(*candidate) })
+		if skipping < 0 {
+			return runs, changes
+		}
+		skipped, skipChanges := loop.skipStep(*candidate, steps[skipping], now)
+		changes = append(changes, skipChanges...)
+		if skipped.ID == "" {
+			return runs, changes
+		}
+		runs = append(slices.Clone(runs), skipped)
+		candidate.State = task.InProgress
+	}
+}
+
+// skipStep writes the Done Run with the Outcome skipped, and moves a Ready Task to In Progress. The Run Record fixes the
+// decision, so a label that a person adds later does not start the Step. It gives a Run with no ID if it could not write.
+func (loop *looper) skipStep(ready task.Task, step settings.Step, now time.Time) (run.Run, []event.Event) {
+	skipped, err := loop.taskSource.CreateRun(run.Run{
+		TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: run.Done, Outcome: run.OutcomeSkipped,
+		Summary: "Skipped: the Task has no label " + *step.OnlyWithLabel + ".", Started: time.Now(), Ended: time.Now(),
+	})
+	if err != nil {
+		loop.rememberStartFailed(ready)
+		return run.Run{}, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
+	}
+	loop.memory.runs[skipped.ID] = skipped
+	changes := []event.Event{{Time: now, Kind: event.StepSkipped, Run: skipped}}
+	if ready.State == task.InProgress {
+		return skipped, changes
+	}
+	if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
+		loop.rememberStartFailed(ready)
+		return run.Run{}, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
+	}
+	return skipped, append(changes, loop.taskMoved(ready, task.InProgress, "", now))
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
