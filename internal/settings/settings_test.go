@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
@@ -521,4 +522,141 @@ func TestTwoTriageStepsAreRefused(t *testing.T) {
 	if message != ".orka/settings.yaml: steps[1]: only one Step can have the kind triage" {
 		t.Fatalf("message = %q", message)
 	}
+}
+
+const withReview = "version: 1\nsource:\n  kind: markdown\nworkers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+	"steps:\n  - name: review\n    kind: review\n    worker: claude\n"
+
+// withOutcomes gives withReview with the outcomes list in YAML under the review Step.
+func withOutcomes(list string) string {
+	return withReview + "    outcomes:\n" + list
+}
+
+// TestAStepWithNoOutcomesGetsTheOutcomesOfItsStepKindAndFailed proves the default list of a Step.
+func TestAStepWithNoOutcomesGetsTheOutcomesOfItsStepKindAndFailed(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withReview))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.StepOutcomes("review"); !reflect.DeepEqual(got, []run.Outcome{"done", "failed"}) {
+		t.Fatalf("StepOutcomes = %v", got)
+	}
+}
+
+// TestAStepWithOutcomesGetsThatListInOrderWithFailedAtTheEnd proves that the settings list replaces the defaults.
+func TestAStepWithOutcomesGetsThatListInOrderWithFailedAtTheEnd(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOutcomes("      - approved: next\n      - changes-needed: stop\n      - blocked\n")))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.StepOutcomes("review"); !reflect.DeepEqual(got, []run.Outcome{"approved", "changes-needed", "blocked", "failed"}) {
+		t.Fatalf("StepOutcomes = %v", got)
+	}
+}
+
+// TestFailedWrittenInTheListKeepsItsPlace proves that orka adds failed only when the list does not name it.
+func TestFailedWrittenInTheListKeepsItsPlace(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOutcomes("      - failed\n      - approved: next\n")))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.StepOutcomes("review"); !reflect.DeepEqual(got, []run.Outcome{"failed", "approved"}) {
+		t.Fatalf("StepOutcomes = %v", got)
+	}
+}
+
+// TestAPlainOutcomeNameOtherThanDoneGetsTheRuleStop proves the default rule of a plain name.
+func TestAPlainOutcomeNameOtherThanDoneGetsTheRuleStop(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOutcomes("      - done\n      - blocked\n")))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := loaded.OutcomeRule("review", "blocked"); rule != settings.RuleStop {
+		t.Fatalf("OutcomeRule = %q", rule)
+	}
+}
+
+// TestAPlainDoneGetsTheRuleNext proves that done goes on when the list does not give it a rule.
+func TestAPlainDoneGetsTheRuleNext(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOutcomes("      - done\n      - blocked\n")))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := loaded.OutcomeRule("review", "done"); rule != settings.RuleNext {
+		t.Fatalf("OutcomeRule = %q", rule)
+	}
+}
+
+// TestAnOutcomeThatTheStepDoesNotListGetsTheRuleStop proves that an old Run Record cannot let a Task go on by mistake.
+func TestAnOutcomeThatTheStepDoesNotListGetsTheRuleStop(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withOutcomes("      - approved: next\n")))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := loaded.OutcomeRule("review", "done"); rule != settings.RuleStop {
+		t.Fatalf("OutcomeRule = %q", rule)
+	}
+}
+
+// TestAnOutcomeNameThatBreaksTheNameRuleIsRefused proves that a name which could harm a shell command does not load.
+func TestAnOutcomeNameThatBreaksTheNameRuleIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes("      - approved\n      - Changes Needed\n")))
+
+	testproject.AssertContains(t, message, `steps[0].outcomes[1]: outcome "Changes Needed" is not an Outcome name`)
+}
+
+// TestTheSameOutcomeTwiceInOneStepIsRefused proves that each Outcome of a Step has one rule.
+func TestTheSameOutcomeTwiceInOneStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes("      - approved: next\n      - approved: stop\n")))
+
+	testproject.AssertContains(t, message, "steps[0].outcomes[1]: the Step already has the Outcome approved")
+}
+
+// TestARuleOtherThanNextOrStopIsRefused proves that the loop knows the rule of each Outcome.
+func TestARuleOtherThanNextOrStopIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes("      - approved: go\n")))
+
+	testproject.AssertContains(t, message, `steps[0].outcomes[0]: unknown rule "go": use next or stop`)
+}
+
+// TestAnOutcomeMapWithMoreThanOneKeyIsRefused proves that each map item names one Outcome, with its line.
+func TestAnOutcomeMapWithMoreThanOneKeyIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes("      - approved: next\n        blocked: stop\n")))
+
+	testproject.AssertContains(t, message, "line 14: an Outcome is a name, or one name and its rule")
+}
+
+// TestOutcomesThatAreNotAListAreRefused proves the message when outcomes is a plain value.
+func TestOutcomesThatAreNotAListAreRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReview+"    outcomes: approved\n"))
+
+	testproject.AssertContains(t, message, "line 13: outcomes must be a list of Outcome names")
+}
+
+// TestFailedWithTheRuleNextIsRefused proves that a failed Run never lets a Task go on.
+func TestFailedWithTheRuleNextIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes("      - approved: next\n      - failed: next\n")))
+
+	testproject.AssertContains(t, message, "steps[0].outcomes[1]: the rule of failed is always stop")
+}
+
+// TestAnEmptyOutcomesListIsRefused proves that a Step cannot have failed as its only Outcome by mistake.
+func TestAnEmptyOutcomesListIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withReview+"    outcomes: []\n"))
+
+	testproject.AssertContains(t, message, "steps[0].outcomes is empty")
+}
+
+// TestMoreThanNineOutcomesWithFailedAreRefused proves that each Outcome of a Step gets a key on the board.
+func TestMoreThanNineOutcomesWithFailedAreRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes(
+		"      - a1\n      - a2\n      - a3\n      - a4\n      - a5\n      - a6\n      - a7\n      - a8\n      - a9\n")))
+
+	testproject.AssertContains(t, message, "steps[0].outcomes has 10 Outcomes with failed: the maximum is 9")
 }

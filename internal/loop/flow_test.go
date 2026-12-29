@@ -289,3 +289,40 @@ func TestATriageThatPuntsTheTaskMakesItNotDoneWithTheReasonPunted(t *testing.T) 
 
 	waitFor(t, events, event.TaskChanged, notDoneBecause("fix", "punted"))
 }
+
+// withBuildOutcomes gives withTwoSteps where build lists its own Outcomes: approved goes on and rejected stops.
+func withBuildOutcomes() settings.Settings {
+	loaded := withTwoSteps()
+	loaded.Steps[1].Outcomes = settings.StepOutcomes{{Name: "approved", Rule: settings.RuleNext}, {Name: "rejected", Rule: settings.RuleStop}}
+	return loaded
+}
+
+// TestAnOutcomeWithTheRuleNextStartsTheStepsThatNeedItsStep proves that the loop follows the rule and not the name done.
+func TestAnOutcomeWithTheRuleNextStartsTheStepsThatNeedItsStep(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withBuildOutcomes())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, build.Run.ID, "approved")
+	check := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if check.Run.ID != "fix/check-1" {
+		t.Fatalf("after approved, %s started", check.Run.ID)
+	}
+}
+
+// TestAnOutcomeWithTheRuleStopMakesTheTaskNotDoneWithTheOutcomeAsItsReason proves that any stop Outcome is a Not Done Reason.
+func TestAnOutcomeWithTheRuleStopMakesTheTaskNotDoneWithTheOutcomeAsItsReason(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withBuildOutcomes())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, build.Run.ID, "rejected")
+
+	waitFor(t, events, event.TaskChanged, notDoneBecause("fix", "rejected"))
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a Run started after rejected: %+v", received.Run)
+		}
+	}
+}

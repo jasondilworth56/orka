@@ -97,6 +97,63 @@ type Step struct {
 	Worker string `yaml:"worker"`
 	// Needs names the Steps that must be Done before this Step starts.
 	Needs []string `yaml:"needs"`
+	// Outcomes is the list as written. If it is nil, the Step gets the Outcomes of its Step Kind.
+	Outcomes StepOutcomes `yaml:"outcomes"`
+}
+
+// Rule says what the loop does after a Run ends with an Outcome.
+type Rule string
+
+const (
+	// RuleNext lets the Steps that need this Step start.
+	RuleNext Rule = "next"
+	// RuleStop makes the Task Not Done, with the Outcome as the Not Done Reason.
+	RuleStop Rule = "stop"
+)
+
+// StepOutcome is one Outcome of a Step, with its rule.
+type StepOutcome struct {
+	Name run.Outcome
+	Rule Rule
+}
+
+// StepOutcomes is the outcomes list of a Step, as written.
+type StepOutcomes []StepOutcome
+
+// maxOutcomes is the number of keys, 1 to 9, that the board gives to the Outcomes of a Step.
+const maxOutcomes = 9
+
+// UnmarshalYAML reads each item as a plain name with its default rule, or as a map of one name to its rule.
+// The start-up check checks the names and the rules.
+func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.SequenceNode {
+		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: outcomes must be a list of Outcome names", node.Line)}}
+	}
+	read := StepOutcomes{}
+	var problems []string
+	for _, item := range node.Content {
+		switch {
+		case item.Kind == yaml.ScalarNode:
+			read = append(read, StepOutcome{Name: run.Outcome(item.Value), Rule: defaultRule(run.Outcome(item.Value))})
+		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.ScalarNode:
+			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: Rule(item.Content[1].Value)})
+		default:
+			problems = append(problems, fmt.Sprintf("line %d: an Outcome is a name, or one name and its rule, such as approved: next", item.Line))
+		}
+	}
+	if problems != nil {
+		return &yaml.TypeError{Errors: problems}
+	}
+	*outcomes = read
+	return nil
+}
+
+// defaultRule gives the rule of an Outcome written as a plain name: done goes on, and every other Outcome stops.
+func defaultRule(outcome run.Outcome) Rule {
+	if outcome == run.OutcomeDone {
+		return RuleNext
+	}
+	return RuleStop
 }
 
 // StepWorker gives the Worker of the named Step, from the settings and not from a Run Record, which an agent can edit.
@@ -125,14 +182,49 @@ func (loaded Settings) HasStepKind(kind string) bool {
 	return slices.ContainsFunc(loaded.Steps, func(step Step) bool { return step.Kind == kind })
 }
 
-// StepOutcomes gives the Outcomes that a Run of the named Step can end with, from the Step Kind in the settings.
+// StepOutcomes gives the Outcomes that a Run of the named Step can end with, in order, with failed at the end.
 func (loaded Settings) StepOutcomes(stepName string) []run.Outcome {
-	for _, step := range loaded.Steps {
-		if step.Name == stepName {
-			return run.OutcomesFor(step.Kind)
+	list := stepOutcomeList(loaded.step(stepName))
+	names := make([]run.Outcome, len(list))
+	for index, outcome := range list {
+		names[index] = outcome.Name
+	}
+	return names
+}
+
+// OutcomeRule gives the rule of an Outcome of the named Step. An Outcome that is not on the list gives RuleStop, so a
+// Run Record whose Outcome the settings no longer list stops the Task and does not let it go on by mistake.
+func (loaded Settings) OutcomeRule(stepName string, outcome run.Outcome) Rule {
+	for _, listed := range stepOutcomeList(loaded.step(stepName)) {
+		if listed.Name == outcome {
+			return listed.Rule
 		}
 	}
-	return run.OutcomesFor("")
+	return RuleStop
+}
+
+// step gives the named Step, or an empty Step if the settings have no Step with that name.
+func (loaded Settings) step(stepName string) Step {
+	for _, step := range loaded.Steps {
+		if step.Name == stepName {
+			return step
+		}
+	}
+	return Step{}
+}
+
+// stepOutcomeList gives the Outcomes of a Step with their rules: its own list or its Step Kind's, with failed at the end.
+func stepOutcomeList(step Step) []StepOutcome {
+	list := slices.Clone(step.Outcomes)
+	if list == nil {
+		for _, outcome := range run.OutcomesFor(step.Kind) {
+			list = append(list, StepOutcome{Name: outcome, Rule: defaultRule(outcome)})
+		}
+	}
+	if !slices.ContainsFunc(list, func(listed StepOutcome) bool { return listed.Name == run.OutcomeFailed }) {
+		list = append(list, StepOutcome{Name: run.OutcomeFailed, Rule: RuleStop})
+	}
+	return list
 }
 
 // AgentKinds gives the Step Kind of each Step whose Worker is an agent. It is empty when no Step uses an agent.
@@ -428,6 +520,7 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 			continue
 		}
 		problems = append(problems, checkStepKind(index, step, worker)...)
+		problems = append(problems, checkOutcomes(index, step.Outcomes)...)
 	}
 	for index, step := range steps {
 		for _, need := range step.Needs {
@@ -439,6 +532,38 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 	problems = append(problems, checkTriage(steps)...)
 	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
 		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
+	}
+	return problems
+}
+
+// checkOutcomes checks the outcomes list of the Step at index, if the Step has one.
+func checkOutcomes(index int, outcomes StepOutcomes) []error {
+	if outcomes == nil {
+		return nil
+	}
+	if len(outcomes) == 0 {
+		return []error{fmt.Errorf("steps[%d].outcomes is empty: name the Outcomes, or leave out the key to use the Outcomes of the Step Kind", index)}
+	}
+	var problems []error
+	seen := map[run.Outcome]bool{}
+	for item, outcome := range outcomes {
+		path := fmt.Sprintf("steps[%d].outcomes[%d]", index, item)
+		if _, err := run.ParseOutcome(string(outcome.Name)); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", path, err))
+		}
+		if seen[outcome.Name] {
+			problems = append(problems, fmt.Errorf("%s: the Step already has the Outcome %s", path, outcome.Name))
+		}
+		seen[outcome.Name] = true
+		switch {
+		case outcome.Rule != RuleNext && outcome.Rule != RuleStop:
+			problems = append(problems, fmt.Errorf("%s: unknown rule %q: use next or stop", path, outcome.Rule))
+		case outcome.Name == run.OutcomeFailed && outcome.Rule != RuleStop:
+			problems = append(problems, fmt.Errorf("%s: the rule of failed is always stop", path))
+		}
+	}
+	if count := len(stepOutcomeList(Step{Outcomes: outcomes})); count > maxOutcomes {
+		problems = append(problems, fmt.Errorf("steps[%d].outcomes has %d Outcomes with failed: the maximum is %d, one for each key of the board", index, count, maxOutcomes))
 	}
 	return problems
 }

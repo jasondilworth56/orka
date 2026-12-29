@@ -206,6 +206,17 @@ func TestTheAgentsPromptNamesTheTaskBranchAndTheBaseBranch(t *testing.T) {
 		"Follow your own rules and the repository's rules for commits, pushes and pull requests.")
 }
 
+// TestTheAgentsPromptNamesTheOutcomesOfTheStepFromTheSettings proves that the agent learns the Step's own list.
+func TestTheAgentsPromptNamesTheOutcomesOfTheStepFromTheSettings(t *testing.T) {
+	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)
+	folder := project(t, agentSettings("true")+"    outcomes:\n      - approved: next\n      - blocked\n", map[string]string{"fix.md": "---\n---\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+	orka.waitForLine(t, "Run started: fix/build-1")
+
+	testproject.AssertContains(t, waitForFile(t, filepath.Join(folder, "prompt.seen")), "End the Run with one of these Outcomes: approved, blocked or failed.")
+}
+
 // TestTheBaseBranchComesFromOriginWhenTheSettingsGiveNone proves the default for a Markdown Source.
 func TestTheBaseBranchComesFromOriginWhenTheSettingsGiveNone(t *testing.T) {
 	withFakeAgent(t, `prompt=$(printf '%s' "$*" | sed 's/.*Read the file \([^ ]*\) and.*/\1/'); cp "$prompt" "$ORKA_PROJECT/prompt.seen"; sleep 30`)

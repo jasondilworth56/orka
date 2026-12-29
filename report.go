@@ -129,7 +129,7 @@ func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Ru
 	}
 	outcome, err := orkarun.ParseOutcome(outcomeText)
 	if outcomeText == "" {
-		err = errors.New("no outcome: give --outcome done or --outcome failed")
+		err = errors.New("no outcome: give --outcome with an Outcome of the Step")
 	}
 	if err != nil {
 		problems = append(problems, err)

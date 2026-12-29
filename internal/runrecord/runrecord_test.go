@@ -81,3 +81,21 @@ func TestARecordWhoseIDIsNotItsPlaceIsRefused(t *testing.T) {
 		t.Fatal("Decode accepted a record in the wrong place")
 	}
 }
+
+// TestARunRecordWithAnOutcomeThatIsNotABuiltInNameIsRead proves that an Outcome from the Project Settings comes back in each style.
+func TestARunRecordWithAnOutcomeThatIsNotABuiltInNameIsRead(t *testing.T) {
+	for _, style := range []runrecord.Style{runrecord.NoDashes, runrecord.Plain} {
+		written := sample()
+		written.Outcome = "changes-needed"
+		encoded, err := runrecord.Encode(written, style)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		read, err := runrecord.Decode(encoded, written.Summary, written.ID)
+
+		if err != nil || read.Outcome != "changes-needed" {
+			t.Errorf("style %v: Outcome = %q, err = %v", style, read.Outcome, err)
+		}
+	}
+}
