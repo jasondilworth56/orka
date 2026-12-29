@@ -3,6 +3,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -176,18 +177,22 @@ func sortedIDs(previous, current map[string]task.Task) []string {
 	return ids
 }
 
-// startedFirst returns the Task IDs of a map with the In Progress Tasks first, so that started work gets a free place
-// before a Ready Task. Inside each group, the IDs stay in order.
+// startedFirst returns the Task IDs of a map in start order: the In Progress Tasks first, so that started work gets a free
+// place before a Ready Task, then by Priority and number.
 func startedFirst(tasks map[string]task.Task) []string {
-	var started, others []string
-	for _, id := range sortedTaskIDs(tasks) {
-		if tasks[id].State == task.InProgress {
-			started = append(started, id)
-		} else {
-			others = append(others, id)
-		}
+	ids := slices.Collect(maps.Keys(tasks))
+	slices.SortFunc(ids, func(first, second string) int {
+		return cmp.Or(cmp.Compare(startedRank(tasks[first]), startedRank(tasks[second])), task.CompareStartOrder(tasks[first], tasks[second]))
+	})
+	return ids
+}
+
+// startedRank gives an In Progress Task the place before every other Task in the start order.
+func startedRank(candidate task.Task) int {
+	if candidate.State == task.InProgress {
+		return 0
 	}
-	return append(started, others...)
+	return 1
 }
 
 // sortedTaskIDs returns the Task IDs of a map in order.

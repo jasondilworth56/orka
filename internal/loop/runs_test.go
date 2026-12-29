@@ -448,6 +448,16 @@ func TestIssueNumbersStartInNumberOrder(t *testing.T) {
 	}
 }
 
+// TestAHighPriorityTaskStartsBeforeALowerNumberWithNoPriority proves that Priority comes before the Task number.
+func TestAHighPriorityTaskStartsBeforeALowerNumberWithNoPriority(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"5.md": "---\n---\n", "9.md": "---\npriority: high\n---\n"})
+	_, events, _ := runningWith(t, project, withStep("sleep 30"))
+
+	if first := waitFor(t, events, event.RunStarted, anyEvent); first.Run.TaskID != "9" {
+		t.Fatalf("first started Task = %s, want 9", first.Run.TaskID)
+	}
+}
+
 // TestAnOpenRunWithNoWorkerIsFailed proves finding C4: a Run Record that no process of this copy holds cannot keep a place.
 func TestAnOpenRunWithNoWorkerIsFailed(t *testing.T) {
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: done\n---\n"})
