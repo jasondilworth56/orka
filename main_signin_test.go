@@ -154,6 +154,22 @@ func TestACallbackWithTheWrongStateGivesNoKeyAndDoesNotStopTheSignIn(t *testing.
 	}
 }
 
+// TestARefusedKeyExchangeGivesAnErrorWithoutTheAnswerBody proves that an OpenRouter refusal cannot put a key in the terminal.
+func TestARefusedKeyExchangeGivesAnErrorWithoutTheAnswerBody(t *testing.T) {
+	server, home := withFakeOpenRouter(t)
+	server.RefuseKeys()
+
+	stdout, stderr, code := signIn(t, server)
+
+	_, err := os.Stat(filepath.Join(home, "secrets.yaml"))
+	if code != 1 || !strings.Contains(stderr, "HTTP 403") || !os.IsNotExist(err) {
+		t.Fatalf("sign-in = %q, %d; secrets.yaml stat = %v", stderr, code, err)
+	}
+	if strings.Contains(stdout+stderr, "forbidden") || strings.Contains(stdout+stderr, fakeopenrouter.Key) {
+		t.Fatalf("sign-in printed the answer body: %q, %q", stdout, stderr)
+	}
+}
+
 // TestTheSignOutTurnsRoutingOff proves that orka sign-out openrouter removes the key.
 func TestTheSignOutTurnsRoutingOff(t *testing.T) {
 	server, home := withFakeOpenRouter(t)

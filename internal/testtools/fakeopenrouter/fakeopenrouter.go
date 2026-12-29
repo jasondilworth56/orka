@@ -22,6 +22,17 @@ type Server struct {
 
 	mutex      sync.Mutex
 	challenges map[string]string
+	refuseKeys bool
+}
+
+// RefusalBody is the answer body of a refused key exchange. It holds the Key, so a test can see if an error leaks the body.
+const RefusalBody = `{"error":"forbidden","key":"` + Key + `"}`
+
+// RefuseKeys makes each later key exchange answer HTTP 403 with RefusalBody.
+func (server *Server) RefuseKeys() {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.refuseKeys = true
 }
 
 // New starts a fake OpenRouter.
@@ -65,7 +76,13 @@ func (server *Server) keys(w http.ResponseWriter, r *http.Request) {
 	server.mutex.Lock()
 	want, found := server.challenges[request.Code]
 	delete(server.challenges, request.Code)
+	refuse := server.refuseKeys
 	server.mutex.Unlock()
+
+	if refuse {
+		http.Error(w, RefusalBody, http.StatusForbidden)
+		return
+	}
 
 	sum := sha256.Sum256([]byte(request.CodeVerifier))
 	if !found || request.Method != "S256" || base64.RawURLEncoding.EncodeToString(sum[:]) != want {
