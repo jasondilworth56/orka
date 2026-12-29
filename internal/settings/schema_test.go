@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/jasondilworth56/orka/internal/settings"
 )
 
@@ -67,6 +69,10 @@ func yamlKeys(structType reflect.Type) map[string]reflect.Type {
 // assertSchemaMatchesType fails the test where the schema and the settings type at path have different keys or types.
 func assertSchemaMatchesType(t *testing.T, path string, schema map[string]any, goType reflect.Type) {
 	t.Helper()
+	if reflect.PointerTo(goType).Implements(reflect.TypeFor[yaml.Unmarshaler]()) {
+		assertSchemaMatchesCustomType(t, path, schema, goType)
+		return
+	}
 	switch goType.Kind() {
 	case reflect.Pointer:
 		assertSchemaMatchesType(t, path, schema, goType.Elem())
@@ -97,6 +103,15 @@ func assertSchemaMatchesType(t *testing.T, path string, schema map[string]any, g
 		if schema["type"] != "boolean" {
 			t.Errorf("%s: the schema type is %v, the settings read true or false", path, schema["type"])
 		}
+	}
+}
+
+// assertSchemaMatchesCustomType checks a type that reads its own YAML: a list in the settings must be an array in the schema.
+// The tests of the type's start-up check cover its items.
+func assertSchemaMatchesCustomType(t *testing.T, path string, schema map[string]any, goType reflect.Type) {
+	t.Helper()
+	if goType.Kind() == reflect.Slice && schema["type"] != "array" {
+		t.Errorf("%s: the schema type is %v, the settings read a list", path, schema["type"])
 	}
 }
 
