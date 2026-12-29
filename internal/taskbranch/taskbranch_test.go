@@ -404,3 +404,156 @@ func gitList(t *testing.T, project string, args ...string) string {
 	}
 	return strings.TrimSpace(string(output))
 }
+
+// merged runs Merged with main as the Base Branch and fails the test if it fails.
+func merged(t *testing.T, project, name string) bool {
+	t.Helper()
+	isMerged, err := taskbranch.Merged(project, "main", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return isMerged
+}
+
+// TestATaskBranchWhoseCommitsWereRebasedOntoTheBaseBranchIsMerged proves that a rebased merge counts as merged.
+func TestATaskBranchWhoseCommitsWereRebasedOntoTheBaseBranchIsMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	commitFile(t, project, "main", "base.txt", "base")
+	testproject.Git(t, project, "cherry-pick", name)
+
+	if !merged(t, project, name) {
+		t.Fatal("the rebased Task Branch is not merged")
+	}
+}
+
+// TestATaskBranchWithACommitThatTheBaseBranchDoesNotHaveIsNotMerged proves that orka keeps work that is not merged.
+func TestATaskBranchWithACommitThatTheBaseBranchDoesNotHaveIsNotMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+
+	if merged(t, project, name) {
+		t.Fatal("a Task Branch with its own commit is merged")
+	}
+}
+
+// TestATaskBranchWithAChangeOnlyInAMergeCommitIsNotMerged proves that orka keeps a change that git cherry cannot see.
+func TestATaskBranchWithAChangeOnlyInAMergeCommitIsNotMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	testproject.Git(t, project, "branch", "side", "main")
+	commitFile(t, project, name, "task.txt", "task")
+	commitFile(t, project, "side", "side.txt", "side")
+	testproject.Git(t, project, "checkout", "--quiet", name)
+	testproject.Git(t, project, "merge", "--quiet", "--no-ff", "--no-commit", "side")
+	if err := os.WriteFile(filepath.Join(project, "merge.txt"), []byte("merge"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "add", "merge.txt")
+	testproject.Git(t, project, "commit", "--quiet", "--message", "merge side")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	testproject.Git(t, project, "cherry-pick", name+"~1", "side")
+
+	if merged(t, project, name) {
+		t.Fatal("a Task Branch with a change only in a merge commit is merged")
+	}
+}
+
+// TestATaskBranchThatDiffersFromTheBaseBranchOnlyInIndentationIsNotMerged proves that orka keeps a change that the
+// patch IDs of git cherry ignore.
+func TestATaskBranchThatDiffersFromTheBaseBranchOnlyInIndentationIsNotMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, "main", "f.yml", "c:\nd: 2\n")
+	commitFile(t, project, name, "f.yml", "c:\n  d: 2\n")
+
+	if merged(t, project, name) {
+		t.Fatal("a Task Branch with a change of indentation is merged")
+	}
+}
+
+// TestATaskBranchWithACommitOnlyOnOriginIsNotMerged proves that orka keeps a Task Branch that someone pushed more work to.
+func TestATaskBranchWithACommitOnlyOnOriginIsNotMerged(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	testproject.Git(t, project, "push", "--quiet", "origin", name)
+	testproject.Git(t, project, "branch", "--force", name, "main")
+
+	if merged(t, project, name) {
+		t.Fatal("a Task Branch with a commit on origin is merged")
+	}
+}
+
+// TestDeleteRefusesATaskBranchThatAWorktreeHasCheckedOut proves that orka never takes the branch from a person's folder.
+func TestDeleteRefusesATaskBranchThatAWorktreeHasCheckedOut(t *testing.T) {
+	project := repo(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	testproject.Git(t, project, "worktree", "add", "--quiet", filepath.Join(t.TempDir(), "mine"), name)
+
+	if err := taskbranch.Delete(project, "main", name); err == nil {
+		t.Fatal("Delete deleted a Task Branch that a worktree has checked out")
+	}
+}
+
+// TestDeleteRefusesATaskBranchThatIsNotMerged proves that Delete checks the rule itself.
+func TestDeleteRefusesATaskBranchThatIsNotMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+
+	if err := taskbranch.Delete(project, "main", name); err == nil {
+		t.Fatal("Delete deleted a Task Branch that is not merged")
+	}
+}
+
+// TestLeftGivesEachLocalTaskBranch proves how the cleanup finds Task Branches, also of Tasks that the Source no longer lists.
+func TestLeftGivesEachLocalTaskBranch(t *testing.T) {
+	project := repo(t)
+	ensure(t, project, task.Task{ID: "8", Title: "Eight"})
+	ensure(t, project, task.Task{ID: "fix"})
+
+	left, err := taskbranch.Left(project)
+
+	if err != nil || strings.Join(left, " ") != "orka/8-eight orka/fix" {
+		t.Fatalf("left = %v, %v", left, err)
+	}
+}
+
+// TestTaskOfPrefersAKnownMarkdownTaskIDToANumber proves that orka/2026-fix belongs to the Task 2026-fix when it is known.
+func TestTaskOfPrefersAKnownMarkdownTaskIDToANumber(t *testing.T) {
+	if owner := taskbranch.TaskOf("orka/2026-fix", []string{"2026-fix"}); owner != "2026-fix" {
+		t.Fatalf("owner = %q", owner)
+	}
+}
+
+// TestTaskOfTakesTheNumberBeforeTheSlugOfATaskThatIsNotKnown proves how orka finds the Task of a branch that the Source no longer lists.
+func TestTaskOfTakesTheNumberBeforeTheSlugOfATaskThatIsNotKnown(t *testing.T) {
+	if owner := taskbranch.TaskOf("orka/34-git-cleanup", nil); owner != "34" {
+		t.Fatalf("owner = %q", owner)
+	}
+}
+
+// TestFetchBaseGetsTheLatestBaseBranchFromOrigin proves that orka can see a merge that the code host made.
+func TestFetchBaseGetsTheLatestBaseBranchFromOrigin(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	commitFile(t, project, "main", "base.txt", "base")
+	testproject.Git(t, project, "push", "--quiet", "origin", "main")
+	testproject.Git(t, project, "update-ref", "-d", "refs/remotes/origin/main")
+
+	if err := taskbranch.FetchBase(project, "main"); err != nil {
+		t.Fatal(err)
+	}
+
+	if commitOf(t, project, "refs/remotes/origin/main") != commitOf(t, project, "main") {
+		t.Fatal("origin/main is not the latest main")
+	}
+}
