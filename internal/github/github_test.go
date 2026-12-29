@@ -545,3 +545,40 @@ func TestTheSourceKnowsTheReposDefaultBranch(t *testing.T) {
 		t.Fatalf("DefaultBranch = %q", opened.DefaultBranch())
 	}
 }
+
+// TestAPriorityLabelGivesItsPriorityInAnyLetterCase proves that GitHub compares a Priority label without case.
+func TestAPriorityLabelGivesItsPriorityInAnyLetterCase(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"Priority: HIGH"}})
+	server.AddIssue(fakegithub.Issue{Number: 2, Labels: []string{"priority: Low"}})
+
+	tasks := listTasks(t, opened)
+
+	if tasks["1"].Priority != task.High || tasks["2"].Priority != task.Low {
+		t.Fatalf("priorities = %q and %q, want high and low", tasks["1"].Priority, tasks["2"].Priority)
+	}
+}
+
+// TestTheHighestPriorityLabelOfAnIssueCounts proves that two Priority labels give the higher one.
+func TestTheHighestPriorityLabelOfAnIssueCounts(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"priority: low", "priority: medium"}})
+
+	tasks := listTasks(t, opened)
+
+	if tasks["1"].Priority != task.Medium {
+		t.Fatalf("priority = %q, want medium", tasks["1"].Priority)
+	}
+}
+
+// TestAnUnknownPriorityLabelIsIgnored proves that a Priority label with an unknown name gives no Priority and no error.
+func TestAnUnknownPriorityLabelIsIgnored(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"priority: urgent"}})
+
+	tasks := listTasks(t, opened)
+
+	if len(tasks) != 1 || tasks["1"].Priority != task.NoPriority {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+}

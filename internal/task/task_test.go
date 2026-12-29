@@ -52,3 +52,58 @@ func TestEachTaskStatePrintsWithTheNameFromTheGlossary(t *testing.T) {
 		}
 	}
 }
+
+// TestAnEmptyPriorityIsNoPriority proves that a Task with no priority has no Priority.
+func TestAnEmptyPriorityIsNoPriority(t *testing.T) {
+	priority, err := task.ParsePriority("")
+	if err != nil || priority != task.NoPriority {
+		t.Fatalf("ParsePriority(\"\") = %q, %v, want no Priority", priority, err)
+	}
+}
+
+// TestEachPriorityIsReadFromItsName proves the three names that a Task can give for its Priority.
+func TestEachPriorityIsReadFromItsName(t *testing.T) {
+	want := map[string]task.Priority{"high": task.High, "medium": task.Medium, "low": task.Low}
+	for text, wantPriority := range want {
+		priority, err := task.ParsePriority(text)
+		if err != nil || priority != wantPriority {
+			t.Errorf("ParsePriority(%q) = %q, %v, want %q", text, priority, err, wantPriority)
+		}
+	}
+}
+
+// TestAnUnknownPriorityIsAnErrorThatNamesTheKnownPriorities proves that a typo in a Priority does not pass.
+func TestAnUnknownPriorityIsAnErrorThatNamesTheKnownPriorities(t *testing.T) {
+	_, err := task.ParsePriority("urgent")
+	if err == nil || err.Error() != `unknown priority "urgent": use high, medium or low` {
+		t.Fatalf("ParsePriority(\"urgent\") error = %v", err)
+	}
+}
+
+// TestAHighPriorityTaskStartsBeforeAHigherNumberWithNoPriority proves that Priority comes before the Task number.
+func TestAHighPriorityTaskStartsBeforeAHigherNumberWithNoPriority(t *testing.T) {
+	high := task.Task{ID: "10", Priority: task.High}
+	none := task.Task{ID: "5"}
+	if task.CompareStartOrder(high, none) >= 0 {
+		t.Fatalf("high Task 10 does not come before Task 5 with no Priority")
+	}
+}
+
+// TestNoPriorityStartsBeforeLowAndAfterMedium proves the place of a Task with no Priority.
+func TestNoPriorityStartsBeforeLowAndAfterMedium(t *testing.T) {
+	medium := task.Task{ID: "9", Priority: task.Medium}
+	none := task.Task{ID: "1"}
+	low := task.Task{ID: "2", Priority: task.Low}
+	if task.CompareStartOrder(medium, none) >= 0 || task.CompareStartOrder(none, low) >= 0 {
+		t.Fatalf("order is not medium, no Priority, low")
+	}
+}
+
+// TestTasksWithTheSamePriorityStartInNumberOrder proves that the number decides inside one Priority.
+func TestTasksWithTheSamePriorityStartInNumberOrder(t *testing.T) {
+	five := task.Task{ID: "5", Priority: task.High}
+	ten := task.Task{ID: "10", Priority: task.High}
+	if task.CompareStartOrder(five, ten) >= 0 {
+		t.Fatalf("Task 5 does not come before Task 10 with the same Priority")
+	}
+}
