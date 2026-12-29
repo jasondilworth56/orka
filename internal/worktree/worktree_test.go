@@ -96,3 +96,27 @@ func TestCheckedOutInGivesNothingForABranchThatNoWorktreeHas(t *testing.T) {
 		t.Fatalf("folder = %q, %v", folder, err)
 	}
 }
+
+// TestRemoveEmptyFoldersRemovesTheFolderOfATaskWithNoWorktreeAndKeepsTheOthers proves that no empty Task folder stays behind.
+func TestRemoveEmptyFoldersRemovesTheFolderOfATaskWithNoWorktreeAndKeepsTheOthers(t *testing.T) {
+	project := repoWithBranch(t)
+	add(t, project, "7/build-1")
+	if err := worktree.Remove(project, "7/build-1"); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "branch", "orka/8", "main")
+	if _, err := worktree.Add(project, "8/build-1", "orka/8"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := worktree.RemoveEmptyFolders(project); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(project, ".orka", "worktrees", "7")); !os.IsNotExist(err) {
+		t.Fatal("the empty folder of Task 7 is still there")
+	}
+	if !worktree.Exists(project, "8/build-1") {
+		t.Fatal("the Worktree of Task 8 is gone")
+	}
+}

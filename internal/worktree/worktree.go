@@ -61,6 +61,25 @@ func Remove(projectFolder, runID string) error {
 	return err
 }
 
+// RemoveEmptyFolders removes the folder of each Task in Folder that holds no Worktree, and drops what git knows of
+// Worktrees whose folder is gone.
+func RemoveEmptyFolders(projectFolder string) error {
+	entries, err := os.ReadDir(filepath.Join(projectFolder, Folder))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		taskFolder := filepath.Join(projectFolder, Folder, entry.Name())
+		if inside, err := os.ReadDir(taskFolder); err == nil && len(inside) == 0 {
+			if err := os.Remove(taskFolder); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = gittrack.Run(projectFolder, "worktree", "prune")
+	return err
+}
+
 // Exists reports whether the folder of the Worktree of a Run is there.
 func Exists(projectFolder, runID string) bool {
 	relative, err := RelativePath(runID)
