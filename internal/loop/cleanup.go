@@ -71,7 +71,7 @@ func (loop *looper) joinTarget(taskID string) (string, error) {
 		return "", err
 	}
 	for _, name := range names {
-		if taskbranch.TaskOf(name, []string{taskID}) == taskID {
+		if taskbranch.TaskOf(loop.config.Settings.Source, name, []string{taskID}) == taskID {
 			return "refs/heads/" + name, nil
 		}
 	}
@@ -93,7 +93,7 @@ func (loop *looper) deleteTaskBranches(current map[string]task.Task, finished fu
 	knownIDs := sortedTaskIDs(current)
 	var changes []event.Event
 	for _, name := range names {
-		taskID := taskbranch.TaskOf(name, knownIDs)
+		taskID := taskbranch.TaskOf(loop.config.Settings.Source, name, knownIDs)
 		if !finished(taskID) || hasRunBranch(runIDs, taskID) {
 			continue
 		}

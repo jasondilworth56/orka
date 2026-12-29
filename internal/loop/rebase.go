@@ -25,7 +25,7 @@ func (loop *looper) rebaseFirst(candidate task.Task, runs []run.Run, steps []set
 		return steps, nil
 	}
 	project := loop.config.ProjectFolder
-	name, moved, err := taskbranch.Rebase(project, loop.config.BaseBranch, candidate)
+	name, moved, err := taskbranch.Rebase(project, loop.config.BaseBranch, loop.config.Settings.Source, candidate)
 	if errors.Is(err, taskbranch.ErrConflict) {
 		if rebaseStep, found := loop.config.Settings.RebaseStep(); found {
 			delete(loop.memory.rebaseErrors, candidate.ID)
@@ -98,7 +98,7 @@ func (loop *looper) finishRebaseRuns(current map[string]task.Task, runsByTask ma
 		if err != nil || !goesOn(loop.config.Settings, ended) {
 			continue
 		}
-		taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, ownerOf(current, ended.TaskID))
+		taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, loop.config.Settings.Source, ownerOf(current, ended.TaskID))
 		if err == nil {
 			err = taskbranch.PushRebased(project, taskBranch)
 		}

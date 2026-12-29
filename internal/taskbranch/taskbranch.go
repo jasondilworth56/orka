@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -35,20 +34,17 @@ var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 // ErrConflict is the error of a Rebase that stopped on a conflict. The Task Branch is as it was before the Rebase.
 var ErrConflict = errors.New("the Task Branch conflicts with the Base Branch")
 
-// Name gives the Task Branch name of a Task that has no branch yet.
-func Name(owner task.Task) string {
-	if !isNumber(owner.ID) {
-		return Prefix + owner.ID
-	}
-	if slug := slugOf(owner.Title); slug != "" {
+// Name gives the Task Branch name of a Task that has no branch yet. Only a Source whose IDs are numbers gives a slug.
+func Name(source settings.Source, owner task.Task) string {
+	if slug := slugOf(owner.Title); slug != "" && slugged(source) {
 		return Prefix + owner.ID + "-" + slug
 	}
 	return Prefix + owner.ID
 }
 
 // Ensure finds the Task Branch of a Task, or makes it from the Base Branch, and gives its name.
-func Ensure(projectFolder, base string, owner task.Task) (string, error) {
-	ref, err := find(projectFolder, owner.ID)
+func Ensure(projectFolder, base string, source settings.Source, owner task.Task) (string, error) {
+	ref, err := find(projectFolder, source, owner.ID)
 	if err != nil {
 		return "", err
 	}
@@ -63,7 +59,7 @@ func Ensure(projectFolder, base string, owner task.Task) (string, error) {
 		return name, err
 	}
 
-	name, err := checked(Name(owner))
+	name, err := checked(Name(source, owner))
 	if err != nil {
 		return "", err
 	}
@@ -82,8 +78,8 @@ func BaseRef(projectFolder, base string) string {
 // Rebase rebases the local Task Branch of a Task on the latest Base Branch, and gives its name and whether it moved.
 // A Task with no local Task Branch has nothing to rebase, so Rebase gives "". On a conflict, the Task Branch stays as it
 // was and the error is ErrConflict.
-func Rebase(projectFolder, base string, owner task.Task) (string, bool, error) {
-	ref, err := find(projectFolder, owner.ID)
+func Rebase(projectFolder, base string, source settings.Source, owner task.Task) (string, bool, error) {
+	ref, err := find(projectFolder, source, owner.ID)
 	name, isLocal := strings.CutPrefix(ref, localRefs)
 	if err != nil || !isLocal {
 		return "", false, err
@@ -150,7 +146,7 @@ func rebaseApart(projectFolder, commit, onto string) (string, error) {
 
 // find gives the full ref of the branch that already belongs to a Task, local before origin, or "" if there is none.
 // A Task keeps its first name, so a new title does not give it a second branch.
-func find(projectFolder, id string) (string, error) {
+func find(projectFolder string, source settings.Source, id string) (string, error) {
 	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+Prefix, originRefs+Prefix)
 	if err != nil {
 		return "", err
@@ -158,19 +154,22 @@ func find(projectFolder, id string) (string, error) {
 	for ref := range strings.Lines(output) {
 		ref = strings.TrimSpace(ref)
 		name := strings.TrimPrefix(strings.TrimPrefix(ref, localRefs), originRefs)
-		if belongsTo(name, id) {
+		if belongsTo(name, id, slugged(source)) {
 			return ref, nil
 		}
 	}
 	return "", nil
 }
 
-// belongsTo reports whether a branch name is the Task Branch of the Task. The hyphen stops Task 3 from taking orka/30-x.
-func belongsTo(name, id string) bool {
-	if name == Prefix+id {
-		return true
-	}
-	return isNumber(id) && strings.HasPrefix(name, Prefix+id+"-")
+// belongsTo reports whether a branch name is the Task Branch of the Task. A name with a slug counts only if the Source
+// gives slugs, so the Markdown Task "7-fix-login" cannot take the branch of Task 7. The hyphen stops Task 3 from taking orka/30-x.
+func belongsTo(name, id string, isSlugged bool) bool {
+	return name == Prefix+id || isSlugged && strings.HasPrefix(name, Prefix+id+"-")
+}
+
+// slugged reports whether the Source gives Task Branches a slug. GitHub IDs are always numbers, so a slug cannot make two names clash.
+func slugged(source settings.Source) bool {
+	return source.Kind == "github"
 }
 
 // slugOf gives the title in lower case, with a hyphen for each run of other characters, cut at a hyphen near maxSlug.
@@ -183,12 +182,6 @@ func slugOf(title string) string {
 		return slug[:cut]
 	}
 	return slug[:maxSlug]
-}
-
-// isNumber reports whether a Task ID is a number, such as a GitHub issue number.
-func isNumber(id string) bool {
-	_, err := strconv.Atoi(id)
-	return err == nil
 }
 
 // checked gives the name if orka can put it into a prompt, because a branch from origin can have any name.
@@ -281,17 +274,18 @@ func Left(projectFolder string) ([]string, error) {
 	return names, nil
 }
 
-// TaskOf gives the ID of the Task that a Task Branch belongs to. It tries the known Task IDs first, because a Markdown
-// Task ID such as 2026-fix looks like Task 2026 with a slug. Otherwise it takes the number before the first hyphen.
-func TaskOf(name string, knownIDs []string) string {
+// TaskOf gives the ID of the Task that a Task Branch belongs to. It tries the known Task IDs first. Otherwise, if the
+// Source gives slugs, it takes the ID before the first hyphen.
+func TaskOf(source settings.Source, name string, knownIDs []string) string {
 	for _, id := range knownIDs {
-		if belongsTo(name, id) {
+		if belongsTo(name, id, slugged(source)) {
 			return id
 		}
 	}
 	rest := strings.TrimPrefix(name, Prefix)
-	if number, _, _ := strings.Cut(rest, "-"); isNumber(number) {
-		return number
+	if slugged(source) {
+		id, _, _ := strings.Cut(rest, "-")
+		return id
 	}
 	return rest
 }

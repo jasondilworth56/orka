@@ -301,7 +301,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		return nil, err
 	}
 	project := loop.config.ProjectFolder
-	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, ready)
+	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, loop.config.Settings.Source, ready)
 	if err != nil {
 		return nil, err
 	}
