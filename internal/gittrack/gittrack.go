@@ -37,3 +37,17 @@ func Run(projectFolder string, args ...string) (string, error) {
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
+
+// Holds reports whether upstream holds each commit of head, or a commit with the same change, so a rebased commit counts.
+func Holds(projectFolder, upstream, head string) (bool, error) {
+	output, err := Run(projectFolder, "cherry", upstream, head)
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(output) {
+		if strings.HasPrefix(line, "+") {
+			return false, nil
+		}
+	}
+	return true, nil
+}
