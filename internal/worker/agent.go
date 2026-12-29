@@ -49,6 +49,8 @@ type Agent struct {
 	Claude string
 	// Orka is the full path of this orka, for the rule that lets the agent run orka report and orka question.
 	Orka string
+	// Model is the model that Claude Code runs. If it is empty, Claude Code uses its default model.
+	Model string
 }
 
 // Tab is the Rex tab of one agent Run.
@@ -77,11 +79,15 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 		return nil, err
 	}
 	label := Label(agent.ProjectFolder, runID)
-	output, err := rex("run", "--focus=false", "--json", "--shell=none", "--keep-open",
-		"-c", agent.Folder, "--env", RunVariable+"="+runID, "--env", ProjectVariable+"="+agent.ProjectFolder, "--label", label,
-		"--", agent.Claude,
-		"--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
+	args := []string{"run", "--focus=false", "--json", "--shell=none", "--keep-open",
+		"-c", agent.Folder, "--env", RunVariable + "=" + runID, "--env", ProjectVariable + "=" + agent.ProjectFolder, "--label", label,
+		"--", agent.Claude}
+	if agent.Model != "" {
+		args = append(args, "--model", agent.Model)
+	}
+	args = append(args, "--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
 		"--", "Read the file "+promptPath+" and do what it says. It is your whole task in this session.")
+	output, err := rex(args...)
 	if err != nil {
 		// rex can open the tab and still fail after it, so look for the tab by its label and close it.
 		closeByLabel(agent.ProjectFolder, runID)

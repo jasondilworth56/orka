@@ -23,6 +23,8 @@ type Server struct {
 	mutex      sync.Mutex
 	challenges map[string]string
 	refuseKeys bool
+	pick       string
+	questions  []string
 }
 
 // RefusalBody is the answer body of a refused key exchange. It holds the Key, so a test can see if an error leaks the body.
@@ -35,12 +37,27 @@ func (server *Server) RefuseKeys() {
 	server.refuseKeys = true
 }
 
+// Pick makes each later chat answer give text as the model that the decision model picks.
+func (server *Server) Pick(text string) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.pick = text
+}
+
+// Questions gives the user message of each chat request with the Key, in order.
+func (server *Server) Questions() []string {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return append([]string(nil), server.questions...)
+}
+
 // New starts a fake OpenRouter.
 func New() *Server {
 	server := &Server{challenges: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /auth", server.auth)
 	mux.HandleFunc("POST /api/v1/auth/keys", server.keys)
+	mux.HandleFunc("POST /api/v1/chat/completions", server.chat)
 	server.Server = httptest.NewServer(mux)
 	return server
 }
@@ -91,4 +108,31 @@ func (server *Server) keys(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"key": Key, "user_id": "user-1"})
+}
+
+// chat answers a chat request with the Key with the text that Pick gave, and refuses any other key.
+func (server *Server) chat(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer "+Key {
+		http.Error(w, `{"error":"no auth"}`, http.StatusUnauthorized)
+		return
+	}
+	var request struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) == 0 {
+		http.Error(w, "bad JSON", http.StatusBadRequest)
+		return
+	}
+	server.mutex.Lock()
+	server.questions = append(server.questions, request.Messages[len(request.Messages)-1].Content)
+	pick := server.pick
+	server.mutex.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": pick}}},
+	})
 }

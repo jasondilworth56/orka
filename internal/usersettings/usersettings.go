@@ -51,6 +51,22 @@ func Folder() (string, error) {
 	return filepath.Join(home, ".config", "orka"), nil
 }
 
+// CacheFolder gives orka's cache folder: $ORKA_HOME/cache, or else ~/.cache/orka.
+func CacheFolder() (string, error) {
+	if os.Getenv("ORKA_HOME") != "" {
+		folder, err := Folder()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(folder, "cache"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot find the cache folder: %w", err)
+	}
+	return filepath.Join(home, ".cache", "orka"), nil
+}
+
 // ReadSecrets reads secrets.yaml in folder, and gives its Stamp for WriteSecrets.
 // A missing file gives empty Secrets. It refuses a file that the group or others can use.
 func ReadSecrets(folder string) (Secrets, safefile.Stamp, error) {
@@ -90,15 +106,6 @@ func WriteSecrets(folder string, secrets Secrets, before safefile.Stamp) error {
 		return fmt.Errorf("%s: %w", filepath.Join(folder, SecretsFile), err)
 	}
 	return nil
-}
-
-// Routing reports whether Routing is on, which is when secrets.yaml in folder holds an OpenRouter key.
-func Routing(folder string) (bool, error) {
-	secrets, _, err := ReadSecrets(folder)
-	if err != nil {
-		return false, err
-	}
-	return secrets.OpenRouter != nil && secrets.OpenRouter.Key != "", nil
 }
 
 // GitCanSeeSecrets reports whether secrets.yaml in folder is in a git work tree, and git does not ignore it.

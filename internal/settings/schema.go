@@ -60,6 +60,11 @@ func Schema(project Settings) []byte {
 			"type":        "integer",
 			"minimum":     1,
 		},
+		"routing": map[string]any{
+			"description": "false turns Routing off for this project. Only orka sign-in openrouter turns it on.",
+			"type":        "boolean",
+			"const":       false,
+		},
 		"source":      source,
 		"base_branch": pattern("The Base Branch. If it is empty, orka uses the default branch of the repo.", branchName.String()),
 		"workers": map[string]any{

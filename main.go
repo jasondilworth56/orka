@@ -20,6 +20,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/lock"
 	"github.com/jasondilworth56/orka/internal/loop"
+	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/printer"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safetext"
@@ -92,7 +93,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	userEvents, err := userSettingsEvents()
+	userRouting, err := routingSetup(loaded)
 	if err != nil {
 		return refuse(stderr, err)
 	}
@@ -114,10 +115,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		show(events, press, tui.People{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
 		close(shown)
 	}()
-	for _, userEvent := range userEvents {
+	for _, userEvent := range userRouting.events {
 		events <- userEvent
 	}
-	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base}
+	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base,
+		Chooser: userRouting.chooser, CacheFolder: userRouting.cacheFolder}
 	loop.Run(ctx, taskSource, config, events)
 	<-shown
 	return 0
@@ -172,25 +174,44 @@ func checkAgents(projectFolder string, loaded settings.Settings, opened source.S
 	return setup, errors.Join(append(problems, promptProblems...)...)
 }
 
-// userSettingsEvents gives the start-up Events of the User Settings: whether Routing is on, and a warning if git can see secrets.yaml.
-func userSettingsEvents() ([]event.Event, error) {
+// routing is the Routing setup of this copy of orka, with its start-up Events.
+type routing struct {
+	// chooser is nil when Routing is off.
+	chooser     *modelchooser.Chooser
+	cacheFolder string
+	events      []event.Event
+}
+
+// routingSetup reads the User Settings, and makes the Model Chooser if Routing is on and the Project Settings do not turn it off.
+// Its Events say whether Routing is on, and warn if git can see secrets.yaml.
+func routingSetup(loaded settings.Settings) (routing, error) {
 	folder, err := usersettings.Folder()
 	if err != nil {
-		return nil, err
+		return routing{}, err
 	}
-	routing, err := usersettings.Routing(folder)
+	secrets, _, err := usersettings.ReadSecrets(folder)
 	if err != nil {
-		return nil, err
+		return routing{}, err
 	}
 	now := time.Now()
-	if !routing {
-		return []event.Event{{Time: now, Kind: event.Routing, Message: "off"}}, nil
+	if secrets.OpenRouter == nil || secrets.OpenRouter.Key == "" {
+		return routing{events: []event.Event{{Time: now, Kind: event.Routing, Message: "off"}}}, nil
 	}
-	userEvents := []event.Event{{Time: now, Kind: event.Routing, Message: "on"}}
+	var setup routing
 	if usersettings.GitCanSeeSecrets(folder) {
-		userEvents = append(userEvents, event.Event{Time: now, Kind: event.SecretsInGit, Message: usersettings.GitWarning})
+		setup.events = append(setup.events, event.Event{Time: now, Kind: event.SecretsInGit, Message: usersettings.GitWarning})
 	}
-	return userEvents, nil
+	if loaded.RoutingOff() {
+		setup.events = append([]event.Event{{Time: now, Kind: event.Routing, Message: "off for this project"}}, setup.events...)
+		return setup, nil
+	}
+	setup.cacheFolder, err = usersettings.CacheFolder()
+	if err != nil {
+		return routing{}, err
+	}
+	setup.chooser = &modelchooser.Chooser{BaseURL: openRouterURL(), Key: secrets.OpenRouter.Key}
+	setup.events = append([]event.Event{{Time: now, Kind: event.Routing, Message: "on"}}, setup.events...)
+	return setup, nil
 }
 
 // stopSignals returns a context that ends on the first Ctrl-C or SIGTERM, and a channel that closes on the second.
