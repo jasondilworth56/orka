@@ -42,10 +42,10 @@ type flow struct {
 	done    map[string]bool
 	// stopped holds the Not Done Reason of each Step whose Run that counts ended and does not go on.
 	stopped map[string]string
-	// atMaximum is true when the latest back to Run sent the Task back past the maximum of its rule. The loop then starts
-	// no Run of a loop, and the Task waits for an unblock Run.
+	// atMaximum is true when a Run that counts sent the Task back past the maximum of its rule. The loop then starts
+	// no Run of a loop, even for a send that is inside its own maximum, and the Task waits for an unblock Run.
 	atMaximum bool
-	// unblockToStart is the unblock Step, if no Run of it has started since the Run that sent the Task past its maximum.
+	// unblockToStart is the unblock Step, if no Run of it has started since the first Run that sent the Task past its maximum.
 	unblockToStart []settings.Step
 }
 
@@ -56,6 +56,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 	latest := map[string]run.Run{}
 	backAt := map[string]time.Time{}
 	refused := map[string]bool{}
+	var refusedSenders []run.Run
 	for _, candidate := range runs {
 		if known, seen := latest[candidate.Step]; !seen || isLater(candidate, known) {
 			latest[candidate.Step] = candidate
@@ -66,6 +67,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		}
 		if sendsPastMaximum(loaded, runs, candidate) {
 			refused[candidate.ID] = true
+			refusedSenders = append(refusedSenders, candidate)
 		} else if candidate.Ended.After(backAt[target]) {
 			backAt[target] = candidate.Ended
 		}
@@ -78,9 +80,9 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 	}
 
 	progress := flow{counted: map[string]string{}, done: map[string]bool{}, stopped: map[string]string{}}
-	if sender, found := latestBackSend(loaded, runs); found && refused[sender.ID] {
+	if sentAt, found := firstSendThatCounts(refusedSenders, since); found {
 		progress.atMaximum = true
-		progress.unblockToStart = unblockStepDue(loaded, runs, sender.Ended)
+		progress.unblockToStart = unblockStepDue(loaded, runs, sentAt)
 	}
 	checked := map[string]bool{}
 	// The settings check refuses a loop of needs, so this recursion ends.
@@ -154,17 +156,17 @@ func sendsPastMaximum(loaded settings.Settings, runs []run.Run, sender run.Run) 
 	return sends > loaded.BackToMaximum(sender.Step, sender.Outcome)
 }
 
-// latestBackSend gives the Done Run that sent the Task back most recently, and whether there is one.
-func latestBackSend(loaded settings.Settings, runs []run.Run) (run.Run, bool) {
-	var latest run.Run
+// firstSendThatCounts gives when the first of the senders ended, among those that started at or after since. An earlier
+// sender belongs to an earlier time through the Steps, such as before a restart sent the Task back to the first Step.
+func firstSendThatCounts(senders []run.Run, since time.Time) (time.Time, bool) {
+	var sentAt time.Time
 	found := false
-	for _, candidate := range runs {
-		_, isBack := loaded.BackToTarget(candidate.Step, candidate.Outcome)
-		if isBack && candidate.State == run.Done && (!found || candidate.Ended.After(latest.Ended)) {
-			latest, found = candidate, true
+	for _, sender := range senders {
+		if !sender.Started.Before(since) && (!found || sender.Ended.Before(sentAt)) {
+			sentAt, found = sender.Ended, true
 		}
 	}
-	return latest, found
+	return sentAt, found
 }
 
 // sentBackBy gives the latest Done Run whose "back to" Outcome sends the Task to the named Step, if no Run of that Step
