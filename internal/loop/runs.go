@@ -423,6 +423,65 @@ func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Tim
 	return changes
 }
 
+// stopStaleRuns stops each open Run of an In Progress Task that no longer counts, such as a Run of a Step after the
+// Step that a Run sent the Task back to (ADR 0012). It marks the Run Failed in runsByTask too, so the rest of the pass
+// sees it as ended.
+func (loop *looper) stopStaleRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+	var changes []event.Event
+	for _, id := range sortedTaskIDs(current) {
+		if blocked[id] || current[id].State != task.InProgress {
+			continue
+		}
+		runs := runsByTask[id]
+		progress := readFlow(loop.config.Settings, runs)
+		failure := staleFailure(loop.config.Settings, runs)
+		for index, checked := range runs {
+			if checked.State.Ended() || !loop.hasStep(checked.Step) || progress.counted[checked.Step] == checked.ID {
+				continue
+			}
+			changes = append(changes, loop.stopRun(checked.ID, failure, now)...)
+			runs[index].State, runs[index].Failure, runs[index].Ended = run.Failed, failure, now
+		}
+	}
+	return changes
+}
+
+// hasStep reports whether the settings have a Step with the name. A Run of a Step that the settings no longer name is
+// not stale, so orka leaves it alone.
+func (loop *looper) hasStep(stepName string) bool {
+	return slices.ContainsFunc(loop.config.Settings.Steps, func(step settings.Step) bool { return step.Name == stepName })
+}
+
+// staleFailure gives the failure of a stopped Run: it names the latest Run that sent the Task back, if there is one.
+func staleFailure(loaded settings.Settings, runs []run.Run) string {
+	var sender run.Run
+	target := ""
+	for _, candidate := range runs {
+		if stepName, isBack := loaded.BackToTarget(candidate.Step, candidate.Outcome); isBack && candidate.State == run.Done && candidate.Ended.After(sender.Ended) {
+			sender, target = candidate, stepName
+		}
+	}
+	if target == "" {
+		return "orka stopped the Run: it belongs to an earlier time through the Steps"
+	}
+	return fmt.Sprintf("orka stopped the Run: Run %s sent the Task back to %s", sender.ID, target)
+}
+
+// stopRun ends the tab or process of a Run, if this copy holds one, and marks the Run Failed with the failure.
+func (loop *looper) stopRun(id, failure string, now time.Time) []event.Event {
+	handle, held := loop.processes[id]
+	if _, isTab := handle.(*worker.Tab); isTab {
+		return loop.failOrRemember(id, loop.endTab(id, failure), now)
+	}
+	if !held {
+		return loop.failOrRemember(id, failure, now)
+	}
+	handle.Stop()
+	delete(loop.processes, id)
+	changes := loop.failOrRemember(id, failure, now)
+	return append(changes, loop.saveHandles(now)...)
+}
+
 // failRun marks an open Run with no Outcome as Failed, and returns its RunEnded Event.
 // It writes nothing if a report or another writer ended the Run first.
 func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, error) {

@@ -74,6 +74,7 @@ func (loop *looper) pass(now time.Time) []event.Event {
 	changes = append(changes, loop.writeUnwrittenFailures(now)...)
 	changes = append(changes, loop.closeEndedTabs(runsByTask, now)...)
 	if loop.earlierCopyEnded {
+		changes = append(changes, loop.stopStaleRuns(current, runsByTask, blocked, now)...)
 		changes = append(changes, loop.failRunsWithNoWorker(runsByTask, now)...)
 		changes = append(changes, loop.finishRunBranches(current, runsByTask, blocked, now)...)
 	}

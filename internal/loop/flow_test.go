@@ -326,3 +326,121 @@ func TestAnOutcomeWithTheRuleStopMakesTheTaskNotDoneWithTheOutcomeAsItsReason(t 
 		}
 	}
 }
+
+// untilReported is a Worker command that ends when its Run is Done. A loop makes more Runs than MaxOpenRuns, so a
+// Worker that sleeps on after its report would fill every place.
+const untilReported = `until grep -q '^state: done' ".tasks/.runs/$ORKA_RUN.md"; do sleep 0.02; done`
+
+// withABackToRule gives settings where review and docs need build, and changes-needed on review goes back to build.
+func withABackToRule() settings.Settings {
+	loaded := withABranchAndAJoin()
+	loaded.Workers["script"] = settings.Worker{Kind: "program", Command: untilReported}
+	loaded.Steps[1].Outcomes = settings.StepOutcomes{
+		{Name: "done", Rule: settings.RuleNext},
+		{Name: "changes-needed", Rule: settings.RuleBack, BackTo: "build"},
+	}
+	return loaded
+}
+
+// runIs matches an Event of the Run with the ID.
+func runIs(id string) func(event.Event) bool {
+	return func(received event.Event) bool { return received.Run.ID == id }
+}
+
+// TestAReviewThatEndsWithChangesNeededStartsANewBuildRun proves that a back to Outcome runs its target Step again.
+func TestAReviewThatEndsWithChangesNeededStartsANewBuildRun(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRule())
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/docs-1")).Run.ID, run.OutcomeDone)
+
+	report(t, markdownSource, review.Run.ID, "changes-needed")
+
+	waitFor(t, events, event.RunStarted, runIs("fix/build-2"))
+}
+
+// TestEachStepAfterTheTargetRunsAgainWhenTheNewRunOfTheTargetIsDone proves that results on the old work do not count.
+func TestEachStepAfterTheTargetRunsAgainWhenTheNewRunOfTheTargetIsDone(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRule())
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/docs-1")).Run.ID, run.OutcomeDone)
+	report(t, markdownSource, review.Run.ID, "changes-needed")
+
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-2")).Run.ID, run.OutcomeDone)
+
+	waitFor(t, events, event.RunStarted, runIs("fix/review-2"))
+	waitFor(t, events, event.RunStarted, runIs("fix/docs-2"))
+}
+
+// TestAnOpenRunOfAStepAfterTheTargetIsStoppedAndFailed proves that orka stops a Run whose result would not count.
+func TestAnOpenRunOfAStepAfterTheTargetIsStoppedAndFailed(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRule())
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+	waitFor(t, events, event.RunStarted, runIs("fix/docs-1"))
+
+	report(t, markdownSource, review.Run.ID, "changes-needed")
+
+	stopped := waitFor(t, events, event.RunEnded, runIs("fix/docs-1"))
+	if stopped.Run.State != run.Failed || stopped.Run.Failure != "orka stopped the Run: Run fix/review-1 sent the Task back to build" {
+		t.Fatalf("docs-1 = %+v", stopped.Run)
+	}
+}
+
+// withAStepBesideTheTarget gives settings where build and docs need plan, review needs build, and changes-needed on
+// review goes back to build.
+func withAStepBesideTheTarget() settings.Settings {
+	return settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: untilReported}},
+		Steps: []settings.Step{
+			{Name: "plan", Worker: "script"},
+			{Name: "build", Worker: "script", Needs: []string{"plan"}},
+			{Name: "docs", Worker: "script", Needs: []string{"plan"}},
+			{Name: "review", Worker: "script", Needs: []string{"build"}, Outcomes: settings.StepOutcomes{
+				{Name: "done", Rule: settings.RuleNext},
+				{Name: "changes-needed", Rule: settings.RuleBack, BackTo: "build"},
+			}},
+		},
+	}
+}
+
+// TestAStepThatDoesNotNeedTheTargetKeepsItsOpenRunAndDoesNotRunAgain proves that a back to rule touches only the Steps after its target.
+func TestAStepThatDoesNotNeedTheTargetKeepsItsOpenRunAndDoesNotRunAgain(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withAStepBesideTheTarget())
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/plan-1")).Run.ID, run.OutcomeDone)
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+
+	report(t, markdownSource, review.Run.ID, "changes-needed")
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-2")).Run.ID, run.OutcomeDone)
+	waitFor(t, events, event.RunStarted, runIs("fix/review-2"))
+
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Run.Step == "docs" && (received.Kind == event.RunEnded || received.Kind == event.RunStarted) {
+			t.Fatalf("docs changed: %s %+v", received.Kind, received.Run)
+		}
+	}
+}
+
+// TestATaskStaysInProgressAfterABackToOutcome proves that the Run that sends the Task back gives no Not Done Reason.
+func TestATaskStaysInProgressAfterABackToOutcome(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withABackToRule())
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/build-1")).Run.ID, run.OutcomeDone)
+	review := waitFor(t, events, event.RunStarted, runIs("fix/review-1"))
+	report(t, markdownSource, waitFor(t, events, event.RunStarted, runIs("fix/docs-1")).Run.ID, run.OutcomeDone)
+
+	report(t, markdownSource, review.Run.ID, "changes-needed")
+
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.TaskChanged && received.Task.State != task.InProgress {
+			t.Fatalf("the Task moved after changes-needed: %+v", received.Task)
+		}
+	}
+}
