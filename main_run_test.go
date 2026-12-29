@@ -263,13 +263,13 @@ func TestABadReportNamesEveryProblem(t *testing.T) {
 	folder := project(t, validSettings, map[string]string{"fix.md": "---\n---\n"})
 	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", runningRecord)
 
-	_, stderr, code := runReport(t, folder, nil, "--run", "../fix/build-1", "--outcome", "approved", "--link", "javascript:alert(1)",
+	_, stderr, code := runReport(t, folder, nil, "--run", "../fix/build-1", "--outcome", "changes needed", "--link", "javascript:alert(1)",
 		"--summary", strings.Repeat("x", 64<<10+1))
 
 	if code != 1 {
 		t.Fatalf("exit code = %d", code)
 	}
-	for _, want := range []string{"not a Run ID", `unknown outcome "approved"`, `link "javascript:alert(1)"`, "the maximum is 65536"} {
+	for _, want := range []string{"not a Run ID", `outcome "changes needed" is not an Outcome name`, `link "javascript:alert(1)"`, "the maximum is 65536"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q does not contain %q", stderr, want)
 		}

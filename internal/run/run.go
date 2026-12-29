@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +24,15 @@ const (
 	Failed  State = "failed"
 )
 
-// Outcome is the result that ends a Run. In this version the Step Kind decides which Outcomes a Step has.
+// Outcome is the result that ends a Run. Its name follows OutcomePattern. The Project Settings or the Step Kind say
+// which Outcomes a Step has.
 type Outcome string
+
+// OutcomePattern is the rule for an Outcome name. The name goes into a shell command in an agent's prompt, and can
+// become a Not Done Reason, which the GitHub Source limits to 35 characters with no comma.
+const OutcomePattern = `[a-z0-9][a-z0-9-]{0,31}`
+
+var outcomeName = regexp.MustCompile(`^` + OutcomePattern + `$`)
 
 const (
 	OutcomeDone   Outcome = "done"
@@ -34,9 +40,6 @@ const (
 	OutcomePunted Outcome = "punted"
 	OutcomeFailed Outcome = "failed"
 )
-
-// Outcomes are the Outcomes that ParseOutcome accepts: each Outcome of each Step Kind.
-var Outcomes = []Outcome{OutcomeDone, OutcomeSplit, OutcomePunted, OutcomeFailed}
 
 // OutcomesFor gives the Outcomes that a Run of a Step with the Step Kind can end with, in the order that a person sees them.
 func OutcomesFor(kind string) []Outcome {
@@ -150,12 +153,12 @@ func ParseState(text string) (State, error) {
 	return "", fmt.Errorf("unknown Run state %q: use queued, running, waiting, done or failed", text)
 }
 
-// ParseOutcome reads an Outcome from its written name.
+// ParseOutcome reads an Outcome name and refuses one that breaks OutcomePattern.
 func ParseOutcome(text string) (Outcome, error) {
-	if outcome := Outcome(text); slices.Contains(Outcomes, outcome) {
-		return outcome, nil
+	if outcomeName.MatchString(text) {
+		return Outcome(text), nil
 	}
-	return "", fmt.Errorf("unknown outcome %q: use %s", text, ListOutcomes(Outcomes))
+	return "", fmt.Errorf("outcome %q is not an Outcome name: use lower-case letters, digits and hyphens, at most 32 characters", text)
 }
 
 // String gives the name of the Run State from the glossary.
