@@ -99,3 +99,21 @@ func TestARunRecordWithAnOutcomeThatIsNotABuiltInNameIsRead(t *testing.T) {
 		}
 	}
 }
+
+// TestTheModelOfARunComesBackInEachStyle proves that a Run Record keeps the model that the Model Chooser picked.
+func TestTheModelOfARunComesBackInEachStyle(t *testing.T) {
+	for _, style := range []runrecord.Style{runrecord.NoDashes, runrecord.Plain} {
+		written := sample()
+		written.Model = "claude-sonnet-4-5"
+		encoded, err := runrecord.Encode(written, style)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		read, err := runrecord.Decode(encoded, written.Summary, written.ID)
+
+		if err != nil || read.Model != written.Model {
+			t.Errorf("style %v: Model = %q, err = %v", style, read.Model, err)
+		}
+	}
+}
