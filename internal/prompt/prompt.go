@@ -38,6 +38,8 @@ type Input struct {
 	BaseBranch string
 	// TaskBranch is the Task Branch that the agent's Worktree checks out.
 	TaskBranch string
+	// Outcomes are the names of the Outcomes that the Run can end with, in order. The list always holds failed.
+	Outcomes []string
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -85,6 +87,9 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if !loaded {
 		return "", fmt.Errorf("no prompt for Step Kind %q", input.Kind)
 	}
+	if len(input.Outcomes) == 0 {
+		return "", errors.New("no Outcomes for the Run")
+	}
 	var built strings.Builder
 	built.WriteString(clean(strings.TrimSpace(kindText)))
 	built.WriteString("\n\n## The Task\n\nTask ID: " + input.Task.ID + "\nTitle: " + clean(input.Task.Title) + "\n")
@@ -94,7 +99,7 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if input.TaskBranch != "" {
 		built.WriteString(startText(input.TaskBranch, input.BaseBranch))
 	}
-	built.WriteString(endingText(input.Orka))
+	built.WriteString(endingText(input.Orka, input.Outcomes))
 	if input.Person {
 		built.WriteString(questionText(input.Orka))
 	} else {
@@ -112,11 +117,21 @@ func startText(taskBranch, base string) string {
 		"Follow your own rules and the repository's rules for commits, pushes and pull requests.\n"
 }
 
-// endingText tells the agent how to end its Run with orka report.
-func endingText(orka string) string {
-	return "\n## How to end this Run\n\nWhen the work is done, run:\n\n    " + orka + ` report --outcome done --summary "<what you did, in one or two sentences>"` +
-		"\n\nIf you cannot finish the work, run:\n\n    " + orka + ` report --outcome failed --summary "<the reason>"` +
+// endingText tells the agent how to end its Run with orka report, and which Outcomes it can use. A project explains
+// what each Outcome means in its prompt override.
+func endingText(orka string, outcomes []string) string {
+	return "\n## How to end this Run\n\nEnd the Run with one of these Outcomes: " + listWords(outcomes) + ".\n\nWhen you know the Outcome, run:\n\n    " +
+		orka + ` report --outcome <outcome> --summary "<what you did, in one or two sentences>"` +
+		"\n\nIf you cannot finish the work, use --outcome failed and give the reason in the summary." +
 		"\n\nAdd --link <url> for a pull request or another result. Run orka report once, as your last action.\n"
+}
+
+// listWords joins words for a person, such as "approved, blocked or failed".
+func listWords(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
 }
 
 // questionText tells the agent how to record a Question that it asks the person here.

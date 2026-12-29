@@ -13,6 +13,8 @@ import (
 
 var fixLogin = task.Task{ID: "fix-login", Title: "Fix the login"}
 
+var doneOrFailed = []string{"done", "failed"}
+
 // writeOverride writes .orka/prompts/<kind>.md in the project.
 func writeOverride(t *testing.T, project, kind, content string) {
 	t.Helper()
@@ -41,20 +43,19 @@ func build(t *testing.T, project string, input prompt.Input) string {
 
 // TestThePromptHoldsTheKindTheTaskAndTheReportCommands proves what an agent with a person gets.
 func TestThePromptHoldsTheKindTheTaskAndTheReportCommands(t *testing.T) {
-	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Body: "The body.", Person: true, Orka: "/bin/orka"})
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Body: "The body.", Person: true, Orka: "/bin/orka", Outcomes: doneOrFailed})
 
 	testproject.AssertContains(t, built,
 		"You do the build Step",
 		"Task ID: fix-login\nTitle: Fix the login\n\nThe body.\n",
-		`/bin/orka report --outcome done --summary`,
-		`/bin/orka report --outcome failed --summary`,
+		`/bin/orka report --outcome <outcome> --summary`,
 		`/bin/orka question ask --text`,
 		`/bin/orka question answer --text`)
 }
 
 // TestAnAgentWithNoPersonIsToldNotToAsk proves decision 6a in the prompt.
 func TestAnAgentWithNoPersonIsToldNotToAsk(t *testing.T) {
-	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"})
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed})
 
 	if strings.Contains(built, "question ask") || !strings.Contains(built, "You work alone.") {
 		t.Fatalf("prompt = %q", built)
@@ -68,7 +69,7 @@ func TestEveryStepKindHasADefaultPrompt(t *testing.T) {
 		t.Fatal(problems)
 	}
 	for _, kind := range prompt.Kinds {
-		built, err := prompts.Build(prompt.Input{Kind: kind, Task: fixLogin, Orka: "orka"})
+		built, err := prompts.Build(prompt.Input{Kind: kind, Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed})
 		if err != nil || !strings.HasPrefix(built, "You do the "+strings.ReplaceAll(kind, "-", " ")+" Step") {
 			t.Errorf("%s: prompt = %q, %v", kind, built, err)
 		}
@@ -80,7 +81,7 @@ func TestAnOverrideReplacesTheDefaultPrompt(t *testing.T) {
 	project := t.TempDir()
 	writeOverride(t, project, "build", "Use the house style.\n")
 
-	built := build(t, project, prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"})
+	built := build(t, project, prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed})
 
 	if !strings.HasPrefix(built, "Use the house style.\n\n## The Task") {
 		t.Fatalf("prompt = %q", built)
@@ -97,7 +98,7 @@ func TestAnOverrideIsReadOnlyWhenOrkaStarts(t *testing.T) {
 	}
 	writeOverride(t, project, "build", "Second.\n")
 
-	built, err := prompts.Build(prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"})
+	built, err := prompts.Build(prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed})
 
 	if err != nil || !strings.HasPrefix(built, "First.") {
 		t.Fatalf("prompt = %q, %v", built, err)
@@ -130,7 +131,7 @@ func TestAnOverrideThatOrkaCannotUseIsRefused(t *testing.T) {
 func TestControlCharactersFromTheTaskAreRemoved(t *testing.T) {
 	hostile := task.Task{ID: "fix-login", Title: "a\x1b]52;c;eA==\x07b"}
 
-	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: hostile, Body: "line\u009bone\n\tindented\x00", Orka: "orka"})
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: hostile, Body: "line\u009bone\n\tindented\x00", Orka: "orka", Outcomes: doneOrFailed})
 
 	if strings.ContainsAny(built, "\x1b\x07\x00\u009b") || !strings.Contains(built, "Title: a]52;c;eA==b") || !strings.Contains(built, "lineone\n\tindented") {
 		t.Fatalf("prompt = %q", built)
@@ -140,12 +141,31 @@ func TestControlCharactersFromTheTaskAreRemoved(t *testing.T) {
 // TestThePromptGivesTheTaskBranchAndLeavesStyleToTheRules proves that orka names the Task Branch and the Base Branch,
 // and gives no commit style of its own.
 func TestThePromptGivesTheTaskBranchAndLeavesStyleToTheRules(t *testing.T) {
-	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", BaseBranch: "staging", TaskBranch: "orka/7-fix-login"})
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed, BaseBranch: "staging", TaskBranch: "orka/7-fix-login"})
 
 	testproject.AssertContains(t, built, "## Where to start",
 		"You work in a Worktree of the Task Branch orka/7-fix-login. It starts from the Base Branch, staging.",
 		"Commit all of your changes before you report.", "Follow your own rules and the repository's rules")
 	if strings.Contains(built, "commit your work") {
 		t.Fatalf("the prompt says how to commit: %q", built)
+	}
+}
+
+// TestThePromptNamesEachOutcomeOfTheStepInOrder proves that the agent learns the Step's list from its prompt.
+func TestThePromptNamesEachOutcomeOfTheStepInOrder(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: []string{"approved", "changes-needed", "blocked", "failed"}})
+
+	testproject.AssertContains(t, built, "End the Run with one of these Outcomes: approved, changes-needed, blocked or failed.")
+}
+
+// TestAPromptWithNoOutcomesIsRefused proves that an agent never gets a prompt that cannot tell it how to end.
+func TestAPromptWithNoOutcomesIsRefused(t *testing.T) {
+	prompts, problems := prompt.Load(t.TempDir(), []string{"build"})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+
+	if _, err := prompts.Build(prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka"}); err == nil {
+		t.Fatal("Build gave no error")
 	}
 }

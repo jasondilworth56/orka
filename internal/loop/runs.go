@@ -263,7 +263,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 	}
 	text, err := loop.config.Prompts.Build(prompt.Input{
 		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
-		BaseBranch: loop.config.BaseBranch, TaskBranch: branch,
+		BaseBranch: loop.config.BaseBranch, TaskBranch: branch, Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)),
 	})
 	if err != nil {
 		return nil, err
@@ -279,6 +279,15 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		return nil, err
 	}
 	return tab, nil
+}
+
+// outcomeNames gives the names of the Outcomes as plain text, because prompt cannot import run.
+func outcomeNames(outcomes []run.Outcome) []string {
+	names := make([]string, len(outcomes))
+	for index, outcome := range outcomes {
+		names[index] = string(outcome)
+	}
+	return names
 }
 
 // startProgram opens the log file if the settings ask for one, and starts the program.
