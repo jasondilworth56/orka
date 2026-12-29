@@ -1,0 +1,137 @@
+// Package runbranch makes the Run Branch of each agent Run, and joins its commits back onto the Task Branch.
+package runbranch
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/jasondilworth56/orka/internal/gittrack"
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/worktree"
+)
+
+// Prefix holds each Run Branch, apart from the Task Branches under orka/.
+// git cannot hold orka/32 and orka/32/build-1 at the same time, because one ref would be a file and the other a folder.
+const Prefix = "orka-runs/"
+
+const localRefs = "refs/heads/"
+
+// ErrConflict is the error of a Join that stopped on a conflict. The Run Branch is as it was before the Join.
+var ErrConflict = errors.New("the commits of the Run conflict with the Task Branch")
+
+// Name gives the Run Branch of a Run, such as orka-runs/32/build-1.
+func Name(runID string) (string, error) {
+	relative, err := run.FilePath(runID, "")
+	if err != nil {
+		return "", err
+	}
+	name := Prefix + relative
+	if err := settings.CheckBranchName(name); err != nil {
+		return "", fmt.Errorf("the Run Branch: %w", err)
+	}
+	return name, nil
+}
+
+// Make makes the Run Branch of a Run from the tip of the Task Branch, and gives its name.
+// It fails if the Run Branch exists, because Run numbers do not repeat.
+func Make(projectFolder, runID, taskBranch string) (string, error) {
+	name, err := Name(runID)
+	if err != nil {
+		return "", err
+	}
+	_, err = gittrack.Run(projectFolder, "branch", "--no-track", name, localRefs+taskBranch)
+	return name, err
+}
+
+// Join rebases the Run Branch in the Worktree of the Run onto the Task Branch, and moves the Task Branch to the result.
+func Join(projectFolder, runID, taskBranch string) error {
+	name, err := Name(runID)
+	if err != nil {
+		return err
+	}
+	relative, err := worktree.RelativePath(runID)
+	if err != nil {
+		return err
+	}
+	folder := filepath.Join(projectFolder, relative)
+	if err := checkJoinable(projectFolder, folder, name, taskBranch); err != nil {
+		return err
+	}
+	before, err := gittrack.Run(projectFolder, "rev-parse", "--verify", localRefs+taskBranch)
+	if err != nil {
+		return err
+	}
+	if err := rebase(folder, before); err != nil {
+		return err
+	}
+	after, err := gittrack.Run(folder, "rev-parse", "--verify", "HEAD")
+	if err != nil || after == before {
+		return err
+	}
+	// git moves the branch only if it is still at before, so a commit that a person made during the join is not lost.
+	_, err = gittrack.Run(projectFolder, "update-ref", localRefs+taskBranch, after, before)
+	return err
+}
+
+// checkJoinable refuses a Join that would leave a checkout stale or join the wrong branch.
+func checkJoinable(projectFolder, folder, runBranch, taskBranch string) error {
+	checkedOut, err := worktree.CheckedOutIn(projectFolder, taskBranch)
+	if err != nil {
+		return err
+	}
+	if checkedOut != "" {
+		return fmt.Errorf("%s has the Task Branch %s checked out: check out another branch there, so orka can move it", checkedOut, taskBranch)
+	}
+	head, err := gittrack.Run(folder, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || head != localRefs+runBranch {
+		return fmt.Errorf("the Worktree %s does not have the Run Branch %s checked out", folder, runBranch)
+	}
+	return nil
+}
+
+// rebase rebases the branch in the folder onto the commit. If the rebase stops on a conflict, it puts the branch back.
+// git refuses to rebase over changes that are not committed, so such changes are never lost.
+func rebase(folder, onto string) error {
+	_, err := gittrack.Run(folder, "rebase", "--no-autostash", onto)
+	if err == nil {
+		return nil
+	}
+	if _, abortErr := gittrack.Run(folder, "rebase", "--abort"); abortErr != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrConflict, err)
+}
+
+// Delete deletes a joined Run Branch. It refuses one whose commits are not on the Task Branch.
+func Delete(projectFolder, runID, taskBranch string) error {
+	name, err := Name(runID)
+	if err != nil {
+		return err
+	}
+	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", localRefs+name, localRefs+taskBranch); err != nil {
+		return fmt.Errorf("the commits of %s are not on the Task Branch %s: %w", name, taskBranch, err)
+	}
+	_, err = gittrack.Run(projectFolder, "branch", "--delete", "--force", name)
+	return err
+}
+
+// Left gives the Run ID of each Run Branch that exists, in order.
+func Left(projectFolder string) ([]string, error) {
+	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+Prefix)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for ref := range strings.Lines(output) {
+		id := strings.TrimPrefix(strings.TrimSpace(ref), localRefs+Prefix)
+		if _, _, _, err := run.ParseID(id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
