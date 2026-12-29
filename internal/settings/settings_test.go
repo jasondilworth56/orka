@@ -192,11 +192,11 @@ func TestAWorkerAndAStepLoad(t *testing.T) {
 	}
 }
 
-// TestTheMaximumOfAgentRunsIsOneWhenTheSettingsGiveNone proves the default maximum of agent Runs.
-func TestTheMaximumOfAgentRunsIsOneWhenTheSettingsGiveNone(t *testing.T) {
+// TestTheMaximumOfAgentRunsIsTwoWhenTheSettingsGiveNone proves the default maximum of agent Runs.
+func TestTheMaximumOfAgentRunsIsTwoWhenTheSettingsGiveNone(t *testing.T) {
 	loaded, err := settings.Load(projectWithSettings(t, withOneStep))
 
-	if err != nil || loaded.AgentRunMaximum() != 1 {
+	if err != nil || loaded.AgentRunMaximum() != 2 {
 		t.Fatalf("AgentRunMaximum = %d, %v", loaded.AgentRunMaximum(), err)
 	}
 }

@@ -30,8 +30,8 @@ const (
 	DefaultInterval = 30 * time.Second
 	// MinInterval stops a typo such as 30ms from making orka read the Source without a pause.
 	MinInterval = 5 * time.Second
-	// DefaultMaxAgentRuns is one, because every Run works in the project folder until each Run gets its own worktree.
-	DefaultMaxAgentRuns = 1
+	// DefaultMaxAgentRuns keeps the bill and the rate limits small for a project that gives no maximum.
+	DefaultMaxAgentRuns = 2
 )
 
 // A Worker or Step name becomes part of a Run ID and a file name, so it follows the Task ID rule.

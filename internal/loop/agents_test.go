@@ -90,11 +90,13 @@ func TestAnAgentRunEndsInDoneAndItsTabCloses(t *testing.T) {
 	}
 }
 
-// TestOnlyOneAgentRunIsOpenAtATime proves that two agents never work in the one project folder.
-func TestOnlyOneAgentRunIsOpenAtATime(t *testing.T) {
+// TestTheMaximumOfOneAgentRunKeepsASecondRunQueued proves that the loop waits for a free place before it starts an agent Run.
+func TestTheMaximumOfOneAgentRunKeepsASecondRunQueued(t *testing.T) {
 	testproject.FakeRex(t)
 	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\n---\n"})
-	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+	loaded, maximum := withAgent(true), 1
+	loaded.MaxAgentRuns = &maximum
+	markdownSource, events := runningAgents(t, project, loaded, "sleep 30")
 
 	first := waitFor(t, events, event.RunStarted, anyEvent)
 	for _, received := range collectFor(events, 20*testInterval) {
@@ -126,6 +128,22 @@ func TestTheSettingsCanLetTwoAgentRunsBeOpenAtATime(t *testing.T) {
 	}
 	if first.Run.TaskID != "a" || second.Run.TaskID != "b" {
 		t.Fatalf("first = %+v, second = %+v", first.Run, second.Run)
+	}
+}
+
+// TestWithNoMaximumInTheSettingsTwoAgentRunsAreOpenAndAThirdStaysQueued proves the default maximum of agent Runs in the loop.
+func TestWithNoMaximumInTheSettingsTwoAgentRunsAreOpenAndAThirdStaysQueued(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"a.md": "---\n---\n", "b.md": "---\n---\n", "c.md": "---\n---\n"})
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	waitFor(t, events, event.RunStarted, anyEvent)
+	waitFor(t, events, event.RunStarted, anyEvent)
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a third agent Run started: %+v", received.Run)
+		}
 	}
 }
 
@@ -409,25 +427,81 @@ func TestAWorktreeWithChangesThatAreNotCommittedIsKeptAndNamed(t *testing.T) {
 	}
 }
 
-// TestATaskHasOneAgentRunOpenAtATime proves that two parallel agent Steps of one Task take turns on the Task Branch.
-func TestATaskHasOneAgentRunOpenAtATime(t *testing.T) {
-	testproject.FakeRex(t)
-	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+// withTwoParallelSteps gives settings with build and docs, two agent Steps that need nothing, and room for both.
+func withTwoParallelSteps() settings.Settings {
 	loaded, maximum := withAgent(true), 2
 	loaded.MaxAgentRuns = &maximum
 	loaded.Steps = []settings.Step{{Name: "build", Kind: "build", Worker: "claude"}, {Name: "docs", Kind: "build", Worker: "claude"}}
+	return loaded
+}
+
+// TestTwoAgentRunsOfOneTaskAreOpenAtTheSameTimeInTheirOwnWorktrees proves that parallel Steps of a Task do not take turns.
+func TestTwoAgentRunsOfOneTaskAreOpenAtTheSameTimeInTheirOwnWorktrees(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	script := `seen="$ORKA_PROJECT/$(basename "$PWD")"; { pwd -P; git branch --show-current; } > "$seen.tmp"; mv "$seen.tmp" "$seen.seen"; sleep 30`
+	_, events := runningAgents(t, project, withTwoParallelSteps(), script)
+
+	waitFor(t, events, event.RunStarted, anyEvent)
+	waitFor(t, events, event.RunStarted, anyEvent)
+	build := waitForContent(t, filepath.Join(project, "build-1.seen"))
+	docs := waitForContent(t, filepath.Join(project, "docs-1.seen"))
+
+	resolved, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktrees := filepath.Join(resolved, ".orka", "worktrees", "fix")
+	if want := filepath.Join(worktrees, "build-1") + "\norka-runs/fix/build-1\n"; build != want {
+		t.Fatalf("build-1.seen = %q, want %q", build, want)
+	}
+	if want := filepath.Join(worktrees, "docs-1") + "\norka-runs/fix/docs-1\n"; docs != want {
+		t.Fatalf("docs-1.seen = %q, want %q", docs, want)
+	}
+}
+
+// TestTwoParallelAgentRunsOfOneTaskBothPutTheirCommitsOnTheTaskBranch proves that orka joins each parallel Run Branch.
+func TestTwoParallelAgentRunsOfOneTaskBothPutTheirCommitsOnTheTaskBranch(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	repoWithIdentity(t, project)
+	script := `name="$(basename "$PWD")"; echo work > "$name.txt" && git add "$name.txt" && ` +
+		`git -c user.name=orka -c user.email=orka@example.com -c commit.gpgsign=false commit --quiet --message "$name" && ` +
+		`echo yes > "$ORKA_PROJECT/$name.committed"; sleep 30`
+	markdownSource, events := runningAgentsInRepo(t, project, withTwoParallelSteps(), script)
+	first := waitFor(t, events, event.RunStarted, anyEvent)
+	second := waitFor(t, events, event.RunStarted, anyEvent)
+	waitForContent(t, filepath.Join(project, "build-1.committed"))
+	waitForContent(t, filepath.Join(project, "docs-1.committed"))
+
+	reportDone(t, markdownSource, first.Run.ID)
+	reportDone(t, markdownSource, second.Run.ID)
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+
+	if log := gitOutput(project, "log", "--format=%s", "main..orka/fix"); log != "docs-1\nbuild-1" {
+		t.Fatalf("the commits on the Task Branch are %q", log)
+	}
+}
+
+// TestTheMaximumOfAgentRunsAlsoCountsTheRunsOfOneTask proves that one Task with many parallel Steps cannot pass the maximum.
+func TestTheMaximumOfAgentRunsAlsoCountsTheRunsOfOneTask(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	loaded := withTwoParallelSteps()
+	loaded.Steps = append(loaded.Steps, settings.Step{Name: "tests", Kind: "build", Worker: "claude"})
 	markdownSource, events := runningAgents(t, project, loaded, "sleep 30")
 
 	first := waitFor(t, events, event.RunStarted, anyEvent)
+	waitFor(t, events, event.RunStarted, anyEvent)
 	for _, received := range collectFor(events, 20*testInterval) {
 		if received.Kind == event.RunStarted {
-			t.Fatalf("a second agent Run of the Task started: %+v", received.Run)
+			t.Fatalf("a third agent Run of the Task started: %+v", received.Run)
 		}
 	}
 	reportDone(t, markdownSource, first.Run.ID)
 
-	if second := waitFor(t, events, event.RunStarted, anyEvent); second.Run.ID != "fix/docs-1" {
-		t.Fatalf("second = %+v", second.Run)
+	if third := waitFor(t, events, event.RunStarted, anyEvent); third.Run.ID != "fix/tests-1" {
+		t.Fatalf("third = %+v", third.Run)
 	}
 }
 
