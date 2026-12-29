@@ -32,6 +32,8 @@ const (
 	MinInterval = 5 * time.Second
 	// DefaultMaxAgentRuns keeps the bill and the rate limits small for a project that gives no maximum.
 	DefaultMaxAgentRuns = 2
+	// DefaultBackToMax is how many times a "back to" rule sends the Task back when its settings give no maximum.
+	DefaultBackToMax = 2
 )
 
 // A Worker or Step name becomes part of a Run ID and a file name, so it follows the Task ID rule.
@@ -123,12 +125,17 @@ const (
 // backToKey is the key of a "back to" rule, such as changes-needed: {back to: build}.
 const backToKey = "back to"
 
+// maxKey is the optional key of a "back to" rule that gives its maximum, such as {back to: build, max: 2}.
+const maxKey = "max"
+
 // StepOutcome is one Outcome of a Step, with its rule.
 type StepOutcome struct {
 	Name run.Outcome
 	Rule Rule
 	// BackTo is the Step that the Task goes back to, for RuleBack only.
 	BackTo string
+	// Max is how many times the rule sends the Task back, for RuleBack only. Zero means DefaultBackToMax.
+	Max int
 }
 
 // StepOutcomes is the outcomes list of a Step, as written.
@@ -152,12 +159,12 @@ func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.ScalarNode:
 			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: Rule(item.Content[1].Value)})
 		case item.Kind == yaml.MappingNode && len(item.Content) == 2 && item.Content[0].Kind == yaml.ScalarNode && item.Content[1].Kind == yaml.MappingNode:
-			target, problem := readBackTo(item.Content[1])
+			target, limit, problem := readBackTo(item.Content[1])
 			if problem != "" {
 				problems = append(problems, problem)
 				continue
 			}
-			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: RuleBack, BackTo: target})
+			read = append(read, StepOutcome{Name: run.Outcome(item.Content[0].Value), Rule: RuleBack, BackTo: target, Max: limit})
 		default:
 			problems = append(problems, fmt.Sprintf("line %d: an Outcome is a name, or one name and its rule, such as approved: next", item.Line))
 		}
@@ -169,12 +176,24 @@ func (outcomes *StepOutcomes) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// readBackTo reads a rule such as {back to: build} and gives the Step name, or a problem if the map is not that form.
-func readBackTo(rule *yaml.Node) (string, string) {
-	if len(rule.Content) != 2 || rule.Content[0].Value != backToKey || rule.Content[1].Kind != yaml.ScalarNode {
-		return "", fmt.Sprintf("line %d: a rule that is a map has one key, back to, with a Step name, such as {back to: build}", rule.Line)
+// readBackTo reads a rule such as {back to: build} or {back to: build, max: 2}. It gives the Step name and the maximum,
+// which is zero when the rule gives none, or a problem if the map is not that form.
+func readBackTo(rule *yaml.Node) (string, int, string) {
+	target := valueOf(rule, backToKey)
+	limit := valueOf(rule, maxKey)
+	keys := len(rule.Content) / 2
+	shapeProblem := fmt.Sprintf("line %d: a rule that is a map has one key, back to, with a Step name, such as {back to: build}, or also max, such as {back to: build, max: 2}", rule.Line)
+	if target == nil || target.Kind != yaml.ScalarNode || keys > 2 || (keys == 2 && limit == nil) {
+		return "", 0, shapeProblem
 	}
-	return rule.Content[1].Value, ""
+	if limit == nil {
+		return target.Value, 0, ""
+	}
+	number, err := strconv.Atoi(limit.Value)
+	if limit.Kind != yaml.ScalarNode || err != nil || number < 1 {
+		return "", 0, fmt.Sprintf("line %d: max is a whole number of 1 or more, such as max: 2", limit.Line)
+	}
+	return target.Value, number, ""
 }
 
 // defaultRule gives the rule of an Outcome written as a plain name: done and resolved go on, and every other Outcome stops.
@@ -240,6 +259,20 @@ func (loaded Settings) BackToTarget(stepName string, outcome run.Outcome) (strin
 		}
 	}
 	return "", false
+}
+
+// BackToMaximum gives how many times the named Step's back to Outcome sends the Task back, or DefaultBackToMax if its rule
+// gives no maximum. It gives zero for an Outcome that is not a back to rule.
+func (loaded Settings) BackToMaximum(stepName string, outcome run.Outcome) int {
+	for _, listed := range stepOutcomeList(loaded.step(stepName)) {
+		if listed.Name == outcome && listed.Rule == RuleBack {
+			if listed.Max == 0 {
+				return DefaultBackToMax
+			}
+			return listed.Max
+		}
+	}
+	return 0
 }
 
 // step gives the named Step, or an empty Step if the settings have no Step with that name.
