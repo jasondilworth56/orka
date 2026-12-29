@@ -24,7 +24,7 @@ Task 32 (pull request 76, merged) gives each agent Run its own Run Branch. No Wo
 This Task removes limit 2 and changes the default of limit 1. It builds on pull request 76.
 
 1. **Remove the limit for each Task.** In `startRuns`, delete `agentBusy` and `tasksWithAnAgent`. An agent Step then waits only for `openAgents >= maxAgents`. Remove the line of the `startRuns` doc comment that says "A Task has one agent Run open at a time".
-2. **Change the default maximum.** Set `DefaultMaxAgentRuns` to the value that Question 2 gives, and write a comment with the new reason: cost and rate limits (ADR 0024), not the project folder.
+2. **Change the default maximum.** Set `DefaultMaxAgentRuns` to 2 (answer to Question 2), and write a comment with the new reason: cost and rate limits (ADR 0024), not the project folder.
 3. **Change the schema description.** The description of `max_agent_runs` in `internal/settings/schema.go:57` takes the default from the constant, so it changes with no edit. orka writes `.orka/schema.json` again at start.
 
 Nothing else in the loop needs a change:
@@ -41,7 +41,7 @@ No new types, fields, Events or settings. The changes are:
 
 | Where | Change |
 |---|---|
-| `settings.DefaultMaxAgentRuns` | The value from Question 2, with a new comment. |
+| `settings.DefaultMaxAgentRuns` | 2, with a new comment. |
 | `loop.startRuns` | No `agentBusy` check. |
 | `loop.tasksWithAnAgent` | Deleted. |
 
@@ -52,16 +52,16 @@ Loop tests with the fake Rex, through real git:
 - **Two agent Runs of one Task are open at the same time in their own Worktrees.** One Task, two agent Steps that need nothing, `max_agent_runs: 2`. The fake agent writes `pwd` and `git branch --show-current`. Both Runs start before either reports. The two folders are different, and each is on its own Run Branch. This is the acceptance criterion.
 - **Two parallel agent Runs of one Task both put their commits on the Task Branch.** Each fake agent commits a different file and reports done. After both join, the Task Branch has both commits, one after the other. This is the loop test that pull request 76 left to this Task.
 - **The maximum of agent Runs also counts the Runs of one Task.** One Task, three agent Steps that need nothing, `max_agent_runs: 2`. Only two Runs start until one ends.
-- **The default lets N agent Runs be open at a time.** Only if Question 2 changes the default.
+- **With no setting, two agent Runs are open at a time and a third stays Queued.** This pins the new default.
 
 Existing tests that pin the old behaviour:
 
 - `TestATaskHasOneAgentRunOpenAtATime` pins limit 2, which this Task removes on purpose. The first new test above takes its place. This reverses a decision. It does not weaken a test.
-- `TestOnlyOneAgentRunIsOpenAtATime` uses the default. If the default changes, the test sets `max_agent_runs: 1` and gets a new name and docstring: "the maximum of one agent Run keeps a second Run Queued". Its present docstring says "two agents never work in the one project folder", which is no longer the reason.
+- `TestOnlyOneAgentRunIsOpenAtATime` uses the default. The test now sets `max_agent_runs: 1` and gets a new name and docstring: "the maximum of one agent Run keeps a second Run Queued". Its present docstring says "two agents never work in the one project folder", which is no longer the reason.
 
 ## Risks
 
-- **Cost and rate limits.** A higher default can open more agents than a person expects, on a project with no `max_agent_runs`. ADR 0024 is about this. Question 2 decides.
+- **Cost and rate limits.** The default of 2 opens two agents on a project with no `max_agent_runs`. ADR 0024 is about this.
 - **Conflicts between parallel Runs.** Two Runs of one Task that change the same lines conflict at the join. Until Task 33, the Task then waits for a person. With one Run for each Task, this could not happen.
 - **Rebases on the Base Branch get fewer chances.** ADR 0026 says that orka rebases a Task Branch only when no Run of the Task is going. With parallel Runs, a busy Task has fewer such moments. Task 33 must deal with this. This Task does not make it worse for a Task with one agent Step at a time.
 - **Many Rex tabs in one session.** Each agent Run opens a tab. A higher default means more tabs. This is a nuisance, not a fault.
@@ -85,6 +85,8 @@ The old reason for 1 is gone. The reason for a default now is cost, rate limits 
 - **A.** Keep 1. Change only its comment. A project must set `max_agent_runs` to get parallel Runs.
 - **B.** 2. The acceptance criterion holds with no setting, and the cost stays small. *Recommended*.
 - **C.** 3 or more.
+
+*Answer*: B, 2.
 
 **3. Does the Task text mean limit 1 or limit 2?**
 
