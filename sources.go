@@ -28,7 +28,11 @@ func openSource(projectFolder string, loaded settings.Settings) (source.Source, 
 	if err != nil {
 		return nil, err
 	}
-	return github.Open(projectFolder, repo, client)
+	login, err := github.AccountLogin(client)
+	if err != nil {
+		return nil, err
+	}
+	return github.Open(projectFolder, repo, client, login)
 }
 
 // baseBranch gives the Base Branch: base_branch from the settings, or else the repo's default branch from the Source,
