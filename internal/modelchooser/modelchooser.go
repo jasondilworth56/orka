@@ -48,7 +48,7 @@ const instructions = "You pick the model for one run of an AI coding agent. " +
 	"Answer with the name of one model from the list, and nothing else."
 
 // Choose gives the model that the decision model picks from input.Models.
-// Its errors never hold the answer body.
+// Its errors never hold the HTTP answer body. A pick that is not on the list shows at most maxShownPick characters of it.
 func (chooser Chooser) Choose(ctx context.Context, input Input) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
