@@ -764,9 +764,37 @@ const withBuildAndReview = "version: 1\nsource:\n  kind: markdown\nworkers:\n  c
 	"steps:\n  - name: build\n    kind: build\n    worker: claude\n  - name: docs\n    kind: docs\n    worker: claude\n" +
 	"  - name: review\n    kind: review\n    worker: claude\n    needs: [build]\n"
 
-// withReviewOutcomes gives withBuildAndReview with the outcomes list in YAML under the review Step.
+// anUnblockStep is an unblock Step that an agent does, which a project with a back to rule needs.
+const anUnblockStep = "  - name: unblock\n    kind: unblock\n    worker: claude\n"
+
+// withReviewOutcomes gives withBuildAndReview with the outcomes list in YAML under the review Step, and an unblock Step.
 func withReviewOutcomes(list string) string {
-	return withBuildAndReview + "    outcomes:\n" + list
+	return withBuildAndReview + "    outcomes:\n" + list + anUnblockStep
+}
+
+// TestABackToRuleWithNoUnblockStepIsRefused proves that a loop at its maximum always has an unblock Run to wait for (ADR 0022).
+func TestABackToRuleWithNoUnblockStepIsRefused(t *testing.T) {
+	text := withBuildAndReview + "    outcomes:\n      - done\n      - changes-needed: {back to: build}\n"
+
+	message := loadError(t, projectWithSettings(t, text))
+
+	testproject.AssertContains(t, message, `steps[2].outcomes[1]: a "back to" rule needs a Step with the kind unblock`)
+}
+
+// TestAHumanUnblockStepLoads proves that a person can be the unblock Worker (ADR 0022).
+func TestAHumanUnblockStepLoads(t *testing.T) {
+	text := strings.Replace(withReviewOutcomes("      - done\n      - changes-needed: {back to: build}\n"),
+		"workers:\n", "workers:\n  human:\n    kind: human\n", 1)
+	text = strings.Replace(text, anUnblockStep, "  - name: unblock\n    kind: unblock\n    worker: human\n", 1)
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if unblock, found := loaded.UnblockStep(); !found || !loaded.HumanStep(unblock.Name) {
+		t.Fatalf("UnblockStep = %+v, %v", unblock, found)
+	}
 }
 
 // TestABackToRuleReadsAsTheRuleBackWithItsStep proves that the map form names the Step that the Task goes back to.
@@ -811,7 +839,7 @@ func TestABackToRuleToItsOwnStepIsRefused(t *testing.T) {
 
 // TestABackToRuleToAStepNeededThroughAnotherStepLoads proves that the target can be any earlier Step, not only a direct need.
 func TestABackToRuleToAStepNeededThroughAnotherStepLoads(t *testing.T) {
-	text := withBuildAndReview + "  - name: ship\n    kind: merge\n    worker: claude\n    needs: [review]\n    outcomes:\n      - done\n      - conflict: {back to: build}\n"
+	text := withBuildAndReview + "  - name: ship\n    kind: merge\n    worker: claude\n    needs: [review]\n    outcomes:\n      - done\n      - conflict: {back to: build}\n" + anUnblockStep
 
 	if _, err := settings.Load(projectWithSettings(t, text)); err != nil {
 		t.Fatal(err)

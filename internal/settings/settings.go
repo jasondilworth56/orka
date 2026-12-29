@@ -101,7 +101,7 @@ func (worker Worker) HasPerson() bool {
 type Step struct {
 	Name string `yaml:"name"`
 	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one,
-	// except triage and pull-request, which any Step can have.
+	// except triage, pull-request, rebase and unblock, which any Step can have.
 	Kind   string `yaml:"kind"`
 	Worker string `yaml:"worker"`
 	// Needs names the Steps that must be Done before this Step starts.
@@ -520,11 +520,12 @@ func checkWorkers(workers map[string]Worker) []error {
 }
 
 // checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage,
-// pull request or rebase. A human or a program can triage (ADR 0003), reach the code host (ADR 0042) or rebase (ADR 0028).
+// pull request, rebase or unblock. A human or a program can triage (ADR 0003), reach the code host (ADR 0042), rebase
+// (ADR 0028) or clear a block (ADR 0022).
 func checkStepKind(index int, step Step, worker Worker) []error {
 	kinds := strings.Join(prompt.Kinds, ", ")
 	switch {
-	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest && step.Kind != prompt.Rebase:
+	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest && step.Kind != prompt.Rebase && step.Kind != prompt.Unblock:
 		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
 	case worker.Kind != "agent":
 		return nil
@@ -606,6 +607,7 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 	}
 	problems = append(problems, checkTriage(steps)...)
 	problems = append(problems, checkRebase(steps)...)
+	problems = append(problems, checkUnblock(steps)...)
 	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
 		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
 	}
@@ -722,6 +724,23 @@ func checkRebase(steps []Step) []error {
 		for _, need := range step.Needs {
 			if slices.ContainsFunc(steps, func(other Step) bool { return other.Name == need && other.Kind == prompt.Rebase }) {
 				problems = append(problems, fmt.Errorf("steps[%d].needs %q: no Step can need the rebase Step", index, need))
+			}
+		}
+	}
+	return problems
+}
+
+// checkUnblock checks that a project with a "back to" rule has an unblock Step. Without one, a loop at its maximum
+// starts nothing and the Task stays In Progress for ever (ADR 0022).
+func checkUnblock(steps []Step) []error {
+	if slices.ContainsFunc(steps, func(step Step) bool { return step.Kind == prompt.Unblock }) {
+		return nil
+	}
+	var problems []error
+	for index, step := range steps {
+		for item, outcome := range step.Outcomes {
+			if outcome.Rule == RuleBack {
+				problems = append(problems, fmt.Errorf("steps[%d].outcomes[%d]: a \"back to\" rule needs a Step with the kind unblock, which a person or an agent does when the loop reaches its maximum", index, item))
 			}
 		}
 	}
