@@ -3,6 +3,7 @@ package gittrack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -39,7 +40,8 @@ func Run(projectFolder string, args ...string) (string, error) {
 }
 
 // Holds reports whether upstream holds each commit of head, or a commit with the same change, so a rebased commit counts.
-// A merge commit in head that upstream does not have counts as not held.
+// A merge commit in head that upstream does not have counts as not held, and so does head when a merge of it into upstream
+// changes the tree.
 func Holds(projectFolder, upstream, head string) (bool, error) {
 	// git cherry skips merge commits, so a change that only a merge commit carries would look held.
 	merges, err := Run(projectFolder, "rev-list", "--merges", "--max-count=1", upstream+".."+head)
@@ -55,5 +57,23 @@ func Holds(projectFolder, upstream, head string) (bool, error) {
 			return false, nil
 		}
 	}
-	return true, nil
+	// The patch IDs of git cherry ignore whitespace, so a change of indentation alone would look held.
+	return mergeChangesNothing(projectFolder, upstream, head)
+}
+
+// mergeChangesNothing reports whether a merge of head into upstream gives the tree of upstream. A conflict counts as a change.
+func mergeChangesNothing(projectFolder, upstream, head string) (bool, error) {
+	mergedTree, err := Run(projectFolder, "merge-tree", "--write-tree", "--name-only", "--no-messages", upstream, head)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	upstreamTree, err := Run(projectFolder, "rev-parse", upstream+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	return mergedTree == upstreamTree, nil
 }

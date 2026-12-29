@@ -461,6 +461,19 @@ func TestATaskBranchWithAChangeOnlyInAMergeCommitIsNotMerged(t *testing.T) {
 	}
 }
 
+// TestATaskBranchThatDiffersFromTheBaseBranchOnlyInIndentationIsNotMerged proves that orka keeps a change that the
+// patch IDs of git cherry ignore.
+func TestATaskBranchThatDiffersFromTheBaseBranchOnlyInIndentationIsNotMerged(t *testing.T) {
+	project := repoWithIdentity(t)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, "main", "f.yml", "c:\nd: 2\n")
+	commitFile(t, project, name, "f.yml", "c:\n  d: 2\n")
+
+	if merged(t, project, name) {
+		t.Fatal("a Task Branch with a change of indentation is merged")
+	}
+}
+
 // TestATaskBranchWithACommitOnlyOnOriginIsNotMerged proves that orka keeps a Task Branch that someone pushed more work to.
 func TestATaskBranchWithACommitOnlyOnOriginIsNotMerged(t *testing.T) {
 	origin := t.TempDir()
