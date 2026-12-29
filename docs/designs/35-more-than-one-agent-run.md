@@ -17,7 +17,7 @@ Two limits keep agent Runs to one at a time.
 1. **The default maximum.** `settings.DefaultMaxAgentRuns` is 1 (`internal/settings/settings.go:33`). Its comment says why: "every Run works in the project folder until each Run gets its own worktree". Task 31 gave each agent Run its own Worktree, so that reason is gone. A project can already set `max_agent_runs: 2`, and then two Runs of two different Tasks open together. `TestTheSettingsCanLetTwoAgentRunsBeOpenAtATime` proves this.
 2. **One agent Run for each Task.** `loop.startRuns` skips a Task that has an open agent Run or a live tab (`agentBusy`, from `tasksWithAnAgent`, `internal/loop/runs.go:94-163`). This limit came in commit 2bfd26f, because each agent Run checked out the one Task Branch, and git lets only one worktree check out a branch. `worktree.removeLeftOn` depends on the same rule (`internal/worktree/worktree.go:67-68`). `TestATaskHasOneAgentRunOpenAtATime` pins it.
 
-Task 32 (pull request 76, not merged yet) gives each agent Run its own Run Branch. No Worktree checks out the Task Branch after that, so the reason for limit 2 is gone too. Pull request 76 removes `removeLeftOn`, but it keeps `agentBusy`. Its design leaves the parallel loop test to this Task (its Question 4A).
+Task 32 (pull request 76, merged) gives each agent Run its own Run Branch. No Worktree checks out the Task Branch after that, so the reason for limit 2 is gone too. Pull request 76 removes `removeLeftOn`, but it keeps `agentBusy`. Its design leaves the parallel loop test to this Task (its Question 4A).
 
 ## Approach
 
@@ -64,7 +64,6 @@ Existing tests that pin the old behaviour:
 - **Cost and rate limits.** A higher default can open more agents than a person expects, on a project with no `max_agent_runs`. ADR 0024 is about this. Question 2 decides.
 - **Conflicts between parallel Runs.** Two Runs of one Task that change the same lines conflict at the join. Until Task 33, the Task then waits for a person. With one Run for each Task, this could not happen.
 - **Rebases on the Base Branch get fewer chances.** ADR 0026 says that orka rebases a Task Branch only when no Run of the Task is going. With parallel Runs, a busy Task has fewer such moments. Task 33 must deal with this. This Task does not make it worse for a Task with one agent Step at a time.
-- **Pull request 76 is not merged.** If this Task merges first, two agent Runs of one Task try to check out the one Task Branch, and the second fails to start. So this Task must merge after pull request 76. See Question 1.
 - **Many Rex tabs in one session.** Each agent Run opens a tab. A higher default means more tabs. This is a nuisance, not a fault.
 
 ## Questions
@@ -76,6 +75,8 @@ The limit for each Task can go only after Run Branches are on `main`.
 - **A.** Wait until pull request 76 merges, then rebase the Task Branch on `main` and build. *Recommended*: the pull request of this Task then holds only this Task's change.
 - **B.** Build now on top of the branch of pull request 76, and merge after it.
 - **C.** Build only the default change now, and make a new Task for the limit for each Task.
+
+*Answer*: pull request 76 is merged. The build starts from `main`, which has Run Branches.
 
 **2. What is the new default of `max_agent_runs`?**
 
