@@ -70,6 +70,14 @@ func (stamp Stamp) Marker() string {
 	return fmt.Sprintf("%d:%d:%d", inode, stamp.info.Size(), stamp.info.ModTime().UnixNano())
 }
 
+// Perm gives the permission bits of the file that ReadStamped read, or 0 for an empty Stamp.
+func (stamp Stamp) Perm() fs.FileMode {
+	if stamp.info == nil {
+		return 0
+	}
+	return stamp.info.Mode().Perm()
+}
+
 // ReadRegular reads relativePath in projectFolder if it is a regular file of at most limit bytes.
 func ReadRegular(projectFolder, relativePath string, limit int64) ([]byte, error) {
 	content, _, err := ReadStamped(projectFolder, relativePath, limit)
