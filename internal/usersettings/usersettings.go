@@ -108,15 +108,6 @@ func WriteSecrets(folder string, secrets Secrets, before safefile.Stamp) error {
 	return nil
 }
 
-// Routing reports whether Routing is on, which is when secrets.yaml in folder holds an OpenRouter key.
-func Routing(folder string) (bool, error) {
-	secrets, _, err := ReadSecrets(folder)
-	if err != nil {
-		return false, err
-	}
-	return secrets.OpenRouter != nil && secrets.OpenRouter.Key != "", nil
-}
-
 // GitCanSeeSecrets reports whether secrets.yaml in folder is in a git work tree, and git does not ignore it.
 // A symlinked folder counts where its target is.
 func GitCanSeeSecrets(folder string) bool {
