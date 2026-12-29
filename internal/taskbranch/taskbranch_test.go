@@ -356,6 +356,45 @@ func TestPushRebasedRefusesToDropACommitThatGitHasNotSeenOnOrigin(t *testing.T) 
 	}
 }
 
+// TestATaskBranchThatOriginHasMoreCommitsOfIsNotUnpushed proves that orka does not push over commits that someone else pushed.
+func TestATaskBranchThatOriginHasMoreCommitsOfIsNotUnpushed(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "branch", "--force", name, name+"~1")
+
+	if taskbranch.Unpushed(project, name) {
+		t.Fatal("Unpushed is true for a Task Branch that origin has more commits of")
+	}
+}
+
+// TestARebasedTaskBranchThatOriginDoesNotHaveIsUnpushed proves that a rebase whose push failed is found on the next pass.
+func TestARebasedTaskBranchThatOriginDoesNotHaveIsUnpushed(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, project, "main", "base.txt", "base")
+	if _, _, err := taskbranch.Rebase(project, "main", task.Task{ID: "7"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !taskbranch.Unpushed(project, name) {
+		t.Fatal("Unpushed is false for a rebased Task Branch that origin does not have")
+	}
+}
+
 // gitList runs git in the project and gives its output with no space at the ends.
 func gitList(t *testing.T, project string, args ...string) string {
 	t.Helper()

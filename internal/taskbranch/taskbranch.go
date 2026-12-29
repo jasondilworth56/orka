@@ -211,6 +211,16 @@ func PushRebased(projectFolder, name string) error {
 	return push(projectFolder, name, "--force-with-lease="+localRefs+name+":"+seen)
 }
 
+// Unpushed reports whether origin has the Task Branch at a commit that is not the local one or a later one.
+// A rebase whose push failed is unpushed, but a Task Branch that origin has more commits of is not.
+func Unpushed(projectFolder, name string) bool {
+	if _, err := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+name); err != nil {
+		return false
+	}
+	_, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", localRefs+name, originRefs+name)
+	return err != nil
+}
+
 // push pushes the Task Branch to origin with the extra arguments, if the repo has origin.
 func push(projectFolder, name string, extra ...string) error {
 	remotes, err := gittrack.Run(projectFolder, "remote")
