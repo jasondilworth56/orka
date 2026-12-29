@@ -2,9 +2,9 @@
 
 A Ready Task can have a Priority: `high`, `medium` or `low`. The Source gives it. On GitHub, a `priority: high`, `priority: medium` or `priority: low` label gives it. In a Markdown Source, the `priority:` frontmatter field gives it. A Task with no Priority starts after `medium` and before `low`.
 
-When a place for a Run becomes free, In Progress Tasks still come first, as ADR 0025 says. Then Ready Tasks start in order of Priority. Inside each Priority, the Task number decides.
+When a place for a Run becomes free, In Progress Tasks still come first, as ADR 0025 says. Inside each group, Priority comes before the Task number.
 
-This ADR changes the order inside the Ready Tasks that ADR 0025 left to the Source.
+This ADR changes the order that ADR 0025 left to the Source.
 
 ## Considered Options
 
