@@ -423,7 +423,7 @@ func TestTheDKeyStartsNoSecondDrainOnceOrkaDrains(t *testing.T) {
 	var model tea.Model = tui.New(events, func() {}, func() { drains++ }, nobody)
 	model, _ = model.Update(model.Init()())
 
-	model = pressed(model, keyD, keyD)
+	pressed(model, keyD, keyD)
 
 	if drains != 0 {
 		t.Fatalf("drains = %d, want 0 once orka drains", drains)
