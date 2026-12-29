@@ -43,6 +43,8 @@ const (
 	ModelNotChosen Kind = "model not chosen"
 	// SecretsInGit warns at start-up that git can see secrets.yaml.
 	SecretsInGit Kind = "secrets in git"
+	// DrainStarted is for the moment that the person starts a drain. From then, orka starts no Run.
+	DrainStarted Kind = "drain started"
 
 	QuestionAsked    Kind = "question asked"
 	QuestionAnswered Kind = "question answered"
