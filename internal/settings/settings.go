@@ -691,7 +691,7 @@ func checkTriage(steps []Step) []error {
 	}
 	for index, step := range steps {
 		switch {
-		case index == triageIndex, step.Kind == prompt.Rebase:
+		case index == triageIndex, step.Kind == prompt.Rebase, step.Kind == prompt.Unblock:
 		case step.Kind == prompt.Triage:
 			problems = append(problems, fmt.Errorf("steps[%d]: only one Step can have the kind triage", index))
 		case len(step.Needs) == 0:
@@ -762,10 +762,20 @@ func findNeedsLoop(steps []Step) []string {
 	return nil
 }
 
-// FirstStep gives the first Step in the settings that needs no other Step, other than the rebase Step.
+// FirstStep gives the first Step in the settings that needs no other Step, other than the rebase and unblock Steps.
 func (loaded Settings) FirstStep() (Step, bool) {
 	for _, step := range loaded.Steps {
-		if len(step.Needs) == 0 && step.Kind != prompt.Rebase {
+		if len(step.Needs) == 0 && step.Kind != prompt.Rebase && step.Kind != prompt.Unblock {
+			return step, true
+		}
+	}
+	return Step{}, false
+}
+
+// UnblockStep gives the unblock Step of the project, if it has one. orka starts it when a "back to" rule reaches its maximum.
+func (loaded Settings) UnblockStep() (Step, bool) {
+	for _, step := range loaded.Steps {
+		if step.Kind == prompt.Unblock {
 			return step, true
 		}
 	}

@@ -869,3 +869,12 @@ func TestABackToMaximumBelowOneIsRefused(t *testing.T) {
 
 	testproject.AssertContains(t, message, "max is a whole number of 1 or more")
 }
+
+// TestTheUnblockStepIsNotTheFirstStepEvenWithNoNeeds proves that a new Task starts with a Step that orka does not start at a maximum.
+func TestTheUnblockStepIsNotTheFirstStepEvenWithNoNeeds(t *testing.T) {
+	loaded := settings.Settings{Steps: []settings.Step{{Name: "unblock", Kind: "unblock"}, {Name: "build", Kind: "build"}}}
+
+	if first, found := loaded.FirstStep(); !found || first.Name != "build" {
+		t.Fatalf("first = %+v, found = %v", first, found)
+	}
+}
