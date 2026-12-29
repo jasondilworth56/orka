@@ -268,3 +268,26 @@ func TestASchemaWithNoWorkersLetsAStepNameAnyWorker(t *testing.T) {
 		t.Fatalf("worker = %v", worker)
 	}
 }
+
+// oneOfAt gives the schema at index in the oneOf list of schema.
+func oneOfAt(t *testing.T, schema map[string]any, index int) map[string]any {
+	t.Helper()
+	choices, isList := schema["oneOf"].([]any)
+	if !isList || index >= len(choices) {
+		t.Fatalf("the schema has no oneOf choice %d", index)
+	}
+	return choices[index].(map[string]any)
+}
+
+// TestTheWrittenSchemaListsTheStepNamesOfTheProjectForABackToRule proves that an editor offers the project's Steps
+// as the target of a back to rule, and no other key in that rule.
+func TestTheWrittenSchemaListsTheStepNamesOfTheProjectForABackToRule(t *testing.T) {
+	step := child(t, child(t, child(t, writtenSchema(t, settingsWithNames), "settings", "properties"), "settings", "steps"), "steps", "items")
+	outcome := child(t, child(t, child(t, step, "steps[]", "properties"), "steps[]", "outcomes"), "outcomes", "items")
+	rule := child(t, oneOfAt(t, outcome, 1), "outcomes[]", "additionalProperties")
+	backTo := oneOfAt(t, rule, 1)
+
+	if targets := enumAt(t, backTo, "back to"); !slices.Equal(targets, []string{"build", "review"}) || backTo["additionalProperties"] != false {
+		t.Fatalf("back to = %v", backTo)
+	}
+}

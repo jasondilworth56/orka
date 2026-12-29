@@ -1,6 +1,8 @@
 package loop
 
 import (
+	"time"
+
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/task"
@@ -28,20 +30,25 @@ func (loop *looper) stepsToStart(candidate task.Task, runs []run.Run) []settings
 
 // flow is where each Step of one Task is, from the Runs of this time through the Steps.
 type flow struct {
-	// ran holds each Step with a Run that counts: an open Run, or an ended one whose Outcome decides the Step.
-	ran  map[string]bool
-	done map[string]bool
+	// counted holds the ID of the Run that counts for each Step: an open Run, or an ended one whose Outcome decides the Step.
+	counted map[string]string
+	done    map[string]bool
 	// stopped holds the Not Done Reason of each Step whose Run that counts ended and does not go on.
 	stopped map[string]string
 }
 
 // readFlow finds the Run that counts for each Step. That is the latest Run of the Step, if it started after the Runs of
-// its needs ended and not before the latest Run of the first Step. Older Runs belong to an earlier time through the Steps.
+// its needs ended, not before the latest Run of the first Step, and not before a Run sent the Task back to the Step.
+// Older Runs belong to an earlier time through the Steps.
 func readFlow(loaded settings.Settings, runs []run.Run) flow {
 	latest := map[string]run.Run{}
+	backAt := map[string]time.Time{}
 	for _, candidate := range runs {
 		if known, seen := latest[candidate.Step]; !seen || isLater(candidate, known) {
 			latest[candidate.Step] = candidate
+		}
+		if target, isBack := loaded.BackToTarget(candidate.Step, candidate.Outcome); isBack && candidate.State == run.Done && candidate.Ended.After(backAt[target]) {
+			backAt[target] = candidate.Ended
 		}
 	}
 	first, _ := loaded.FirstStep()
@@ -51,7 +58,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		needsOf[step.Name] = step.Needs
 	}
 
-	progress := flow{ran: map[string]bool{}, done: map[string]bool{}, stopped: map[string]string{}}
+	progress := flow{counted: map[string]string{}, done: map[string]bool{}, stopped: map[string]string{}}
 	checked := map[string]bool{}
 	// The settings check refuses a loop of needs, so this recursion ends.
 	var check func(name string)
@@ -61,12 +68,14 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		}
 		checked[name] = true
 		stepRun, ran := latest[name]
-		counts := ran && !stepRun.Started.Before(since)
+		counts := ran && !stepRun.Started.Before(since) && !stepRun.Started.Before(backAt[name])
 		for _, need := range needsOf[name] {
 			check(need)
 			counts = counts && progress.done[need] && !stepRun.Started.Before(latest[need].Ended)
 		}
-		progress.ran[name] = counts
+		if counts {
+			progress.counted[name] = stepRun.ID
+		}
 		progress.done[name] = counts && goesOn(loaded, stepRun)
 		if counts && stepRun.State.Ended() && !progress.done[name] {
 			progress.stopped[name] = stopReason(stepRun)
@@ -82,7 +91,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 func (progress flow) startable(steps []settings.Step) []settings.Step {
 	var found []settings.Step
 	for _, step := range steps {
-		if !progress.ran[step.Name] && progress.allDone(step.Needs) {
+		if progress.counted[step.Name] == "" && progress.allDone(step.Needs) {
 			found = append(found, step)
 		}
 	}
