@@ -45,7 +45,7 @@ func Schema(project Settings) []byte {
 			"type":        "array",
 			"items":       nameFrom("The name of a Step from steps.", stepNames),
 		},
-		"outcomes": outcomesSchema(),
+		"outcomes": outcomesSchema(stepNames),
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
 		"kind": enum("The kind of Source.", SourceKinds),
@@ -104,12 +104,13 @@ func readNames(projectFolder string) Settings {
 }
 
 // outcomesSchema gives the schema of a Step's outcomes list: each item is a name, or a map of one name to its rule.
-func outcomesSchema() map[string]any {
+func outcomesSchema(stepNames []string) map[string]any {
 	name := "^" + run.OutcomePattern + "$"
 	rules := []string{string(RuleNext), string(RuleStop)}
 	return map[string]any{
 		"description": "The Outcomes that a Run of the Step can end with, in order. Give a name, or a name and its rule: " +
-			"next lets the Steps that need this Step start, stop makes the Task Not Done. A plain done goes on, and every other plain name stops. " +
+			"next lets the Steps that need this Step start, stop makes the Task Not Done, and {back to: <Step>} sends the Task back to a Step " +
+			"that this Step needs, which runs again with every Step after it. A plain done goes on, and every other plain name stops. " +
 			"orka adds failed at the end. If the key is missing, the Step gets the Outcomes of its Step Kind.",
 		"type":     "array",
 		"minItems": 1,
@@ -117,11 +118,16 @@ func outcomesSchema() map[string]any {
 		"items": map[string]any{"oneOf": []any{
 			map[string]any{"type": "string", "pattern": name},
 			map[string]any{
-				"type":                 "object",
-				"minProperties":        1,
-				"maxProperties":        1,
-				"propertyNames":        map[string]any{"pattern": name},
-				"additionalProperties": map[string]any{"enum": rules},
+				"type":          "object",
+				"minProperties": 1,
+				"maxProperties": 1,
+				"propertyNames": map[string]any{"pattern": name},
+				"additionalProperties": map[string]any{"oneOf": []any{
+					map[string]any{"type": "string", "enum": rules},
+					object("Send the Task back to an earlier Step.", []string{backToKey}, map[string]any{
+						backToKey: nameFrom("The name of a Step that this Step needs.", stepNames),
+					}),
+				}},
 			},
 		}},
 	}
