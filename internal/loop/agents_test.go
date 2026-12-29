@@ -45,7 +45,7 @@ func runningAgentsInRepo(t *testing.T, project string, loaded settings.Settings,
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompts, problems := prompt.Load(project, []string{"build"})
+	prompts, problems := prompt.Load(project, loaded.AgentKinds())
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}

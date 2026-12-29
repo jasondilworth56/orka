@@ -105,7 +105,9 @@ func (loop *looper) startRuns(current map[string]task.Task, runsByTask map[strin
 		if loop.startFailedBefore(candidate) {
 			continue
 		}
-		for _, step := range loop.stepsToStart(candidate, runsByTask[id]) {
+		steps, rebaseChanges := loop.rebaseFirst(candidate, runsByTask[id], loop.stepsToStart(candidate, runsByTask[id]), now)
+		changes = append(changes, rebaseChanges...)
+		for _, step := range steps {
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
 			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
 				continue
@@ -230,7 +232,7 @@ func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.
 }
 
 // startAgent finds or makes the Task Branch, builds the prompt, makes the Run Branch, and opens the agent's tab in a new
-// Worktree of the Run Branch.
+// Worktree of the Run Branch. A rebase Run has no Run Branch: its Worktree checks out the Task Branch, which it rebases.
 func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
 	body, err := loop.taskSource.TaskBody(ready.ID)
 	if err != nil {
@@ -241,22 +243,28 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 	if err != nil {
 		return nil, err
 	}
-	runBranch, err := runbranch.Name(created.ID)
-	if err != nil {
-		return nil, err
-	}
-	text, err := loop.config.Prompts.Build(prompt.Input{
+	input := prompt.Input{
 		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
-		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch, RunBranch: runBranch,
+		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch,
 		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
-	})
+	}
+	checkout := taskBranch
+	if step.Kind == prompt.Rebase {
+		input.RebaseOnto = shortRef(taskbranch.BaseRef(project, loop.config.BaseBranch))
+	} else if input.RunBranch, err = runbranch.Name(created.ID); err != nil {
+		return nil, err
+	}
+	text, err := loop.config.Prompts.Build(input)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := runbranch.Make(project, created.ID, taskBranch); err != nil {
-		return nil, err
+	if input.RunBranch != "" {
+		if _, err := runbranch.Make(project, created.ID, taskBranch); err != nil {
+			return nil, err
+		}
+		checkout = input.RunBranch
 	}
-	folder, err := worktree.Add(project, created.ID, runBranch)
+	folder, err := worktree.Add(project, created.ID, checkout)
 	if err != nil {
 		_ = runbranch.Delete(project, created.ID, taskBranch)
 		return nil, err
@@ -269,6 +277,11 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		return nil, err
 	}
 	return tab, nil
+}
+
+// shortRef gives a branch ref as git shows it to a person, such as origin/main for refs/remotes/origin/main.
+func shortRef(ref string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "refs/heads/")
 }
 
 // outcomeNames gives the names of the Outcomes as plain text, because prompt cannot import run.
