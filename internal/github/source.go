@@ -244,7 +244,7 @@ func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
 	if read.PullRequest != nil || read.SubIssues.Total > 0 || hasLabel(read, labelSkip) || !githubSource.trusted(read) {
 		return task.Task{}, false
 	}
-	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read)}
+	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read), Labels: labelNames(read)}
 	switch {
 	case read.State == "closed" && read.StateReason == "not_planned":
 		mapped.State, mapped.NotDoneReason = task.NotDone, notDoneReason(read)
@@ -321,6 +321,15 @@ func hasLabel(read issue, name string) bool {
 		}
 	}
 	return false
+}
+
+// labelNames gives the names of the labels of the issue, or nil if it has none.
+func labelNames(read issue) []string {
+	var names []string
+	for _, each := range read.Labels {
+		names = append(names, each.Name)
+	}
+	return names
 }
 
 // priorityOf gives the highest Priority label of the issue, or NoPriority if it has none.

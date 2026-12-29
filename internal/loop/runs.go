@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -160,7 +161,7 @@ func (loop *looper) openRuns(runsByTask map[string][]run.Run, agents bool) int {
 // startFailedBefore reports whether a Run of this Task failed to start while the Task looked exactly as it does now.
 func (loop *looper) startFailedBefore(candidate task.Task) bool {
 	before, failed := loop.memory.startFailed[candidate.ID]
-	if failed && before != candidate {
+	if failed && !reflect.DeepEqual(before, candidate) {
 		delete(loop.memory.startFailed, candidate.ID)
 		return false
 	}
