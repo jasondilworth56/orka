@@ -95,6 +95,9 @@ func boardReport(projectFolder string, loaded settings.Settings) func(runID stri
 		if err != nil {
 			return err
 		}
+		if err := checkBoardCanReport(loaded, runID, outcome); err != nil {
+			return err
+		}
 		if err := checkStepReport(loaded, runID, reported); err != nil {
 			return err
 		}
@@ -104,6 +107,18 @@ func boardReport(projectFolder string, loaded settings.Settings) func(runID stri
 		}
 		return endRun(opened, loaded, runID, reported)
 	}
+}
+
+// checkBoardCanReport refuses a done pull request Run, which needs a link that the board cannot take, and gives the command that ends it.
+func checkBoardCanReport(loaded settings.Settings, runID string, outcome orkarun.Outcome) error {
+	_, step, _, err := orkarun.ParseID(runID)
+	if err != nil {
+		return err
+	}
+	if loaded.StepKind(step) == prompt.PullRequest && outcome == orkarun.OutcomeDone {
+		return fmt.Errorf("the Step %s opens a pull request, and the board cannot take its address: run orka report --run %s --outcome done --link <pull request address>", step, runID)
+	}
+	return nil
 }
 
 // checkReport checks every part of the report before orka opens the Run Record, and returns every problem at once.

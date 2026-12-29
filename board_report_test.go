@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	orkarun "github.com/jasondilworth56/orka/internal/run"
@@ -45,6 +46,33 @@ func TestTheBoardKeyWritesTheSameRunRecordAsOrkaReport(t *testing.T) {
 	testproject.AssertContains(t, fromCommand, "state: done\n", "outcome: failed\n")
 	if fromBoard != fromCommand {
 		t.Fatalf("the board wrote\n%s\norka report wrote\n%s", fromBoard, fromCommand)
+	}
+}
+
+// TestTheBoardGivesTheCommandThatEndsAHumanPullRequestRunAsDone proves that a person who cannot give a link on the board learns how to give one.
+func TestTheBoardGivesTheCommandThatEndsAHumanPullRequestRunAsDone(t *testing.T) {
+	const pullRequestSettings = "version: 1\nsource:\n  kind: markdown\nworkers:\n  human:\n    kind: human\nsteps:\n" +
+		"  - name: build\n    worker: human\n  - name: pull-request\n    kind: pull-request\n    worker: human\n    needs: [build]\n"
+	const waitingRecord = "---\nversion: 1\nworker: human\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n---\n"
+	folder := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix it\nstate: in progress\n---\n"})
+	testproject.WriteSettings(t, folder, pullRequestSettings)
+	testproject.WriteRunRecord(t, folder, "fix", "pull-request-1.md", waitingRecord)
+	loaded, err := settings.Load(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = boardReport(folder, loaded)("fix/pull-request-1", orkarun.OutcomeDone)
+
+	if err == nil || !strings.HasSuffix(err.Error(), "run orka report --run fix/pull-request-1 --outcome done --link <pull request address>") {
+		t.Fatalf("the board report gave %v", err)
+	}
+	record, err := os.ReadFile(filepath.Join(folder, ".tasks", ".runs", "fix", "pull-request-1.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(record) != waitingRecord {
+		t.Fatalf("the Run Record changed:\n%s", record)
 	}
 }
 
