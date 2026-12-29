@@ -22,12 +22,23 @@ const (
 	NotDone    State = "not done"
 )
 
+// Priority is how soon a Ready Task should start, as its Source names it. NoPriority is the empty name.
+type Priority string
+
+const (
+	High       Priority = "high"
+	Medium     Priority = "medium"
+	Low        Priority = "low"
+	NoPriority Priority = ""
+)
+
 // Task is one piece of work that must go from not done to done.
 type Task struct {
 	ID            string
 	Title         string
 	State         State
 	NotDoneReason string
+	Priority      Priority
 	// Marker changes each time the Source changes the Task, even when no field above changes.
 	// orka writes a Task only if its Marker is still the one that orka read.
 	Marker string
@@ -42,6 +53,15 @@ func ParseState(text string) (State, error) {
 		return state, nil
 	}
 	return "", fmt.Errorf("unknown state %q: use ready, in progress, done or not done", text)
+}
+
+// ParsePriority reads a Priority from its written name. An empty name is NoPriority.
+func ParsePriority(text string) (Priority, error) {
+	switch priority := Priority(text); priority {
+	case NoPriority, High, Medium, Low:
+		return priority, nil
+	}
+	return "", fmt.Errorf("unknown priority %q: use high, medium or low", text)
 }
 
 // String gives the name of the Task State from the glossary.
@@ -67,4 +87,22 @@ func CompareIDs(first, second string) int {
 		return cmp.Compare(firstNumber, secondNumber)
 	}
 	return strings.Compare(first, second)
+}
+
+// CompareStartOrder orders Ready Tasks by the place that they get when a place becomes free: Priority first, then number.
+func CompareStartOrder(first, second Task) int {
+	return cmp.Or(cmp.Compare(priorityRank(first.Priority), priorityRank(second.Priority)), CompareIDs(first.ID, second.ID))
+}
+
+// priorityRank gives the place of a Priority in the start order, where a lower rank starts first.
+func priorityRank(priority Priority) int {
+	switch priority {
+	case High:
+		return 0
+	case Medium:
+		return 1
+	case Low:
+		return 3
+	}
+	return 2
 }
