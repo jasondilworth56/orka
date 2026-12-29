@@ -173,7 +173,9 @@ func (loop *looper) startRun(ready task.Task, step settings.Step, now time.Time)
 	if loop.config.Settings.HumanStep(step.Name) {
 		state = run.Waiting
 	}
-	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: state, Started: now})
+	// The pass read the Source after now, so a Run that ended in that time can have a later Ended. A Run that started
+	// at now would then not count after it, and stopStaleRuns would stop it.
+	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: state, Started: time.Now()})
 	if err != nil {
 		loop.rememberStartFailed(ready)
 		return false, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
