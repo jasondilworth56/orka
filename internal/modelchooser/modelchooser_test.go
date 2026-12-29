@@ -93,3 +93,54 @@ func TestAKeyThatOpenRouterRefusesIsAnError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// TestTheDecisionModelReadsTheSummaryOfTheRunThatSentTheTaskBack proves that a Run after a "back to" rule tells the decision model what the earlier Run found.
+func TestTheDecisionModelReadsTheSummaryOfTheRunThatSentTheTaskBack(t *testing.T) {
+	chooser, server := fakeChooser(t, "sonnet")
+	input := typoFix
+	input.SentBackOutcome, input.SentBackSummary = "changes-needed", "The test for teh does not run."
+
+	if _, err := chooser.Choose(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+
+	questions := server.Questions()
+	if len(questions) != 1 {
+		t.Fatalf("questions = %q", questions)
+	}
+	for _, want := range []string{"changes-needed", "The test for teh does not run.", "act on the findings"} {
+		if !strings.Contains(questions[0], want) {
+			t.Errorf("the question has no %q:\n%s", want, questions[0])
+		}
+	}
+}
+
+// TestARunThatIsNotAfterABackToRuleGetsTheSameQuestionAsBefore proves that the sent back text is left out when no Run sent the Task back.
+func TestARunThatIsNotAfterABackToRuleGetsTheSameQuestionAsBefore(t *testing.T) {
+	chooser, server := fakeChooser(t, "haiku")
+
+	if _, err := chooser.Choose(context.Background(), typoFix); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "Models: haiku, sonnet, opus\nStep: build (kind: build)\nTask title: Fix a typo\nTask:\nThe README says teh."
+	if questions := server.Questions(); len(questions) != 1 || questions[0] != want {
+		t.Fatalf("questions = %q, want %q", questions, want)
+	}
+}
+
+// TestALongSummaryOfTheRunThatSentTheTaskBackIsCut proves that the summary cannot make the question large.
+func TestALongSummaryOfTheRunThatSentTheTaskBackIsCut(t *testing.T) {
+	chooser, server := fakeChooser(t, "haiku")
+	input := typoFix
+	input.SentBackOutcome, input.SentBackSummary = "changes-needed", strings.Repeat("finding ", 5000)
+
+	if _, err := chooser.Choose(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+
+	question := server.Questions()[0]
+	if len(question) > 3000 || !strings.Contains(question, "[The rest of the summary is cut.]") {
+		t.Fatalf("question has %d bytes:\n%.300s", len(question), question)
+	}
+}

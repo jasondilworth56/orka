@@ -22,9 +22,11 @@ const Timeout = 30 * time.Second
 
 const (
 	// maxTaskBody keeps the cost of each choice small. The start of a Task tells the most about its size.
-	maxTaskBody   = 8000
-	maxAnswerSize = 64 << 10
-	maxShownPick  = 60
+	maxTaskBody = 8000
+	// maxSentBackSummary is smaller than the Task body, because the summary of one Run is short.
+	maxSentBackSummary = 2000
+	maxAnswerSize      = 64 << 10
+	maxShownPick       = 60
 )
 
 // Chooser asks the decision model at BaseURL with the OpenRouter key Key.
@@ -33,13 +35,18 @@ type Chooser struct {
 	Key     string
 }
 
-// Input is what the decision model reads: the Task, the Step and the models of the Harness.
+// Input is what the decision model reads: the Task, the Step, the models of the Harness and, when the Run comes after
+// a "back to" rule, the Run that sent the Task back.
 type Input struct {
 	TaskTitle string
 	TaskBody  string
 	Step      string
 	StepKind  string
 	Models    []string
+	// SentBackOutcome and SentBackSummary are the Outcome and the summary of the Run that sent the Task back.
+	// Both are empty when the Run does not come after a "back to" rule.
+	SentBackOutcome string
+	SentBackSummary string
 }
 
 const instructions = "You pick the model for one run of an AI coding agent. " +
@@ -92,14 +99,28 @@ func (chooser Chooser) Choose(ctx context.Context, input Input) (string, error) 
 
 // question gives the user message for the decision model.
 func question(input Input) string {
-	taskBody := input.TaskBody
-	if len(taskBody) > maxTaskBody {
-		taskBody = strings.ToValidUTF8(taskBody[:maxTaskBody], "") + "\n[The rest of the Task is cut.]"
-	}
-	return "Models: " + strings.Join(input.Models, ", ") + "\n" +
+	asked := "Models: " + strings.Join(input.Models, ", ") + "\n" +
 		"Step: " + input.Step + " (kind: " + input.StepKind + ")\n" +
 		"Task title: " + input.TaskTitle + "\n" +
-		"Task:\n" + taskBody
+		"Task:\n" + cut(input.TaskBody, maxTaskBody, "\n[The rest of the Task is cut.]")
+	if input.SentBackOutcome == "" && input.SentBackSummary == "" {
+		return asked
+	}
+	return asked + "\n\n" + sentBackText + "\n" +
+		"Outcome of that Run: " + input.SentBackOutcome + "\n" +
+		"Summary of that Run:\n" + cut(input.SentBackSummary, maxSentBackSummary, "\n[The rest of the summary is cut.]")
+}
+
+// sentBackText tells the decision model why a Run after a "back to" rule needs more than a Run that starts the work.
+const sentBackText = "This Run comes after a \"back to\" rule: an earlier Run sent the Task back to this Step. " +
+	"This Run must act on the findings of that Run, so it needs a model that can read findings and change the work to fix them."
+
+// cut gives text with at most limit bytes, and the notice if it cut anything.
+func cut(text string, limit int, notice string) string {
+	if len(text) <= limit {
+		return text
+	}
+	return strings.ToValidUTF8(text[:limit], "") + notice
 }
 
 // pick finds the model in the answer of the decision model, which can wrap the name in quotes, end it with a full stop,
