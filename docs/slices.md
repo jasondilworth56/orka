@@ -37,7 +37,7 @@ The OneDev Source is not in the list. It needs a custom State Mapping. It can co
 - At start-up, orka can kill an unrelated process group if the kernel gave a recorded PID to a new group.
 - If the orka binary is inside the project folder, an agent can rebuild it, and its code then runs under the allow rule for `orka report` with no prompt.
 - An agent with no person cannot answer Claude Code's trust dialog in a folder that Claude Code has not seen. orka ends such a Run after 2 hours.
-- The person's own Claude Code settings decide what an agent may run beyond `orka report` and `orka question`. In auto mode, they also decide those.
+- The person's own Claude Code settings decide what an agent may run beyond `orka report`, `orka question` and `orka runs`. In auto mode, they also decide those.
 - With no GitHub App, orka uses the person's own GitHub account. A comment by that account with orka's hidden block counts as a Run Record, and an agent that runs with the person's GitHub sign-in can write one. The GitHub App closes this gap (`docs/github-app.md`).
 - An agent that runs as the person's system user can read `secrets.yaml`, and so the GitHub App's key.
 - The local lock covers one machine. `orka report` on another machine can still write a Run Record at the same time as the loop (ADR 0043).
