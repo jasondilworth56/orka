@@ -37,6 +37,12 @@ const (
 	// Its Task waits until a person deals with it.
 	RebaseFailed Kind = "rebase failed"
 
+	// BranchKept is for a Run Branch or Task Branch that nothing needs any more, but that orka did not delete,
+	// such as one with commits that are not joined. A person decides what to do with it.
+	BranchKept Kind = "branch kept"
+	// FetchFailed is for a fetch of the Base Branch that failed. orka then checks the Task Branches against the refs that git has.
+	FetchFailed Kind = "fetch failed"
+
 	// Routing says at start-up whether Routing is on, in its Message.
 	Routing Kind = "routing"
 	// ModelNotChosen is for an agent Run that the Model Chooser could not pick a model for. The Run starts with the default model.
