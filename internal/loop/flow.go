@@ -167,6 +167,28 @@ func latestBackSend(loaded settings.Settings, runs []run.Run) (run.Run, bool) {
 	return latest, found
 }
 
+// sentBackBy gives the latest Done Run whose "back to" Outcome sends the Task to the named Step, if no Run of that Step
+// has started since it ended. The next Run of the Step then comes after it.
+func sentBackBy(loaded settings.Settings, runs []run.Run, stepName string) (run.Run, bool) {
+	var sender run.Run
+	found := false
+	for _, candidate := range runs {
+		target, isBack := loaded.BackToTarget(candidate.Step, candidate.Outcome)
+		if isBack && target == stepName && candidate.State == run.Done && (!found || candidate.Ended.After(sender.Ended)) {
+			sender, found = candidate, true
+		}
+	}
+	if !found {
+		return run.Run{}, false
+	}
+	for _, candidate := range runs {
+		if candidate.Step == stepName && candidate.Started.After(sender.Ended) {
+			return run.Run{}, false
+		}
+	}
+	return sender, true
+}
+
 // unblockStepDue gives the unblock Step as the only Step to start, unless a Run of it started after the sentAt time.
 func unblockStepDue(loaded settings.Settings, runs []run.Run, sentAt time.Time) []settings.Step {
 	unblock, found := loaded.UnblockStep()
