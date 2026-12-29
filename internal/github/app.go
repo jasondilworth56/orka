@@ -53,13 +53,21 @@ func NewAppClientFor(base string, app App, repo string) (Client, string, error) 
 	var appFields struct {
 		Slug string `json:"slug"`
 	}
-	if err := getJSON(appClient, "app", &appFields); err != nil || appFields.Slug == "" {
+	err = getJSON(appClient, "app", &appFields)
+	if err == nil && appFields.Slug == "" {
+		err = errors.New("GitHub gave no app slug")
+	}
+	if err != nil {
 		return nil, "", fmt.Errorf("cannot sign in as the GitHub App %d: check its ID and private key: %w", app.ID, err)
 	}
 	var installation struct {
 		ID int64 `json:"id"`
 	}
-	if err := getJSON(appClient, "repos/"+repo+"/installation", &installation); err != nil || installation.ID == 0 {
+	err = getJSON(appClient, "repos/"+repo+"/installation", &installation)
+	if err == nil && installation.ID == 0 {
+		err = errors.New("GitHub gave no installation ID")
+	}
+	if err != nil {
 		return nil, "", fmt.Errorf("the GitHub App %s is not installed on %s: install it there: %w", appFields.Slug, repo, err)
 	}
 	tokens := &installationTokens{appClient: appClient, path: "app/installations/" + strconv.FormatInt(installation.ID, 10) + "/access_tokens"}
