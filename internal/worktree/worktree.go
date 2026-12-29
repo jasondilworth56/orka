@@ -26,8 +26,8 @@ func RelativePath(runID string) (string, error) {
 	return Folder + "/" + relative, nil
 }
 
-// Add makes the Worktree of a Run on the Task Branch, after it removes a Worktree that an ended Run left on that branch.
-func Add(projectFolder, runID, taskBranch string) (string, error) {
+// Add makes the Worktree of a Run, with the branch checked out.
+func Add(projectFolder, runID, branch string) (string, error) {
 	relative, err := RelativePath(runID)
 	if err != nil {
 		return "", err
@@ -36,14 +36,11 @@ func Add(projectFolder, runID, taskBranch string) (string, error) {
 	if _, err := gittrack.Run(projectFolder, "worktree", "prune"); err != nil {
 		return "", err
 	}
-	if err := removeLeftOn(projectFolder, taskBranch); err != nil {
-		return "", err
-	}
 	if err := safefile.MakeFolders(projectFolder, path.Dir(relative)); err != nil {
 		return "", err
 	}
 	full := filepath.Join(projectFolder, relative)
-	if _, err := gittrack.Run(projectFolder, "worktree", "add", "--", full, taskBranch); err != nil {
+	if _, err := gittrack.Run(projectFolder, "worktree", "add", "--", full, branch); err != nil {
 		return "", err
 	}
 	return full, nil
@@ -64,36 +61,28 @@ func Remove(projectFolder, runID string) error {
 	return err
 }
 
-// removeLeftOn removes each Worktree in Folder that has the Task Branch checked out.
-// Only one agent Run of a Task is open at a time, so such a Worktree belongs to a Run that has ended.
-func removeLeftOn(projectFolder, taskBranch string) error {
-	output, err := gittrack.Run(projectFolder, "worktree", "list", "--porcelain")
+// Exists reports whether the folder of the Worktree of a Run is there.
+func Exists(projectFolder, runID string) bool {
+	relative, err := RelativePath(runID)
 	if err != nil {
-		return err
+		return false
 	}
-	ours, err := worktreesFolder(projectFolder)
-	if err != nil {
-		return err
-	}
-	for _, entry := range strings.Split(output, "\n\n") {
-		folder, branch := parseEntry(entry)
-		if branch != "refs/heads/"+taskBranch || !strings.HasPrefix(folder, ours) {
-			continue
-		}
-		if _, err := gittrack.Run(projectFolder, "worktree", "remove", "--", folder); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err = os.Lstat(filepath.Join(projectFolder, relative))
+	return err == nil
 }
 
-// worktreesFolder gives the full path of Folder as git writes it, with each symlink above it resolved and a separator at the end.
-func worktreesFolder(projectFolder string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(projectFolder)
+// CheckedOutIn gives the folder of a worktree that has the branch checked out, or "" if none has.
+func CheckedOutIn(projectFolder, branch string) (string, error) {
+	output, err := gittrack.Run(projectFolder, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(resolved, Folder) + string(filepath.Separator), nil
+	for _, entry := range strings.Split(output, "\n\n") {
+		if folder, checkedOut := parseEntry(entry); checkedOut == "refs/heads/"+branch {
+			return folder, nil
+		}
+	}
+	return "", nil
 }
 
 // parseEntry gives the folder and the branch ref of one entry of git worktree list --porcelain.
