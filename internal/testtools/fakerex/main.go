@@ -44,6 +44,8 @@ func main() {
 			fail(2, "Error: rex block ls --json requires one session. Pass -s SESSION")
 		}
 		listTabs(folder)
+	case len(args) >= 4 && args[0] == "window" && args[1] == "rename":
+		renameWindow(folder, strings.TrimPrefix(args[2], "window:"), args[3])
 	case args[0] == "capture":
 		capture(folder, blockID(args[2]))
 	default:
@@ -114,6 +116,17 @@ func waitForTab(folder, id string) {
 	}
 }
 
+// renameWindow keeps the name of a tab's window, or fails as a rex that cannot rename does when the folder holds rename-fails.
+func renameWindow(folder, id, name string) {
+	if _, err := os.Stat(filepath.Join(folder, "rename-fails")); err == nil {
+		fail(1, "Error: rename failed")
+	}
+	if _, err := os.Stat(filepath.Join(folder, id+".label")); err != nil {
+		fail(3, "target window:"+id+" not found")
+	}
+	must(os.WriteFile(filepath.Join(folder, id+".window"), []byte(name), 0o600))
+}
+
 // closeTab kills the tab's program and forgets the tab.
 func closeTab(folder, id string) {
 	content, err := os.ReadFile(filepath.Join(folder, id+".pid"))
@@ -123,7 +136,7 @@ func closeTab(folder, id string) {
 	if pid, err := strconv.Atoi(string(content)); err == nil {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
-	for _, suffix := range []string{".label", ".pid", ".exit"} {
+	for _, suffix := range []string{".label", ".pid", ".exit", ".window"} {
 		_ = os.Remove(filepath.Join(folder, id+suffix))
 	}
 }
