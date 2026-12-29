@@ -184,7 +184,7 @@ func userSettingsEvents() ([]event.Event, error) {
 		return []event.Event{{Time: now, Kind: event.Routing, Message: "off"}}, nil
 	}
 	userEvents := []event.Event{{Time: now, Kind: event.Routing, Message: "on"}}
-	if usersettings.InGitRepo(folder) {
+	if usersettings.GitCanSeeSecrets(folder) {
 		userEvents = append(userEvents, event.Event{Time: now, Kind: event.SecretsInGit, Message: usersettings.GitWarning})
 	}
 	return userEvents, nil

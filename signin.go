@@ -89,7 +89,7 @@ func openBrowser(address string) error {
 
 // warnIfInGit warns on stderr when git can see secrets.yaml in folder.
 func warnIfInGit(folder string, stderr io.Writer) {
-	if usersettings.InGitRepo(folder) {
+	if usersettings.GitCanSeeSecrets(folder) {
 		_, _ = fmt.Fprintln(stderr, "orka: warning: "+usersettings.GitWarning)
 	}
 }

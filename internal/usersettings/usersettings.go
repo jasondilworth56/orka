@@ -20,7 +20,7 @@ const FormatVersion = 1
 // SecretsFile is the name of the file in the User Settings folder that holds the secrets.
 const SecretsFile = "secrets.yaml"
 
-// GitWarning tells a person what to do when secrets.yaml is inside a git repo.
+// GitWarning tells a person what to do when git can see secrets.yaml.
 const GitWarning = "secrets.yaml is inside a git repo: set ORKA_HOME to a folder outside the repo, or make sure that git ignores the file"
 
 const maxSecretsSize = 64 << 10
@@ -101,8 +101,12 @@ func Routing(folder string) (bool, error) {
 	return secrets.OpenRouter != nil && secrets.OpenRouter.Key != "", nil
 }
 
-// InGitRepo reports whether git sees folder as part of a work tree. A symlinked folder counts where its target is.
-func InGitRepo(folder string) bool {
+// GitCanSeeSecrets reports whether secrets.yaml in folder is in a git work tree, and git does not ignore it.
+// A symlinked folder counts where its target is.
+func GitCanSeeSecrets(folder string) bool {
 	output, err := gittrack.Run(folder, "rev-parse", "--is-inside-work-tree")
-	return err == nil && output == "true"
+	if err != nil || output != "true" {
+		return false
+	}
+	return gittrack.Command(folder, "check-ignore", "--quiet", "--", SecretsFile).Run() != nil
 }
