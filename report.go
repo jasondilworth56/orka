@@ -12,6 +12,7 @@ import (
 	"time"
 
 	// main has its own run function.
+	"github.com/jasondilworth56/orka/internal/prompt"
 	orkarun "github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safetext"
 	"github.com/jasondilworth56/orka/internal/settings"
@@ -59,7 +60,7 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	if err := checkStepOutcome(loaded, runID, reported.Outcome); err != nil {
+	if err := checkStepReport(loaded, runID, reported); err != nil {
 		return refuse(stderr, err)
 	}
 	if err := endRun(opened, loaded, runID, reported); err != nil {
@@ -94,7 +95,10 @@ func boardReport(projectFolder string, loaded settings.Settings) func(runID stri
 		if err != nil {
 			return err
 		}
-		if err := checkStepOutcome(loaded, runID, reported.Outcome); err != nil {
+		if err := checkBoardCanReport(loaded, runID, outcome); err != nil {
+			return err
+		}
+		if err := checkStepReport(loaded, runID, reported); err != nil {
 			return err
 		}
 		opened, err := openSource(projectFolder, loaded)
@@ -105,6 +109,18 @@ func boardReport(projectFolder string, loaded settings.Settings) func(runID stri
 	}
 }
 
+// checkBoardCanReport refuses a done pull request Run, which needs a link that the board cannot take, and gives the command that ends it.
+func checkBoardCanReport(loaded settings.Settings, runID string, outcome orkarun.Outcome) error {
+	_, step, _, err := orkarun.ParseID(runID)
+	if err != nil {
+		return err
+	}
+	if loaded.StepKind(step) == prompt.PullRequest && outcome == orkarun.OutcomeDone {
+		return fmt.Errorf("the Step %s opens a pull request, and the board cannot take its address: run orka report --run %s --outcome done --link <pull request address>", step, runID)
+	}
+	return nil
+}
+
 // checkReport checks every part of the report before orka opens the Run Record, and returns every problem at once.
 func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Run, error) {
 	var problems []error
@@ -113,7 +129,7 @@ func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Ru
 	}
 	outcome, err := orkarun.ParseOutcome(outcomeText)
 	if outcomeText == "" {
-		err = errors.New("no outcome: give --outcome done or --outcome failed")
+		err = errors.New("no outcome: give --outcome with an Outcome of the Step")
 	}
 	if err != nil {
 		problems = append(problems, err)
@@ -136,15 +152,18 @@ func checkReport(runID, outcomeText, summary string, links []string) (orkarun.Ru
 	return orkarun.Run{Outcome: outcome, Summary: summary, Links: links}, errors.Join(problems...)
 }
 
-// checkStepOutcome refuses an Outcome that the Run's Step does not have. The Step Kind comes from the Project Settings,
-// not from the Run Record, which an agent can edit.
-func checkStepOutcome(loaded settings.Settings, runID string, outcome orkarun.Outcome) error {
+// checkStepReport refuses an Outcome that the Run's Step does not have, and a done pull request Run with no link.
+// The Step Kind comes from the Project Settings, not from the Run Record, which an agent can edit.
+func checkStepReport(loaded settings.Settings, runID string, reported orkarun.Run) error {
 	_, step, _, err := orkarun.ParseID(runID)
 	if err != nil {
 		return err
 	}
-	if outcomes := loaded.StepOutcomes(step); !slices.Contains(outcomes, outcome) {
-		return fmt.Errorf("the Step %s has no outcome %s: use %s", step, outcome, orkarun.ListOutcomes(outcomes))
+	if outcomes := loaded.StepOutcomes(step); !slices.Contains(outcomes, reported.Outcome) {
+		return fmt.Errorf("the Step %s has no outcome %s: use %s", step, reported.Outcome, orkarun.ListOutcomes(outcomes))
+	}
+	if loaded.StepKind(step) == prompt.PullRequest && reported.Outcome == orkarun.OutcomeDone && len(reported.Links) == 0 {
+		return fmt.Errorf("the Step %s opens a pull request: give its address with --link", step)
 	}
 	return nil
 }

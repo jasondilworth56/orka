@@ -10,6 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/prompt"
+	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safefile"
 )
 
@@ -37,13 +38,14 @@ func Schema(project Settings) []byte {
 	})
 	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
 		"name":   pattern("The name of the Step.", nameRule.String()),
-		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it, or for triage. The triage Step is the only Step with no needs.", prompt.Kinds),
+		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it, or for triage or pull-request. The triage Step is the only Step with no needs.", prompt.Kinds),
 		"worker": nameFrom("The name of a Worker from workers.", workerNames),
 		"needs": map[string]any{
 			"description": "The names of the Steps that must be Done before this Step starts. A Step that needs no Step starts first.",
 			"type":        "array",
 			"items":       nameFrom("The name of a Step from steps.", stepNames),
 		},
+		"outcomes": outcomesSchema(),
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
 		"kind": enum("The kind of Source.", SourceKinds),
@@ -94,6 +96,30 @@ func readNames(projectFolder string) Settings {
 	// A type error leaves only the bad field empty, so the names around it still arrive.
 	_ = yaml.Unmarshal(content, &project)
 	return project
+}
+
+// outcomesSchema gives the schema of a Step's outcomes list: each item is a name, or a map of one name to its rule.
+func outcomesSchema() map[string]any {
+	name := "^" + run.OutcomePattern + "$"
+	rules := []string{string(RuleNext), string(RuleStop)}
+	return map[string]any{
+		"description": "The Outcomes that a Run of the Step can end with, in order. Give a name, or a name and its rule: " +
+			"next lets the Steps that need this Step start, stop makes the Task Not Done. A plain done goes on, and every other plain name stops. " +
+			"orka adds failed at the end. If the key is missing, the Step gets the Outcomes of its Step Kind.",
+		"type":     "array",
+		"minItems": 1,
+		"maxItems": maxOutcomes,
+		"items": map[string]any{"oneOf": []any{
+			map[string]any{"type": "string", "pattern": name},
+			map[string]any{
+				"type":                 "object",
+				"minProperties":        1,
+				"maxProperties":        1,
+				"propertyNames":        map[string]any{"pattern": name},
+				"additionalProperties": map[string]any{"enum": rules},
+			},
+		}},
+	}
 }
 
 // stepNamesOf gives each Step name once, sorted.

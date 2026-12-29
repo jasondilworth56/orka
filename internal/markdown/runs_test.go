@@ -253,6 +253,25 @@ func TestSettingATaskStateChangesOnlyTheStateInTheTaskFile(t *testing.T) {
 	}
 }
 
+// TestSettingATaskStateKeepsTheModeOfTheTaskFile proves that a private Task file stays private after orka changes it.
+func TestSettingATaskStateKeepsTheModeOfTheTaskFile(t *testing.T) {
+	markdownSource, project := openSource(t)
+	taskPath := filepath.Join(project, ".tasks", "fix.md")
+	if err := os.Chmod(taskPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tasks, _ := listTasks(t, project)
+
+	if err := markdownSource.SetTaskState(tasks[0], task.InProgress, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Stat(taskPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("Task file = %v, %v", info, err)
+	}
+}
+
 // TestATaskThatChangedAfterTheListIsNotWritten proves that orka does not write over an edit that a person saved during a pass.
 func TestATaskThatChangedAfterTheListIsNotWritten(t *testing.T) {
 	markdownSource, project := openSource(t)

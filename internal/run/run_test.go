@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jasondilworth56/orka/internal/run"
@@ -27,15 +28,21 @@ func TestARunIDThatCouldLeaveItsFolderOrNameTwoFilesIsRefused(t *testing.T) {
 	}
 }
 
-// TestOnlyTheOutcomesOfTheStepKindsAreOutcomes proves that a Run Record cannot hold an Outcome that no Step Kind has.
-func TestOnlyTheOutcomesOfTheStepKindsAreOutcomes(t *testing.T) {
-	for _, text := range []string{"done", "split", "punted", "failed"} {
+// TestAnyNameThatFollowsTheOutcomeRuleIsAnOutcome proves that ParseOutcome does not limit Outcomes to the Step Kind defaults.
+func TestAnyNameThatFollowsTheOutcomeRuleIsAnOutcome(t *testing.T) {
+	for _, text := range []string{"done", "failed", "approved", "changes-needed", "2nd-try", strings.Repeat("a", 32)} {
 		if _, err := run.ParseOutcome(text); err != nil {
 			t.Errorf("ParseOutcome(%q) = %v", text, err)
 		}
 	}
-	if _, err := run.ParseOutcome("approved"); err == nil || err.Error() != `unknown outcome "approved": use done, split, punted or failed` {
-		t.Errorf("ParseOutcome(\"approved\") error = %v", err)
+}
+
+// TestAnOutcomeNameThatCouldHarmAShellCommandOrANotDoneReasonIsRefused proves the limits of the Outcome name rule.
+func TestAnOutcomeNameThatCouldHarmAShellCommandOrANotDoneReasonIsRefused(t *testing.T) {
+	for _, text := range []string{"", "Done", "changes needed", "-done", "a,b", "$(id)", "done\n", strings.Repeat("a", 33)} {
+		if _, err := run.ParseOutcome(text); err == nil {
+			t.Errorf("ParseOutcome(%q) passed", text)
+		}
 	}
 }
 

@@ -31,7 +31,7 @@ type flow struct {
 	// ran holds each Step with a Run that counts: an open Run, or an ended one whose Outcome decides the Step.
 	ran  map[string]bool
 	done map[string]bool
-	// stopped holds the Not Done Reason of each Step whose Run that counts ended with no Outcome done.
+	// stopped holds the Not Done Reason of each Step whose Run that counts ended and does not go on.
 	stopped map[string]string
 }
 
@@ -67,8 +67,8 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 			counts = counts && progress.done[need] && !stepRun.Started.Before(latest[need].Ended)
 		}
 		progress.ran[name] = counts
-		progress.done[name] = counts && isDoneWithDone(stepRun)
-		if counts && stepRun.State.Ended() && !isDoneWithDone(stepRun) {
+		progress.done[name] = counts && goesOn(loaded, stepRun)
+		if counts && stepRun.State.Ended() && !progress.done[name] {
 			progress.stopped[name] = stopReason(stepRun)
 		}
 	}
@@ -109,15 +109,15 @@ func (progress flow) notDoneReason(steps []settings.Step) string {
 	return ""
 }
 
-// stopReason gives the Not Done Reason that an ended Run gives its Task: split or punted from a triage, or else failed.
+// stopReason gives the Not Done Reason that an ended Run gives its Task: the Outcome of a Done Run, or else failed.
 func stopReason(ended run.Run) string {
-	if ended.State == run.Done && (ended.Outcome == run.OutcomeSplit || ended.Outcome == run.OutcomePunted) {
+	if ended.State == run.Done && ended.Outcome != "" {
 		return string(ended.Outcome)
 	}
 	return "failed"
 }
 
-// isDoneWithDone reports whether the Run is Done with the Outcome done.
-func isDoneWithDone(checked run.Run) bool {
-	return checked.State == run.Done && checked.Outcome == run.OutcomeDone
+// goesOn reports whether the Run is Done with an Outcome whose rule lets the Steps that need its Step start.
+func goesOn(loaded settings.Settings, checked run.Run) bool {
+	return checked.State == run.Done && loaded.OutcomeRule(checked.Step, checked.Outcome) == settings.RuleNext
 }

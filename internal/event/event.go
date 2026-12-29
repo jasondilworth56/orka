@@ -34,6 +34,11 @@ const (
 	// TaskBranchNotPushed is for a Task Branch that orka joined a Run onto but could not push to origin.
 	TaskBranchNotPushed Kind = "task branch not pushed"
 
+	// Routing says at start-up whether Routing is on, in its Message.
+	Routing Kind = "routing"
+	// SecretsInGit warns at start-up that git can see secrets.yaml.
+	SecretsInGit Kind = "secrets in git"
+
 	QuestionAsked    Kind = "question asked"
 	QuestionAnswered Kind = "question answered"
 )

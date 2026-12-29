@@ -100,6 +100,24 @@ func TestAReadyTaskThatRanBeforeGoesThroughEveryStepAgain(t *testing.T) {
 	}
 }
 
+// TestThePullRequestStepStartsWhenTheStepsThatItNeedsAreDone proves that the pull request opens only after the work.
+func TestThePullRequestStepStartsWhenTheStepsThatItNeedsAreDone(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	loaded := withTwoSteps()
+	loaded.Steps = append(loaded.Steps, settings.Step{Name: "pull-request", Kind: "pull-request", Worker: "script", Needs: []string{"build", "check"}})
+	markdownSource, events, _ := runningWith(t, project, loaded)
+
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+	report(t, markdownSource, build.Run.ID, run.OutcomeDone)
+	check := waitFor(t, events, event.RunStarted, anyEvent)
+	report(t, markdownSource, check.Run.ID, run.OutcomeDone)
+	pullRequest := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if build.Run.ID != "fix/build-1" || check.Run.ID != "fix/check-1" || pullRequest.Run.ID != "fix/pull-request-1" {
+		t.Fatalf("Runs = %s, %s, %s", build.Run.ID, check.Run.ID, pullRequest.Run.ID)
+	}
+}
+
 // withABranchAndAJoin gives settings where review and docs both need build, and ship needs review and docs.
 func withABranchAndAJoin() settings.Settings {
 	return settings.Settings{
@@ -270,4 +288,41 @@ func TestATriageThatPuntsTheTaskMakesItNotDoneWithTheReasonPunted(t *testing.T) 
 	report(t, markdownSource, triage.Run.ID, run.OutcomePunted)
 
 	waitFor(t, events, event.TaskChanged, notDoneBecause("fix", "punted"))
+}
+
+// withBuildOutcomes gives withTwoSteps where build lists its own Outcomes: approved goes on and rejected stops.
+func withBuildOutcomes() settings.Settings {
+	loaded := withTwoSteps()
+	loaded.Steps[1].Outcomes = settings.StepOutcomes{{Name: "approved", Rule: settings.RuleNext}, {Name: "rejected", Rule: settings.RuleStop}}
+	return loaded
+}
+
+// TestAnOutcomeWithTheRuleNextStartsTheStepsThatNeedItsStep proves that the loop follows the rule and not the name done.
+func TestAnOutcomeWithTheRuleNextStartsTheStepsThatNeedItsStep(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withBuildOutcomes())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, build.Run.ID, "approved")
+	check := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if check.Run.ID != "fix/check-1" {
+		t.Fatalf("after approved, %s started", check.Run.ID)
+	}
+}
+
+// TestAnOutcomeWithTheRuleStopMakesTheTaskNotDoneWithTheOutcomeAsItsReason proves that any stop Outcome is a Not Done Reason.
+func TestAnOutcomeWithTheRuleStopMakesTheTaskNotDoneWithTheOutcomeAsItsReason(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	markdownSource, events, _ := runningWith(t, project, withBuildOutcomes())
+	build := waitFor(t, events, event.RunStarted, anyEvent)
+
+	report(t, markdownSource, build.Run.ID, "rejected")
+
+	waitFor(t, events, event.TaskChanged, notDoneBecause("fix", "rejected"))
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunStarted {
+			t.Fatalf("a Run started after rejected: %+v", received.Run)
+		}
+	}
 }

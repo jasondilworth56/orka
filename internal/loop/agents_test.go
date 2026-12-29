@@ -356,7 +356,7 @@ func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
 func TestAnAgentRunStartsInItsOwnWorktreeOfItsRunBranch(t *testing.T) {
 	testproject.FakeRex(t)
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
-	_, events := runningAgents(t, project, withAgent(true), `{ pwd -P; git branch --show-current; } > "$ORKA_PROJECT/where.seen"; sleep 30`)
+	_, events := runningAgents(t, project, withAgent(true), `{ pwd -P; git branch --show-current; } > "$ORKA_PROJECT/where.tmp"; mv "$ORKA_PROJECT/where.tmp" "$ORKA_PROJECT/where.seen"; sleep 30`)
 	waitFor(t, events, event.RunStarted, anyEvent)
 
 	seen := waitForContent(t, filepath.Join(project, "where.seen"))
