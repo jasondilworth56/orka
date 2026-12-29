@@ -3,9 +3,15 @@
 package fakegithub
 
 import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +26,16 @@ import (
 
 // Repo is the one repo that the server holds.
 const Repo = "owner/project"
+
+const (
+	// AppID is the ID of the GitHub App that InstallApp installs on Repo.
+	AppID = 4242
+	// AppLogin is the login of the GitHub App, which its comments and issues get.
+	AppLogin       = "orka[bot]"
+	appSlug        = "orka"
+	installationID = 77
+	tokenPrefix    = "installation-token-"
+)
 
 // Issue is one issue on the server.
 type Issue struct {
@@ -59,6 +75,12 @@ type Server struct {
 	Permissions map[string]string
 	// SecondaryLimit makes every call give a 403 secondary rate limit with no wait header, while it is true.
 	SecondaryLimit bool
+	// TokenLife is how long an installation token of the app lasts: one hour, as on GitHub, unless the test sets otherwise.
+	TokenLife time.Duration
+
+	appKey *rsa.PublicKey
+	// tokens gives the time when each installation token expires.
+	tokens map[string]time.Time
 
 	mutex        sync.Mutex
 	issues       map[int]*Issue
@@ -72,9 +94,31 @@ var labelPath = regexp.MustCompile(`^/repos/` + regexp.QuoteMeta(Repo) + `/issue
 
 // New starts a server with no issues. The test closes it when it ends.
 func New() *Server {
-	server := &Server{Login: "orka-bot", PageSize: 100, Permissions: map[string]string{}, issues: map[int]*Issue{}, comments: map[int64]*Comment{}, nextComment: 1000}
+	server := &Server{
+		Login: "orka-bot", PageSize: 100, Permissions: map[string]string{}, TokenLife: time.Hour,
+		issues: map[int]*Issue{}, comments: map[int64]*Comment{}, nextComment: 1000, tokens: map[string]time.Time{},
+	}
 	server.Server = httptest.NewServer(http.HandlerFunc(server.serve))
 	return server
+}
+
+// InstallApp makes a GitHub App with a new key, installs it on Repo, and gives its private key in PEM, as GitHub does.
+func (server *Server) InstallApp() []byte {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.appKey = &key.PublicKey
+	return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+}
+
+// TokensMade gives the number of installation tokens that the app asked for.
+func (server *Server) TokensMade() int {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return len(server.tokens)
 }
 
 // AddIssue puts an issue on the server, open and by the owner unless the test sets otherwise.
@@ -156,9 +200,21 @@ func (server *Server) serve(writer http.ResponseWriter, request *http.Request) {
 	}
 	base := "/repos/" + Repo
 	path := request.URL.EscapedPath()
+	token := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+	if path == "/app" || strings.HasPrefix(path, "/app/") || path == base+"/installation" {
+		server.serveApp(writer, request, path, token)
+		return
+	}
+	login, known := server.loginOf(token)
+	if !known {
+		http.Error(writer, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+		return
+	}
 	switch {
 	case request.Method == "GET" && path == base:
 		server.writeJSON(writer, request, map[string]string{"full_name": Repo, "default_branch": "main"})
+	case request.Method == "GET" && path == "/user" && login == AppLogin:
+		http.Error(writer, `{"message":"Resource not accessible by integration"}`, http.StatusForbidden)
 	case request.Method == "GET" && path == "/user":
 		server.writeJSON(writer, request, map[string]string{"login": server.Login})
 	case request.Method == "GET" && strings.HasPrefix(path, base+"/collaborators/") && strings.HasSuffix(path, "/permission"):
@@ -172,7 +228,7 @@ func (server *Server) serve(writer http.ResponseWriter, request *http.Request) {
 	case request.Method == "GET" && path == base+"/issues":
 		server.listIssues(writer, request)
 	case request.Method == "POST" && path == base+"/issues":
-		server.createIssue(writer, request)
+		server.createIssue(writer, request, login)
 	case request.Method == "GET" && path == base+"/issues/comments":
 		server.listComments(writer, request, 0)
 	case labelPath.MatchString(path) && request.Method == "DELETE":
@@ -180,16 +236,73 @@ func (server *Server) serve(writer http.ResponseWriter, request *http.Request) {
 		name, _ := url.PathUnescape(match[2])
 		server.removeLabel(writer, request, atoi(match[1]), name)
 	default:
-		server.serveIssue(writer, request, strings.TrimPrefix(path, base+"/issues/"))
+		server.serveIssue(writer, request, strings.TrimPrefix(path, base+"/issues/"), login)
 	}
 }
 
+// loginOf gives the login of a token: the app for an installation token, and Login for any other token.
+// It reports false for an installation token that expired or that the server never made.
+func (server *Server) loginOf(token string) (string, bool) {
+	if !strings.HasPrefix(token, tokenPrefix) {
+		return server.Login, true
+	}
+	expires, made := server.tokens[token]
+	return AppLogin, made && time.Now().Before(expires)
+}
+
+// serveApp serves the calls that need the app's own JSON Web Token: the app, its installation on Repo, and new installation tokens.
+func (server *Server) serveApp(writer http.ResponseWriter, request *http.Request, path, token string) {
+	if server.appKey == nil || !server.validAppToken(token) {
+		http.Error(writer, `{"message":"A JSON web token could not be decoded"}`, http.StatusUnauthorized)
+		return
+	}
+	switch {
+	case request.Method == "GET" && path == "/app":
+		server.writeJSON(writer, request, map[string]any{"id": AppID, "slug": appSlug})
+	case request.Method == "GET" && path == "/repos/"+Repo+"/installation":
+		server.writeJSON(writer, request, map[string]any{"id": installationID})
+	case request.Method == "POST" && path == fmt.Sprintf("/app/installations/%d/access_tokens", installationID):
+		made := fmt.Sprintf("%s%d", tokenPrefix, len(server.tokens)+1)
+		expires := time.Now().Add(server.TokenLife)
+		server.tokens[made] = expires
+		writer.WriteHeader(http.StatusCreated)
+		server.writeJSON(writer, request, map[string]any{"token": made, "expires_at": expires.UTC().Format(time.RFC3339)})
+	default:
+		http.Error(writer, `{"message":"Not Found"}`, http.StatusNotFound)
+	}
+}
+
+// validAppToken reports whether token is a JSON Web Token that the app's key signed, for the app, and not expired.
+func (server *Server) validAppToken(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if rsa.VerifyPKCS1v15(server.appKey, crypto.SHA256, digest[:], signature) != nil {
+		return false
+	}
+	encoded, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct {
+		Issuer  string `json:"iss"`
+		Expires int64  `json:"exp"`
+	}
+	if err != nil || json.Unmarshal(encoded, &claims) != nil {
+		return false
+	}
+	return claims.Issuer == strconv.Itoa(AppID) && time.Now().Before(time.Unix(claims.Expires, 0))
+}
+
 // serveIssue serves the calls under /issues/N and /issues/comments/ID.
-func (server *Server) serveIssue(writer http.ResponseWriter, request *http.Request, rest string) {
+func (server *Server) serveIssue(writer http.ResponseWriter, request *http.Request, rest, login string) {
 	parts := strings.Split(rest, "/")
 	switch {
 	case len(parts) == 2 && parts[0] == "comments" && request.Method == "PATCH":
-		server.editComment(writer, request, int64(atoi(parts[1])))
+		server.editComment(writer, request, int64(atoi(parts[1])), login)
 	case len(parts) == 1 && request.Method == "GET":
 		if issue := server.issues[atoi(parts[0])]; issue != nil {
 			server.writeJSON(writer, request, server.issueJSON(issue))
@@ -203,7 +316,7 @@ func (server *Server) serveIssue(writer http.ResponseWriter, request *http.Reque
 	case len(parts) == 2 && parts[1] == "comments" && request.Method == "GET":
 		server.listComments(writer, request, atoi(parts[0]))
 	case len(parts) == 2 && parts[1] == "comments" && request.Method == "POST":
-		server.createComment(writer, request, atoi(parts[0]))
+		server.createComment(writer, request, atoi(parts[0]), login)
 	default:
 		http.Error(writer, `{"message":"Not Found"}`, http.StatusNotFound)
 	}
@@ -345,7 +458,7 @@ func (server *Server) removeLabel(writer http.ResponseWriter, request *http.Requ
 	server.writeJSON(writer, request, []any{})
 }
 
-func (server *Server) createIssue(writer http.ResponseWriter, request *http.Request) {
+func (server *Server) createIssue(writer http.ResponseWriter, request *http.Request, login string) {
 	var created struct {
 		Title string `json:"title"`
 		Body  string `json:"body"`
@@ -358,13 +471,17 @@ func (server *Server) createIssue(writer http.ResponseWriter, request *http.Requ
 	for existing := range server.issues {
 		number = max(number, existing+1)
 	}
-	issue := &Issue{Number: number, Title: created.Title, Body: created.Body, State: "open", AuthorAssociation: "OWNER", UpdatedAt: time.Now()}
+	association := "OWNER"
+	if login == AppLogin {
+		association = "NONE"
+	}
+	issue := &Issue{Number: number, Title: created.Title, Body: created.Body, State: "open", AuthorAssociation: association, Author: login, UpdatedAt: time.Now()}
 	server.issues[number] = issue
 	writer.WriteHeader(http.StatusCreated)
 	server.writeJSON(writer, request, server.issueJSON(issue))
 }
 
-func (server *Server) createComment(writer http.ResponseWriter, request *http.Request, number int) {
+func (server *Server) createComment(writer http.ResponseWriter, request *http.Request, number int, login string) {
 	var created struct {
 		Body string `json:"body"`
 	}
@@ -373,7 +490,7 @@ func (server *Server) createComment(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	server.nextComment++
-	server.comments[server.nextComment] = &Comment{ID: server.nextComment, Issue: number, Body: created.Body, Login: server.Login, UpdatedAt: time.Now()}
+	server.comments[server.nextComment] = &Comment{ID: server.nextComment, Issue: number, Body: created.Body, Login: login, UpdatedAt: time.Now()}
 	server.issues[number].UpdatedAt = time.Now()
 	if server.loseNextPost {
 		server.loseNextPost = false
@@ -384,7 +501,7 @@ func (server *Server) createComment(writer http.ResponseWriter, request *http.Re
 	server.writeJSON(writer, request, map[string]any{"id": server.nextComment})
 }
 
-func (server *Server) editComment(writer http.ResponseWriter, request *http.Request, id int64) {
+func (server *Server) editComment(writer http.ResponseWriter, request *http.Request, id int64, login string) {
 	each := server.comments[id]
 	var change struct {
 		Body string `json:"body"`
@@ -393,7 +510,7 @@ func (server *Server) editComment(writer http.ResponseWriter, request *http.Requ
 		http.Error(writer, `{"message":"Not Found"}`, http.StatusNotFound)
 		return
 	}
-	if each.Login != server.Login {
+	if each.Login != login {
 		http.Error(writer, `{"message":"Forbidden"}`, http.StatusForbidden)
 		return
 	}

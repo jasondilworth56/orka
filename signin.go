@@ -17,8 +17,11 @@ import (
 // signIn signs the person in to a service and keeps the key in secrets.yaml: orka sign-in openrouter.
 // It turns Routing on. It never prints the key.
 func signIn(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "github-app" {
+		return signInGitHubApp(args[1:], stdout, stderr)
+	}
 	if len(args) != 1 || args[0] != "openrouter" {
-		return refuse(stderr, errors.New("use orka sign-in openrouter"))
+		return refuse(stderr, errors.New("use orka sign-in openrouter, or orka sign-in github-app --id <app ID> --private-key <file>"))
 	}
 	folder, err := usersettings.Folder()
 	if err != nil {
@@ -46,8 +49,11 @@ func signIn(args []string, stdout, stderr io.Writer) int {
 
 // signOut removes the key of a service from secrets.yaml: orka sign-out openrouter. It turns Routing off.
 func signOut(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "github-app" {
+		return signOutGitHubApp(stdout, stderr)
+	}
 	if len(args) != 1 || args[0] != "openrouter" {
-		return refuse(stderr, errors.New("use orka sign-out openrouter"))
+		return refuse(stderr, errors.New("use orka sign-out openrouter, or orka sign-out github-app"))
 	}
 	folder, err := usersettings.Folder()
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
+	"github.com/jasondilworth56/orka/internal/usersettings"
 )
 
 // openSource opens the Source that the Project Settings name.
@@ -24,11 +25,32 @@ func openSource(projectFolder string, loaded settings.Settings) (source.Source, 
 			return nil, err
 		}
 	}
-	client, err := github.NewClient()
+	client, login, err := githubClient(repo)
 	if err != nil {
 		return nil, err
 	}
-	return github.Open(projectFolder, repo, client)
+	return github.Open(projectFolder, repo, client, login)
+}
+
+// githubClient signs in as the GitHub App in secrets.yaml, or else with the person's own token. It also gives orka's login.
+func githubClient(repo string) (github.Client, string, error) {
+	folder, err := usersettings.Folder()
+	if err != nil {
+		return nil, "", err
+	}
+	secrets, _, err := usersettings.ReadSecrets(folder)
+	if err != nil {
+		return nil, "", err
+	}
+	if app := secrets.GitHubApp; app != nil {
+		return github.NewAppClient(github.App{ID: app.ID, PrivateKey: []byte(app.PrivateKey)}, repo)
+	}
+	client, err := github.NewClient()
+	if err != nil {
+		return nil, "", err
+	}
+	login, err := github.AccountLogin(client)
+	return client, login, err
 }
 
 // baseBranch gives the Base Branch: base_branch from the settings, or else the repo's default branch from the Source,

@@ -111,10 +111,10 @@ type Source struct {
 	access       map[string]bool
 }
 
-// Open checks that orka can reach the repo, and learns the login of orka's own account, whose comments are the only Run Records.
-func Open(projectFolder, repo string, client Client) (*Source, error) {
+// Open checks that orka can reach the repo. login is orka's own account, whose comments are the only Run Records.
+func Open(projectFolder, repo string, client Client, login string) (*Source, error) {
 	githubSource := &Source{
-		client: client, repo: repo, projectFolder: projectFolder, started: time.Now(),
+		client: client, repo: repo, projectFolder: projectFolder, login: login, started: time.Now(),
 		pages: map[string]page{}, issues: map[int]issue{}, comments: map[int64]comment{}, fullReads: map[int]time.Time{}, lastOpenRuns: map[string]bool{},
 		missing: map[string]bool{}, access: map[string]bool{},
 	}
@@ -128,18 +128,22 @@ func Open(projectFolder, repo string, client Client) (*Source, error) {
 	if json.Unmarshal(repoReply.Body, &repoFields) == nil {
 		githubSource.defaultBranch = repoFields.DefaultBranch
 	}
+	return githubSource, nil
+}
+
+// AccountLogin gives the login of the person's account whose token the client holds.
+func AccountLogin(client Client) (string, error) {
 	reply, err := client.Do("GET", "user", nil, "")
 	if err != nil {
-		return nil, fmt.Errorf("cannot read orka's GitHub account: %w", err)
+		return "", fmt.Errorf("cannot read orka's GitHub account: %w", err)
 	}
 	var user struct {
 		Login string `json:"login"`
 	}
 	if err := json.Unmarshal(reply.Body, &user); err != nil || user.Login == "" {
-		return nil, errors.New("cannot read orka's GitHub account")
+		return "", errors.New("cannot read orka's GitHub account")
 	}
-	githubSource.login = user.Login
-	return githubSource, nil
+	return user.Login, nil
 }
 
 // DefaultBranch gives the repo's default branch, as GitHub gave it when orka opened the Source.
@@ -262,7 +266,8 @@ func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
 // trusted reports whether the author of the issue can write to the repo. GitHub's MEMBER and COLLABORATOR also cover
 // people with no write access, so orka asks for the permission of each author once, and keeps the answer.
 func (githubSource *Source) trusted(read issue) bool {
-	if read.AuthorAssociation == "OWNER" {
+	// An issue that orka itself opened, such as with orka task create, is a Task. A GitHub App is never a collaborator.
+	if read.AuthorAssociation == "OWNER" || read.User.Login == githubSource.login {
 		return true
 	}
 	login := read.User.Login

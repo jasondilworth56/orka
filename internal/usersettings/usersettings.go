@@ -29,6 +29,13 @@ const maxSecretsSize = 64 << 10
 type Secrets struct {
 	Version    int         `yaml:"version"`
 	OpenRouter *OpenRouter `yaml:"openrouter,omitempty"`
+	GitHubApp  *GitHubApp  `yaml:"github_app,omitempty"`
+}
+
+// GitHubApp is the GitHub App that orka signs in as on a GitHub Source, in place of the person's own account.
+type GitHubApp struct {
+	ID         int64  `yaml:"id"`
+	PrivateKey string `yaml:"private_key"`
 }
 
 // OpenRouter holds the key that the OpenRouter sign-in gave.

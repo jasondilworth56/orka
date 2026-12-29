@@ -28,7 +28,11 @@ func openFake(t *testing.T) (*fakegithub.Server, *github.Source) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := github.Open(t.TempDir(), fakegithub.Repo, client)
+	login, err := github.AccountLogin(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := github.Open(t.TempDir(), fakegithub.Repo, client, login)
 	if err != nil {
 		t.Fatal(err)
 	}

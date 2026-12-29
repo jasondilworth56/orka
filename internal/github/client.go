@@ -58,8 +58,9 @@ func (limited *RateLimitError) Error() string {
 
 // httpClient talks to the REST API with Go's own HTTP client.
 type httpClient struct {
-	base  *url.URL
-	token string
+	base *url.URL
+	// token gives the token for the next request, such as an app installation token that orka makes again before it expires.
+	token func() (string, error)
 	http  *http.Client
 
 	mutex       sync.Mutex
@@ -73,20 +74,29 @@ const firstPause = time.Minute
 
 // NewClient gives a client with the token from GH_TOKEN or GITHUB_TOKEN, or else from `gh auth token`.
 func NewClient() (Client, error) {
+	base, err := apiBase()
+	if err != nil {
+		return nil, err
+	}
+	token, err := findToken(tokenHost(base.Hostname()))
+	if err != nil {
+		return nil, err
+	}
+	return NewClientFor(base.String(), token)
+}
+
+// apiBase gives the API base from GITHUB_API_URL, or else APIBase, with a slash at the end.
+func apiBase() (*url.URL, error) {
 	// GITHUB_API_URL is the name that GitHub itself uses, such as for GitHub Enterprise.
 	base := APIBase
 	if fromEnvironment := os.Getenv("GITHUB_API_URL"); fromEnvironment != "" {
 		base = fromEnvironment
 	}
-	parsed, err := url.Parse(base)
+	parsed, err := url.Parse(strings.TrimSuffix(base, "/") + "/")
 	if err != nil || (parsed.Scheme != "https" && !isLoopback(parsed.Hostname())) {
 		return nil, fmt.Errorf("the GitHub API %q must use https", base)
 	}
-	token, err := findToken(tokenHost(parsed.Hostname()))
-	if err != nil {
-		return nil, err
-	}
-	return NewClientFor(strings.TrimSuffix(base, "/")+"/", token)
+	return parsed, nil
 }
 
 // tokenHost gives the host whose token gh keeps for an API host: github.com for api.github.com, or the host itself.
@@ -104,6 +114,11 @@ func isLoopback(host string) bool {
 
 // NewClientFor gives a client for another API base, such as a test server.
 func NewClientFor(base, token string) (Client, error) {
+	return newHTTPClient(base, func() (string, error) { return token, nil })
+}
+
+// newHTTPClient gives a client for base that asks token for the token of each request.
+func newHTTPClient(base string, token func() (string, error)) (*httpClient, error) {
 	parsed, err := url.Parse(base)
 	if err != nil {
 		return nil, err
@@ -199,13 +214,17 @@ func (client *httpClient) newRequest(method string, target *url.URL, body any, e
 		}
 		reader = bytes.NewReader(encoded)
 	}
+	token, err := client.token()
+	if err != nil {
+		return nil, err
+	}
 	request, err := http.NewRequestWithContext(context.Background(), method, target.String(), reader)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	request.Header.Set("Authorization", "Bearer "+client.token)
+	request.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
