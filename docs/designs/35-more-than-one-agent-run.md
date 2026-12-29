@@ -90,4 +90,6 @@ The old reason for 1 is gone. The reason for a default now is cost, rate limits 
 
 **3. Does the Task text mean limit 1 or limit 2?**
 
-"The fixed maximum of one agent Run goes away" can mean the default of 1, or the limit of one agent Run for each Task. This design removes limit 2 and asks about limit 1 in Question 2. Say if the Task meant only one of them.
+"The fixed maximum of one agent Run goes away" can mean the default of 1, or the limit of one agent Run for each Task. This design removes limit 2 and asks about limit 1 in Question 2.
+
+*Answer*: both. The answers to Questions 1 and 2 remove limit 2 and change limit 1 to 2.
