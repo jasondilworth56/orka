@@ -154,16 +154,36 @@ func withANeedThatEndsInTheFuture(t *testing.T) (string, settings.Settings) {
 	return project, loaded
 }
 
-// TestASkippedRunThatDoesNotCountEndsThePass proves that a skip that readFlow does not count is written once and not without end.
-func TestASkippedRunThatDoesNotCountEndsThePass(t *testing.T) {
+// TestASkipAfterANeedThatEndsInTheFutureIsWrittenOnce proves that clock skew does not make orka skip a Step on each pass.
+func TestASkipAfterANeedThatEndsInTheFutureIsWrittenOnce(t *testing.T) {
 	project, loaded := withANeedThatEndsInTheFuture(t)
 	_, events, _ := runningWith(t, project, loaded)
 
-	waitFor(t, events, event.StepSkipped, runIs("fix/review-1"))
+	skips := 0
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.StepSkipped {
+			skips++
+		}
+	}
+
+	if skips != 1 {
+		t.Fatalf("orka skipped the review Step %d times, want 1", skips)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".tasks", ".runs", "fix", "review-2.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a second skipped Run Record exists: %v", err)
+	}
 }
 
-// TestAStepWhoseSkipDoesNotCountGetsNoRealRun proves that orka does not start a Worker for a Step that the Task's labels skip.
-func TestAStepWhoseSkipDoesNotCountGetsNoRealRun(t *testing.T) {
+// TestASkipAfterANeedThatEndsInTheFutureLetsTheTaskGoOn proves that the skipped Run counts though its need ends later than this clock.
+func TestASkipAfterANeedThatEndsInTheFutureLetsTheTaskGoOn(t *testing.T) {
+	project, loaded := withANeedThatEndsInTheFuture(t)
+	_, events, _ := runningWith(t, project, loaded)
+
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+}
+
+// TestAStepSkippedAfterANeedThatEndsInTheFutureGetsNoRealRun proves that orka does not start a Worker for a Step that the Task's labels skip.
+func TestAStepSkippedAfterANeedThatEndsInTheFutureGetsNoRealRun(t *testing.T) {
 	project, loaded := withANeedThatEndsInTheFuture(t)
 	_, events, _ := runningWith(t, project, loaded)
 

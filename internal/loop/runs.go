@@ -147,8 +147,7 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 // after each skip, because the Steps that need a skipped Step can start at once. It gives the Runs with the new ones.
 func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, now time.Time) ([]run.Run, []event.Event) {
 	var changes []event.Event
-	// A skipped Run that does not count, such as after a need that ended later than this clock, is offered again.
-	// Each Step is skipped at most once, so such a Run does not make the loop write Run Records without end.
+	// skipStep times each skip so that it counts. This guard keeps a mistake there from writing Run Records without end.
 	skippedNow := map[string]bool{}
 	for {
 		steps := loop.stepsToStart(*candidate, runs)
@@ -157,7 +156,7 @@ func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, no
 			return runs, changes
 		}
 		skippedNow[steps[skipping].Name] = true
-		skipped, skipChanges := loop.skipStep(*candidate, steps[skipping], now)
+		skipped, skipChanges := loop.skipStep(*candidate, steps[skipping], runs, now)
 		changes = append(changes, skipChanges...)
 		if skipped.ID == "" {
 			return runs, changes
@@ -171,7 +170,7 @@ func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, no
 // decision, so a label that a person adds later does not start the Step. It gives a Run with no ID if it could not write.
 // The Task moves first: a skipped Run Record on a Ready Task does not count, and the next change to the Task would skip
 // the first Step again.
-func (loop *looper) skipStep(ready task.Task, step settings.Step, now time.Time) (run.Run, []event.Event) {
+func (loop *looper) skipStep(ready task.Task, step settings.Step, runs []run.Run, now time.Time) (run.Run, []event.Event) {
 	var changes []event.Event
 	if ready.State != task.InProgress {
 		if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
@@ -181,9 +180,10 @@ func (loop *looper) skipStep(ready task.Task, step settings.Step, now time.Time)
 		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
 		ready.State = task.InProgress
 	}
+	skippedAt := skipTime(runs)
 	skipped, err := loop.taskSource.CreateRun(run.Run{
 		TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: run.Done, Outcome: run.OutcomeSkipped,
-		Summary: "Skipped: the Task has no label " + *step.OnlyWithLabel + ".", Started: time.Now(), Ended: time.Now(),
+		Summary: "Skipped: the Task has no label " + *step.OnlyWithLabel + ".", Started: skippedAt, Ended: skippedAt,
 	})
 	if err != nil {
 		loop.rememberStartFailed(ready)
@@ -191,6 +191,20 @@ func (loop *looper) skipStep(ready task.Task, step settings.Step, now time.Time)
 	}
 	loop.memory.runs[skipped.ID] = skipped
 	return skipped, append(changes, event.Event{Time: now, Kind: event.StepSkipped, Run: skipped})
+}
+
+// skipTime gives this clock, or the latest time on the Runs if it is later. readFlow counts a Run only if it started
+// after its needs ended, and clock skew between copies of orka or a hand edit can put a need's end after this clock.
+func skipTime(runs []run.Run) time.Time {
+	latest := time.Now()
+	for _, earlier := range runs {
+		for _, recorded := range []time.Time{earlier.Started, earlier.Ended} {
+			if recorded.After(latest) {
+				latest = recorded
+			}
+		}
+	}
+	return latest
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
