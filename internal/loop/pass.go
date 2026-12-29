@@ -24,6 +24,8 @@ type passMemory struct {
 	waiting map[string]bool
 	// runBranchErrors holds the last problem that orka sent for the Run Branch of each Run, so it does not send it again.
 	runBranchErrors map[string]string
+	// rebaseErrors holds the last problem that orka sent for the rebase of each Task Branch, by Task ID.
+	rebaseErrors map[string]string
 	// startFailed holds each Task whose Run could not start, as it was then. orka tries it again only after it changes.
 	startFailed map[string]task.Task
 }
@@ -78,6 +80,7 @@ func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 		changes = append(changes, loop.stopStaleRuns(current, runsByTask, blocked, now)...)
 		changes = append(changes, loop.failRunsWithNoWorker(runsByTask, now)...)
 		changes = append(changes, loop.finishRunBranches(current, runsByTask, blocked, now)...)
+		changes = append(changes, loop.finishRebaseRuns(current, runsByTask, blocked, now)...)
 	}
 	changes = append(changes, loop.syncWaiting(current, runsByTask, now)...)
 	for _, id := range sortedTaskIDs(current) {

@@ -40,6 +40,9 @@ type Input struct {
 	TaskBranch string
 	// RunBranch is the Run Branch that the agent's Worktree checks out.
 	RunBranch string
+	// RebaseOnto is the ref of the Base Branch that a rebase Run rebases the Task Branch on. A rebase Run has no Run
+	// Branch, because its Worktree checks out the Task Branch.
+	RebaseOnto string
 	// Outcomes are the names of the Outcomes that the Run can end with, in order. The list always holds failed.
 	Outcomes []string
 	// PullRequestStep says whether the project has a pull request Step, which opens the pull request in place of this Run.
@@ -100,7 +103,10 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if body := strings.TrimSpace(clean(input.Body)); body != "" {
 		built.WriteString("\n" + body + "\n")
 	}
-	if input.RunBranch != "" {
+	switch {
+	case input.RebaseOnto != "":
+		built.WriteString(rebaseStartText(input))
+	case input.RunBranch != "":
 		built.WriteString(startText(input))
 		built.WriteString(pullRequestText(input))
 	}
@@ -119,6 +125,14 @@ func startText(input Input) string {
 		input.TaskBranch + ", which starts from the Base Branch, " + input.BaseBranch + ".\n" +
 		"Commit your work on the Run Branch. Do not change to another branch, and do not push.\n" +
 		"Commit all of your changes before you report. When you report, orka puts your commits on the Task Branch, pushes it, and removes the Worktree.\n"
+}
+
+// rebaseStartText tells a rebase agent that it works in a Worktree of the Task Branch, and what to rebase it on.
+func rebaseStartText(input Input) string {
+	return "\n## Where to start\n\nYou work in a Worktree of the Task Branch " + input.TaskBranch + ". orka could not rebase it on " +
+		input.RebaseOnto + ", the latest Base Branch, because of a conflict.\n" +
+		"Rebase the Task Branch on " + input.RebaseOnto + " in this Worktree. Do not change to another branch, and do not push.\n" +
+		"Finish or stop the rebase before you report. When you report, orka pushes the Task Branch and removes the Worktree.\n"
 }
 
 // pullRequestText leaves commits and pull requests to the agent's rules, which its Harness loads, unless a pull request

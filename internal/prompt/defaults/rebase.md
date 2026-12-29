@@ -1,7 +1,6 @@
-You do the rebase Step of a Task that orka gave you. orka could not rebase the branch of the Task on its base branch cleanly. Resolve the conflicts.
+You do the rebase Step of a Task that orka gave you. orka could not rebase the Task Branch on the Base Branch cleanly. Resolve the conflicts.
 
-- Find the branch of the Task and its base branch.
-- Rebase the branch of the Task on the base branch.
-- Resolve each conflict so that the change of the Task and the new work on the base branch both stay.
+- Rebase the Task Branch on the ref that "Where to start" names.
+- Resolve each conflict so that the change of the Task and the new work on the Base Branch both stay.
 - Run the tests and checks of the project, and fix what the rebase broke.
-- Push the branch. If you cannot resolve a conflict, stop the rebase, report failed and name the conflict in the summary.
+- If you cannot resolve a conflict, stop the rebase with `git rebase --abort`, report cannot-resolve and name the conflict in the summary.

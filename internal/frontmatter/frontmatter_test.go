@@ -139,3 +139,8 @@ func TestSplitAndSetFieldsFindTheSameClosingLine(t *testing.T) {
 	}
 	assertSet(t, content, "---\ntitle: a\u2028state: in progress\n---\nstate: ready\n---\n", inProgress)
 }
+
+// TestAnOutcomeNameWithAHyphenAndADigitIsWritten proves that an Outcome can become the Not Done Reason of a Markdown Task.
+func TestAnOutcomeNameWithAHyphenAndADigitIsWritten(t *testing.T) {
+	assertSet(t, "---\n---\n", "---\nreason: cannot-resolve-2\n---\n", []frontmatter.Field{{Key: "reason", Value: "cannot-resolve-2"}})
+}

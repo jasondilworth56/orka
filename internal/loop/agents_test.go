@@ -47,7 +47,7 @@ func runningAgentsInRepo(t *testing.T, project string, loaded settings.Settings,
 // agentConfig gives the loop Config for a project with an agent Step whose fake claude runs script. Routing is off.
 func agentConfig(t *testing.T, project string, loaded settings.Settings, script string) loop.Config {
 	t.Helper()
-	prompts, problems := prompt.Load(project, []string{"build"})
+	prompts, problems := prompt.Load(project, loaded.AgentKinds())
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}

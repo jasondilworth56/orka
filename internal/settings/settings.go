@@ -177,9 +177,9 @@ func readBackTo(rule *yaml.Node) (string, string) {
 	return rule.Content[1].Value, ""
 }
 
-// defaultRule gives the rule of an Outcome written as a plain name: done goes on, and every other Outcome stops.
+// defaultRule gives the rule of an Outcome written as a plain name: done and resolved go on, and every other Outcome stops.
 func defaultRule(outcome run.Outcome) Rule {
-	if outcome == run.OutcomeDone {
+	if outcome == run.OutcomeDone || outcome == run.OutcomeResolved {
 		return RuleNext
 	}
 	return RuleStop
@@ -486,12 +486,12 @@ func checkWorkers(workers map[string]Worker) []error {
 	return problems
 }
 
-// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage or
-// pull request. A human or a program can triage (ADR 0003) or reach the code host (ADR 0042).
+// checkStepKind checks that an agent Step has a known Step Kind, and that no other Step has one other than triage,
+// pull request or rebase. A human or a program can triage (ADR 0003), reach the code host (ADR 0042) or rebase (ADR 0028).
 func checkStepKind(index int, step Step, worker Worker) []error {
 	kinds := strings.Join(prompt.Kinds, ", ")
 	switch {
-	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest:
+	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest && step.Kind != prompt.Rebase:
 		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
 	case worker.Kind != "agent":
 		return nil
@@ -572,6 +572,7 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 		}
 	}
 	problems = append(problems, checkTriage(steps)...)
+	problems = append(problems, checkRebase(steps)...)
 	if needsLoop := findNeedsLoop(steps); needsLoop != nil {
 		problems = append(problems, fmt.Errorf("steps: the needs make a loop: %s", strings.Join(needsLoop, " needs ")))
 	}
@@ -657,11 +658,38 @@ func checkTriage(steps []Step) []error {
 	}
 	for index, step := range steps {
 		switch {
-		case index == triageIndex:
+		case index == triageIndex, step.Kind == prompt.Rebase:
 		case step.Kind == prompt.Triage:
 			problems = append(problems, fmt.Errorf("steps[%d]: only one Step can have the kind triage", index))
 		case len(step.Needs) == 0:
 			problems = append(problems, fmt.Errorf("steps[%d].needs is missing: only the triage Step can have no needs", index))
+		}
+	}
+	return problems
+}
+
+// checkRebase checks that a project has at most one rebase Step, and that it is apart from the other Steps.
+// orka starts it on a conflict, not after another Step (ADR 0028).
+func checkRebase(steps []Step) []error {
+	var problems []error
+	rebaseSteps := 0
+	for index, step := range steps {
+		if step.Kind != prompt.Rebase {
+			continue
+		}
+		rebaseSteps++
+		if rebaseSteps > 1 {
+			problems = append(problems, fmt.Errorf("steps[%d]: only one Step can have the kind rebase", index))
+		}
+		if len(step.Needs) > 0 {
+			problems = append(problems, fmt.Errorf("steps[%d].needs: orka starts the rebase Step on a conflict, so it needs no Step", index))
+		}
+	}
+	for index, step := range steps {
+		for _, need := range step.Needs {
+			if slices.ContainsFunc(steps, func(other Step) bool { return other.Name == need && other.Kind == prompt.Rebase }) {
+				problems = append(problems, fmt.Errorf("steps[%d].needs %q: no Step can need the rebase Step", index, need))
+			}
 		}
 	}
 	return problems
@@ -701,10 +729,20 @@ func findNeedsLoop(steps []Step) []string {
 	return nil
 }
 
-// FirstStep gives the first Step in the settings that needs no other Step.
+// FirstStep gives the first Step in the settings that needs no other Step, other than the rebase Step.
 func (loaded Settings) FirstStep() (Step, bool) {
 	for _, step := range loaded.Steps {
-		if len(step.Needs) == 0 {
+		if len(step.Needs) == 0 && step.Kind != prompt.Rebase {
+			return step, true
+		}
+	}
+	return Step{}, false
+}
+
+// RebaseStep gives the rebase Step of the project, if it has one.
+func (loaded Settings) RebaseStep() (Step, bool) {
+	for _, step := range loaded.Steps {
+		if step.Kind == prompt.Rebase {
 			return step, true
 		}
 	}

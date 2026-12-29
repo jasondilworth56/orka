@@ -3,14 +3,18 @@ package loop
 import (
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/task"
 )
 
 // stepsToStart gives the Steps that a Task starts now: the first Step for a Ready Task, or each Step of an In Progress
-// Task whose needs are Done and that has no Run yet. A Task with a stopped Step starts nothing.
+// Task whose needs are Done and that has no Run yet. A Task with a stopped Step or an open rebase Run starts nothing.
 func (loop *looper) stepsToStart(candidate task.Task, runs []run.Run) []settings.Step {
+	if loop.hasOpenRebaseRun(runs) {
+		return nil
+	}
 	switch candidate.State {
 	case task.Ready:
 		if hasOpenRun(runs) {
@@ -88,10 +92,11 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 }
 
 // startable gives each Step with no Run that counts and whose needs are all Done, in the order of the settings.
+// The rebase Step is not one of them, because only a conflict starts it.
 func (progress flow) startable(steps []settings.Step) []settings.Step {
 	var found []settings.Step
 	for _, step := range steps {
-		if progress.counted[step.Name] == "" && progress.allDone(step.Needs) {
+		if step.Kind != prompt.Rebase && progress.counted[step.Name] == "" && progress.allDone(step.Needs) {
 			found = append(found, step)
 		}
 	}

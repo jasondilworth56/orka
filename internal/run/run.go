@@ -39,12 +39,18 @@ const (
 	OutcomeSplit  Outcome = "split"
 	OutcomePunted Outcome = "punted"
 	OutcomeFailed Outcome = "failed"
+
+	OutcomeResolved      Outcome = "resolved"
+	OutcomeCannotResolve Outcome = "cannot-resolve"
 )
 
 // OutcomesFor gives the Outcomes that a Run of a Step with the Step Kind can end with, in the order that a person sees them.
 func OutcomesFor(kind string) []Outcome {
-	if kind == prompt.Triage {
+	switch kind {
+	case prompt.Triage:
 		return []Outcome{OutcomeDone, OutcomeSplit, OutcomePunted, OutcomeFailed}
+	case prompt.Rebase:
+		return []Outcome{OutcomeResolved, OutcomeCannotResolve, OutcomeFailed}
 	}
 	return []Outcome{OutcomeDone, OutcomeFailed}
 }

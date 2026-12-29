@@ -38,7 +38,7 @@ func Schema(project Settings) []byte {
 	})
 	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
 		"name":   pattern("The name of the Step.", nameRule.String()),
-		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it, or for triage or pull-request. The triage Step is the only Step with no needs.", prompt.Kinds),
+		"kind":   enum("The Step Kind. Only for a Step whose Worker is an agent, which must give it, or for triage, pull-request or rebase. Only the triage Step and the rebase Step have no needs. orka starts the rebase Step when a rebase on the Base Branch has a conflict.", prompt.Kinds),
 		"worker": nameFrom("The name of a Worker from workers.", workerNames),
 		"needs": map[string]any{
 			"description": "The names of the Steps that must be Done before this Step starts. A Step that needs no Step starts first.",
