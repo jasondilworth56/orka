@@ -18,6 +18,10 @@ _Avoid_: tracker, backend, provider
 The `.tasks` folder in a project, where a Markdown Source keeps one file for each Task. The file name gives the Task its identity.
 _Avoid_: tasks dir, issues folder
 
+**Priority**:
+How soon a Ready Task should start, compared with other Ready Tasks. It comes from the Source, such as a `priority:` label on GitHub.
+_Avoid_: rank, importance
+
 **Step**:
 A kind of work that the Project Settings name once, such as "design", "build" or "review". Steps can form loops and branches, so a Step does not have a fixed position in a sequence.
 _Avoid_: stage, phase, job

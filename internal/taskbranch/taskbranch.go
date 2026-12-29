@@ -18,8 +18,10 @@ import (
 	"github.com/jasondilworth56/orka/internal/worktree"
 )
 
+// Prefix holds each Task Branch.
+const Prefix = "orka/"
+
 const (
-	prefix     = "orka/"
 	maxSlug    = 40
 	localRefs  = "refs/heads/"
 	originRefs = "refs/remotes/origin/"
@@ -35,9 +37,9 @@ var ErrConflict = errors.New("the Task Branch conflicts with the Base Branch")
 // Name gives the Task Branch name of a Task that has no branch yet. Only a Source whose IDs are numbers gives a slug.
 func Name(source settings.Source, owner task.Task) string {
 	if slug := slugOf(owner.Title); slug != "" && slugged(source) {
-		return prefix + owner.ID + "-" + slug
+		return Prefix + owner.ID + "-" + slug
 	}
-	return prefix + owner.ID
+	return Prefix + owner.ID
 }
 
 // Ensure finds the Task Branch of a Task, or makes it from the Base Branch, and gives its name.
@@ -145,7 +147,7 @@ func rebaseApart(projectFolder, commit, onto string) (string, error) {
 // find gives the full ref of the branch that already belongs to a Task, local before origin, or "" if there is none.
 // A Task keeps its first name, so a new title does not give it a second branch.
 func find(projectFolder string, source settings.Source, id string) (string, error) {
-	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+prefix, originRefs+prefix)
+	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+Prefix, originRefs+Prefix)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +164,7 @@ func find(projectFolder string, source settings.Source, id string) (string, erro
 // belongsTo reports whether a branch name is the Task Branch of the Task. A name with a slug counts only if the Source
 // gives slugs, so the Markdown Task "7-fix-login" cannot take the branch of Task 7. The hyphen stops Task 3 from taking orka/30-x.
 func belongsTo(name, id string, isSlugged bool) bool {
-	return name == prefix+id || isSlugged && strings.HasPrefix(name, prefix+id+"-")
+	return name == Prefix+id || isSlugged && strings.HasPrefix(name, Prefix+id+"-")
 }
 
 // slugged reports whether the Source gives Task Branches a slug. GitHub IDs are always numbers, so a slug cannot make two names clash.
@@ -216,20 +218,32 @@ func Unpushed(projectFolder, name string) bool {
 
 // push pushes the Task Branch to origin with the extra arguments, if the repo has origin.
 func push(projectFolder, name string, extra ...string) error {
+	args := append([]string{"push", "--quiet"}, extra...)
+	return withOrigin(projectFolder, append(args, "origin", localRefs+name+":"+localRefs+name)...)
+}
+
+// FetchBase gets the latest Base Branch from origin, if the repo has origin, so orka can see which Task Branches it holds.
+// The loop waits for the fetch, so it has the same limits as a push.
+func FetchBase(projectFolder, base string) error {
+	return withOrigin(projectFolder, "fetch", "--quiet", "origin", "+"+localRefs+base+":"+originRefs+base)
+}
+
+// withOrigin runs a git command that talks to origin, if the repo has origin. It never asks for a password and gives up
+// after pushLimit.
+func withOrigin(projectFolder string, args ...string) error {
 	remotes, err := gittrack.Run(projectFolder, "remote")
 	if err != nil || !slices.Contains(strings.Fields(remotes), "origin") {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pushLimit)
 	defer cancel()
-	args := append([]string{"push", "--quiet"}, extra...)
-	command := gittrack.CommandContext(ctx, projectFolder, append(args, "origin", localRefs+name+":"+localRefs+name)...)
+	command := gittrack.CommandContext(ctx, projectFolder, args...)
 	// GIT_TERMINAL_PROMPT stops only the HTTPS prompt. ssh asks on /dev/tty, which is orka's own terminal.
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+batchSSH(projectFolder))
 	// When git is killed, ssh can still hold the output pipe open.
 	command.WaitDelay = time.Second
 	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -244,4 +258,62 @@ func batchSSH(projectFolder string) string {
 		command = "ssh"
 	}
 	return command + " -o BatchMode=yes"
+}
+
+// Left gives the name of each local Task Branch, in order.
+func Left(projectFolder string) ([]string, error) {
+	output, err := gittrack.Run(projectFolder, "for-each-ref", "--format=%(refname)", localRefs+Prefix)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for ref := range strings.Lines(output) {
+		names = append(names, strings.TrimPrefix(strings.TrimSpace(ref), localRefs))
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// TaskOf gives the ID of the Task that a Task Branch belongs to. It tries the known Task IDs first. Otherwise, if the
+// Source gives slugs, it takes the ID before the first hyphen.
+func TaskOf(source settings.Source, name string, knownIDs []string) string {
+	for _, id := range knownIDs {
+		if belongsTo(name, id, slugged(source)) {
+			return id
+		}
+	}
+	rest := strings.TrimPrefix(name, Prefix)
+	if slugged(source) {
+		id, _, _ := strings.Cut(rest, "-")
+		return id
+	}
+	return rest
+}
+
+// Merged reports whether the latest Base Branch holds each change of the local Task Branch, and of the Task Branch on
+// origin if git knows it. A merge that rebased the commits still counts. A squash merge does not.
+func Merged(projectFolder, base, name string) (bool, error) {
+	onto := BaseRef(projectFolder, base)
+	merged, err := gittrack.Holds(projectFolder, onto, localRefs+name)
+	if err != nil || !merged {
+		return false, err
+	}
+	if _, err := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+name); err != nil {
+		return true, nil
+	}
+	return gittrack.Holds(projectFolder, onto, originRefs+name)
+}
+
+// Delete deletes a merged local Task Branch. It refuses one that is not Merged, and git refuses one that a worktree has
+// checked out. The Task Branch on origin stays, because the code host removes it when it merges.
+func Delete(projectFolder, base, name string) error {
+	merged, err := Merged(projectFolder, base, name)
+	if err != nil {
+		return err
+	}
+	if !merged {
+		return fmt.Errorf("the Base Branch %s does not hold the commits of %s", base, name)
+	}
+	_, err = gittrack.Run(projectFolder, "branch", "--delete", "--force", name)
+	return err
 }
