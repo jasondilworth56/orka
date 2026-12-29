@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/testproject"
+	"github.com/jasondilworth56/orka/internal/usersettings"
 )
 
 // orkaBinary is the orka binary that TestMain builds once for every test.
@@ -78,11 +80,42 @@ type runningOrka struct {
 	stderr  *strings.Builder
 }
 
-// start starts orka in the folder. The test kills it when it ends, if it still runs.
+// start allows the commands of the project, then starts orka in the folder. The test kills it when it ends, if it still runs.
 func start(t *testing.T, folder string) *runningOrka {
+	t.Helper()
+	allowCommands(t, folder)
+	return startWithAnswer(t, folder, "")
+}
+
+// allowCommands adds the command of each program Worker of the project to allowed.yaml, as a yes from the person does.
+// It does nothing if the settings are not valid, so a test can still start orka to see the refusal.
+func allowCommands(t *testing.T, folder string) {
+	t.Helper()
+	loaded, err := settings.Load(folder)
+	if err != nil {
+		return
+	}
+	var hashes []string
+	for _, worker := range loaded.Workers {
+		if worker.Kind == "program" {
+			hashes = append(hashes, usersettings.CommandHash(folder, worker.Command))
+		}
+	}
+	home, err := usersettings.Folder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := usersettings.AllowCommands(home, hashes); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startWithAnswer starts orka in the folder with answer on stdin. The test kills it when it ends, if it still runs.
+func startWithAnswer(t *testing.T, folder, answer string) *runningOrka {
 	t.Helper()
 	command := exec.Command(orkaBinary)
 	command.Dir = folder
+	command.Stdin = strings.NewReader(answer)
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
