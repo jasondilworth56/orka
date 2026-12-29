@@ -19,8 +19,6 @@ const Key = "sk-or-v1-test-key"
 // Server is the fake OpenRouter.
 type Server struct {
 	*httptest.Server
-	// WrongState makes /auth send back a state that orka did not make.
-	WrongState bool
 
 	mutex      sync.Mutex
 	challenges map[string]string
@@ -49,11 +47,7 @@ func (server *Server) auth(w http.ResponseWriter, r *http.Request) {
 	server.challenges[code] = query.Get("code_challenge")
 	server.mutex.Unlock()
 
-	state := query.Get("state")
-	if server.WrongState {
-		state = "not-the-state"
-	}
-	callback.RawQuery = url.Values{"code": {code}, "state": {state}}.Encode()
+	callback.RawQuery = url.Values{"code": {code}, "state": {query.Get("state")}}.Encode()
 	http.Redirect(w, r, callback.String(), http.StatusFound)
 }
 

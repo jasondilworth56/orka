@@ -36,6 +36,23 @@ func withFakeOpenRouter(t *testing.T) (*fakeopenrouter.Server, string) {
 // signIn runs orka sign-in openrouter, opens the address that it prints as a browser does, and gives orka's output and exit code.
 func signIn(t *testing.T, server *fakeopenrouter.Server) (string, string, int) {
 	t.Helper()
+	return signInWith(t, server, func(address string) { visit(address) })
+}
+
+// visit opens address as a browser does, and follows each redirect. It gives the last status, or 0 if the request failed.
+func visit(address string) int {
+	response, err := http.Get(address) //nolint:gosec // Only tests call it, with the address that orka printed.
+	if err != nil {
+		return 0
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+// signInWith runs orka sign-in openrouter, gives the address that it prints to browse, and gives orka's output and exit code.
+func signInWith(t *testing.T, server *fakeopenrouter.Server, browse func(address string)) (string, string, int) {
+	t.Helper()
 	command := exec.Command(orkaBinary, "sign-in", "openrouter")
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -52,10 +69,7 @@ func signIn(t *testing.T, server *fakeopenrouter.Server) (string, string, int) {
 		line := scanner.Text()
 		printed.WriteString(line + "\n")
 		if strings.HasPrefix(line, server.URL+"/auth?") {
-			if response, err := http.Get(line); err == nil {
-				_, _ = io.Copy(io.Discard, response.Body)
-				_ = response.Body.Close()
-			}
+			browse(line)
 		}
 	}
 	err = command.Wait()
@@ -117,16 +131,26 @@ func TestRoutingIsOffBeforeTheSignInAndOnAfterIt(t *testing.T) {
 	}
 }
 
-// TestTheSignInRefusesACallbackWithTheWrongState proves that a callback from another sign-in cannot give orka a key.
-func TestTheSignInRefusesACallbackWithTheWrongState(t *testing.T) {
+// TestACallbackWithTheWrongStateGivesNoKeyAndDoesNotStopTheSignIn proves that a stray local request can neither give orka a key nor stop the sign-in.
+func TestACallbackWithTheWrongStateGivesNoKeyAndDoesNotStopTheSignIn(t *testing.T) {
 	server, home := withFakeOpenRouter(t)
-	server.WrongState = true
+	secretsPath := filepath.Join(home, "secrets.yaml")
+	var strayStatus int
+	var statAfterStray error
+	browse := func(address string) {
+		strayStatus = visit(strings.Replace(address, "&state=", "&state=not-", 1))
+		_, statAfterStray = os.Stat(secretsPath)
+		visit(address)
+	}
 
-	_, stderr, code := signIn(t, server)
+	stdout, stderr, code := signInWith(t, server, browse)
 
-	_, err := os.Stat(filepath.Join(home, "secrets.yaml"))
-	if code != 1 || !strings.Contains(stderr, "the wrong state") || !os.IsNotExist(err) {
-		t.Fatalf("sign-in = %q, %d; secrets.yaml stat = %v", stderr, code, err)
+	content, _ := os.ReadFile(secretsPath)
+	if strayStatus != http.StatusBadRequest || !os.IsNotExist(statAfterStray) {
+		t.Fatalf("stray callback status = %d; secrets.yaml stat after it = %v", strayStatus, statAfterStray)
+	}
+	if code != 0 || !strings.Contains(string(content), fakeopenrouter.Key) {
+		t.Fatalf("sign-in = %q, %q, %d; secrets.yaml = %q", stdout, stderr, code, content)
 	}
 }
 

@@ -26,9 +26,6 @@ const SignInTimeout = 10 * time.Minute
 
 const maxAnswerSize = 64 << 10
 
-// errWrongState says that a callback did not come from the sign-in that orka started.
-var errWrongState = errors.New("the sign-in callback had the wrong state, so orka refused it: start the sign-in again")
-
 // callback is what the browser brings back to orka's local listener.
 type callback struct {
 	code string
@@ -69,23 +66,22 @@ func SignIn(ctx context.Context, baseURL string, openBrowser func(string) error,
 	}
 }
 
-// callbackHandler takes the first request to /callback, and sends its code, or why orka refused it.
+// callbackHandler sends the code, or why OpenRouter gave none, from the first request to /callback with the right state.
+// It refuses a request with the wrong state and keeps waiting, so a stray local request cannot stop the sign-in.
 func callbackHandler(state string, callbacks chan<- callback) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /callback", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		var received callback
-		switch {
-		case query.Get("state") != state:
-			received.err = errWrongState
-		case query.Get("code") == "":
-			received.err = errors.New("the sign-in callback had no code: start the sign-in again")
-		default:
-			received.code = query.Get("code")
+		if query.Get("state") != state {
+			http.Error(w, "orka refused this sign-in callback, because it did not come from the sign-in that orka started.", http.StatusBadRequest)
+			return
 		}
-		if received.err != nil {
+		var received callback
+		if query.Get("code") == "" {
+			received.err = errors.New("the sign-in callback had no code: start the sign-in again")
 			http.Error(w, "orka refused this sign-in. Start it again in the terminal.", http.StatusBadRequest)
 		} else {
+			received.code = query.Get("code")
 			_, _ = io.WriteString(w, "orka is signed in to OpenRouter. You can close this tab.\n")
 		}
 		select {
