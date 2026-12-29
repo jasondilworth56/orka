@@ -51,6 +51,22 @@ func Folder() (string, error) {
 	return filepath.Join(home, ".config", "orka"), nil
 }
 
+// CacheFolder gives orka's cache folder: $ORKA_HOME/cache, or else ~/.cache/orka.
+func CacheFolder() (string, error) {
+	if os.Getenv("ORKA_HOME") != "" {
+		folder, err := Folder()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(folder, "cache"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot find the cache folder: %w", err)
+	}
+	return filepath.Join(home, ".cache", "orka"), nil
+}
+
 // ReadSecrets reads secrets.yaml in folder, and gives its Stamp for WriteSecrets.
 // A missing file gives empty Secrets. It refuses a file that the group or others can use.
 func ReadSecrets(folder string) (Secrets, safefile.Stamp, error) {
