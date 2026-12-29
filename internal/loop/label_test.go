@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/run"
@@ -131,4 +132,43 @@ func TestASkippedStepUsesNoPlaceOfTheAgentRunMaximum(t *testing.T) {
 	waitFor(t, events, event.RunStarted, runIs("a/build-1"))
 
 	waitFor(t, events, event.StepSkipped, runIs("b/build-1"))
+}
+
+// withANeedThatEndsInTheFuture gives a project with an In Progress Task whose build Run ended an hour after this clock,
+// as clock skew between copies of orka or a hand edit can leave it, and settings where review needs build and a label.
+func withANeedThatEndsInTheFuture(t *testing.T) (string, settings.Settings) {
+	t.Helper()
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	started, ended := time.Now().UTC().Format(time.RFC3339), time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md",
+		"---\nversion: 1\nworker: script\nstate: done\noutcome: done\nstarted: "+started+"\nended: "+ended+"\n---\n")
+	loaded := settings.Settings{
+		Interval: testInterval,
+		Workers:  map[string]settings.Worker{"script": {Kind: "program", Command: "sleep 30"}},
+		Steps: []settings.Step{
+			{Name: "build", Worker: "script"},
+			{Name: "review", Worker: "script", Needs: []string{"build"}, OnlyWithLabel: label(triageLabel)},
+		},
+	}
+	return project, loaded
+}
+
+// TestASkippedRunThatDoesNotCountEndsThePass proves that a skip that readFlow does not count is written once and not without end.
+func TestASkippedRunThatDoesNotCountEndsThePass(t *testing.T) {
+	project, loaded := withANeedThatEndsInTheFuture(t)
+	_, events, _ := runningWith(t, project, loaded)
+
+	waitFor(t, events, event.StepSkipped, runIs("fix/review-1"))
+}
+
+// TestAStepWhoseSkipDoesNotCountGetsNoRealRun proves that orka does not start a Worker for a Step that the Task's labels skip.
+func TestAStepWhoseSkipDoesNotCountGetsNoRealRun(t *testing.T) {
+	project, loaded := withANeedThatEndsInTheFuture(t)
+	_, events, _ := runningWith(t, project, loaded)
+
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunStarted && received.Run.Step == "review" {
+			t.Fatalf("the Step that the Task skips started: %+v", received.Run)
+		}
+	}
 }

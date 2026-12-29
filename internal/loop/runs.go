@@ -120,6 +120,9 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 		steps, rebaseChanges := loop.rebaseFirst(candidate, runs, loop.stepsToStart(candidate, runs), now)
 		changes = append(changes, rebaseChanges...)
 		for _, step := range steps {
+			if step.SkipsTask(candidate) {
+				continue
+			}
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
 			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
 				continue
@@ -144,12 +147,16 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 // after each skip, because the Steps that need a skipped Step can start at once. It gives the Runs with the new ones.
 func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, now time.Time) ([]run.Run, []event.Event) {
 	var changes []event.Event
+	// A skipped Run that does not count, such as after a need that ended later than this clock, is offered again.
+	// Each Step is skipped at most once, so such a Run does not make the loop write Run Records without end.
+	skippedNow := map[string]bool{}
 	for {
 		steps := loop.stepsToStart(*candidate, runs)
 		skipping := slices.IndexFunc(steps, func(step settings.Step) bool { return step.SkipsTask(*candidate) })
-		if skipping < 0 {
+		if skipping < 0 || skippedNow[steps[skipping].Name] {
 			return runs, changes
 		}
+		skippedNow[steps[skipping].Name] = true
 		skipped, skipChanges := loop.skipStep(*candidate, steps[skipping], now)
 		changes = append(changes, skipChanges...)
 		if skipped.ID == "" {
