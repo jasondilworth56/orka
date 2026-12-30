@@ -38,12 +38,18 @@ func fed(t *testing.T, events ...event.Event) tea.Model {
 // fedWith is fed for a project whose human Steps and reports people gives.
 func fedWith(t *testing.T, people tui.People, events ...event.Event) tea.Model {
 	t.Helper()
+	return fedWithCalls(t, people, func() {}, func() {}, events...)
+}
+
+// fedWithCalls is fedWith for a Board that calls stop on Ctrl-C and startDrain on a confirmed drain.
+func fedWithCalls(t *testing.T, people tui.People, stop, startDrain func(), events ...event.Event) tea.Model {
+	t.Helper()
 	queue := make(chan event.Event, len(events))
 	for _, each := range events {
 		queue <- each
 	}
 	close(queue)
-	var model tea.Model = tui.New(queue, func() {}, func() {}, people)
+	var model tea.Model = tui.New(queue, stop, startDrain, people)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	command := model.Init()
 	for command != nil {
@@ -209,16 +215,20 @@ func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
 			return err
 		},
 	}
-	model := fedWith(t, people,
-		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.InProgress}},
-		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", Title: "Second", State: task.InProgress}},
-		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "c", Title: "Third", State: task.InProgress}},
-		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/build-1", TaskID: "a", Step: "build", Worker: "claude", State: run.Waiting,
+	return fedWith(t, people, humanBoardEvents()...), &reports
+}
+
+// humanBoardEvents gives the Events of humanBoard: three Tasks, two human Runs that wait and one agent Run with a Question.
+func humanBoardEvents() []event.Event {
+	return []event.Event{
+		{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.InProgress}},
+		{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", Title: "Second", State: task.InProgress}},
+		{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "c", Title: "Third", State: task.InProgress}},
+		{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/build-1", TaskID: "a", Step: "build", Worker: "claude", State: run.Waiting,
 			Questions: []run.Question{{Text: "Which port?", Asked: noon}}}},
-		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
-		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "c/merge-1", TaskID: "c", Step: "merge", Worker: "human", State: run.Waiting}},
-	)
-	return model, &reports
+		{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
+		{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "c/merge-1", TaskID: "c", Step: "merge", Worker: "human", State: run.Waiting}},
+	}
 }
 
 // pressed sends each key to the board, and runs each command that a key gives, as the Bubble Tea program would.
@@ -649,8 +659,41 @@ func TestCtrlCStopsOrkaFromTheHelpView(t *testing.T) {
 	}
 }
 
+// keyCtrlC is Ctrl-C, which stops orka.
+var keyCtrlC = tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+
+// sweepCandidates gives each key that the sweep tries: every printable ASCII character, the arrows and the other named keys.
+func sweepCandidates() []tea.KeyPressMsg {
+	candidates := []tea.KeyPressMsg{{Code: tea.KeyUp}, {Code: tea.KeyDown}, {Code: tea.KeyLeft}, {Code: tea.KeyRight},
+		{Code: tea.KeyEnter}, {Code: tea.KeyTab}, {Code: tea.KeyEscape}, {Code: tea.KeyBackspace}, {Code: tea.KeySpace, Text: " "}, keyCtrlC}
+	for character := '!'; character <= '~'; character++ {
+		candidates = append(candidates, tea.KeyPressMsg{Code: character, Text: string(character)})
+	}
+	return candidates
+}
+
+// sweepMode is a state of the board that the sweep puts the board in before it presses a candidate key.
+type sweepMode struct {
+	name   string
+	prefix []tea.KeyPressMsg
+	// viewCounts is false where any key closes the mode, as the footer of that mode says. There only a call or a Cmd shows that press handles the key.
+	viewCounts bool
+}
+
+// handledIn reports whether press does something with the key in the mode: it changes the board, gives a Cmd, or calls stop or startDrain.
+func handledIn(t *testing.T, mode sweepMode, key tea.KeyPressMsg) bool {
+	t.Helper()
+	calls := 0
+	count := func() { calls++ }
+	people := tui.People{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+	model := pressed(fedWithCalls(t, people, count, count, humanBoardEvents()...), mode.prefix...)
+	before := shown(model)
+	model, command := model.Update(key)
+	return command != nil || calls > 0 || (mode.viewCounts && shown(model) != before)
+}
+
 // TestEachKeyThatPressHandlesIsInTheHelpView proves that a key cannot work and stay out of the help view.
-// A key that changes the board is a key that press handles. The board has two human Runs, so each key can show a change.
+// The sweep does not read the help table to choose its keys, so it finds a key that press handles and the table forgets.
 func TestEachKeyThatPressHandlesIsInTheHelpView(t *testing.T) {
 	listed := map[string]bool{}
 	for _, entry := range tui.BoardKeys() {
@@ -658,26 +701,18 @@ func TestEachKeyThatPressHandlesIsInTheHelpView(t *testing.T) {
 			listed[key] = true
 		}
 	}
-	candidates := []tea.KeyPressMsg{{Code: tea.KeyUp}, {Code: tea.KeyDown}, {Code: tea.KeyLeft}, {Code: tea.KeyRight},
-		{Code: tea.KeyEnter}, {Code: tea.KeyTab}, {Code: tea.KeyEscape}, {Code: tea.KeySpace, Text: " "}}
-	for character := 'a'; character <= 'z'; character++ {
-		candidates = append(candidates, tea.KeyPressMsg{Code: character, Text: string(character)})
+	modes := []sweepMode{
+		{name: "the board", viewCounts: true},
+		{name: "the help view", prefix: []tea.KeyPressMsg{keyHelpMark}, viewCounts: true},
+		{name: "the choice of an Outcome", prefix: []tea.KeyPressMsg{keyR}},
+		{name: "the drain question", prefix: []tea.KeyPressMsg{keyD}},
 	}
-	for character := '0'; character <= '9'; character++ {
-		candidates = append(candidates, tea.KeyPressMsg{Code: character, Text: string(character)})
-	}
-	candidates = append(candidates, keyHelpMark)
 
-	for _, candidate := range candidates {
-		model, _ := humanBoard(t, nil)
-		before := shown(model)
-		after := shown(pressed(model, candidate))
-		if after != before && !listed[candidate.String()] {
-			t.Errorf("press handles %q, and the help view does not list it", candidate.String())
+	for _, mode := range modes {
+		for _, candidate := range sweepCandidates() {
+			if handledIn(t, mode, candidate) && !listed[candidate.String()] {
+				t.Errorf("in %s, press handles %q, and the help view does not list it", mode.name, candidate.String())
+			}
 		}
-	}
-	// Ctrl-C calls stop and does not change the board, so the loop above cannot see it.
-	if !listed["ctrl+c"] || !listed["esc"] {
-		t.Error("the help view does not list Ctrl-C and Esc")
 	}
 }
