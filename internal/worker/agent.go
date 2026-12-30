@@ -83,10 +83,17 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 	if err != nil {
 		return nil, err
 	}
+	env, err := agent.harnessEnv()
+	if err != nil {
+		return nil, err
+	}
 	label := Label(agent.ProjectFolder, runID)
 	args := []string{"run", "--focus=false", "--json", "--shell=none", "--keep-open",
-		"-c", agent.Folder, "--env", RunVariable + "=" + runID, "--env", ProjectVariable + "=" + agent.ProjectFolder, "--label", label,
-		"--", agent.Program}
+		"-c", agent.Folder, "--env", RunVariable + "=" + runID, "--env", ProjectVariable + "=" + agent.ProjectFolder, "--label", label}
+	for _, value := range env {
+		args = append(args, "--env", value)
+	}
+	args = append(args, "--", agent.Program)
 	output, err := rex(append(args, agent.harnessArgs(promptPath)...)...)
 	if err != nil {
 		// rex can open the tab and still fail after it, so look for the tab by its label and close it.
@@ -131,7 +138,32 @@ func (agent Agent) harnessArgs(promptPath string) []string {
 		args = append(args, "--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
 			"Bash("+agent.Orka+" runs)", "Bash("+agent.Orka+" runs *)")
 	}
-	return append(args, "--", "Read the file "+promptPath+" and do what it says. It is your whole task in this session.")
+	message := "Read the file " + promptPath + " and do what it says. It is your whole task in this session."
+	if agent.Harness == harness.OpenCode {
+		return append(args, "--prompt", message)
+	}
+	return append(args, "--", message)
+}
+
+// harnessEnv gives the NAME=value pairs that the Harness reads from its environment.
+// The OpenCode permissions go in OPENCODE_CONFIG_CONTENT, which OpenCode merges into the config of the person, so that config stays.
+func (agent Agent) harnessEnv() ([]string, error) {
+	if agent.Harness != harness.OpenCode {
+		return nil, nil
+	}
+	permissions, err := json.Marshal(map[string]any{"permission": map[string]any{
+		"bash": map[string]string{
+			agent.Orka + " report *":   "allow",
+			agent.Orka + " question *": "allow",
+			agent.Orka + " runs":       "allow",
+			agent.Orka + " runs *":     "allow",
+		},
+		"external_directory": map[string]string{filepath.Join(agent.ProjectFolder, PromptsFolder, "**"): "allow"},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return []string{"OPENCODE_CONFIG_CONTENT=" + string(permissions)}, nil
 }
 
 // Block gives the Rex block ID of the tab.

@@ -194,6 +194,29 @@ func TestAnOpenCodeAgentStepIsRefusedWhenOpenCodeIsNotInstalled(t *testing.T) {
 	}
 }
 
+// withFakeOpenCode puts a fake rex, a fake opencode that runs script, and this orka on PATH, and nothing else that an agent needs.
+func withFakeOpenCode(t *testing.T, script string) {
+	t.Helper()
+	testproject.FakeRex(t)
+	fakeRex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opencode := testproject.FakeHarness(t, "opencode", script)
+	t.Setenv("PATH", filepath.Dir(fakeRex)+string(os.PathListSeparator)+filepath.Dir(opencode)+string(os.PathListSeparator)+filepath.Dir(orkaBinary)+string(os.PathListSeparator)+"/usr/bin:/bin")
+}
+
+// TestAProjectWithOnlyOpenCodeAgentsStartsWithoutClaude proves that an OpenCode agent Step needs no claude program.
+func TestAProjectWithOnlyOpenCodeAgentsStartsWithoutClaude(t *testing.T) {
+	withFakeOpenCode(t, "sleep 30")
+	settingsText := strings.Replace(agentSettings("false"), "harness: claude-code", "harness: opencode", 1)
+	folder := project(t, settingsText, map[string]string{"fix.md": "---\n---\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run started: fix/build-1")
+}
+
 // TestAnAgentStepIsRefusedWhenClaudeIsNotInstalled proves the start-up check for the Harness program.
 func TestAnAgentStepIsRefusedWhenClaudeIsNotInstalled(t *testing.T) {
 	testproject.FakeRex(t)

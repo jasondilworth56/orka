@@ -47,6 +47,28 @@ func TestAnAgentStartsInATabWithItsRunItsProjectAndItsPrompt(t *testing.T) {
 	}
 }
 
+// TestAnOpenCodeAgentStartsWithItsPromptAndItsPermissionRules proves what OpenCode gets from orka.
+func TestAnOpenCodeAgentStartsWithItsPromptAndItsPermissionRules(t *testing.T) {
+	testproject.FakeRex(t)
+	project := t.TempDir()
+	exits := make(chan worker.Exit, 1)
+	opencode := testproject.FakeHarness(t, "opencode", `printf '%s\n' "$OPENCODE_CONFIG_CONTENT" "$@" > "$ORKA_PROJECT/seen"`)
+	agent := worker.Agent{ProjectFolder: project, Folder: project, Harness: harness.OpenCode, Program: opencode, Orka: "/usr/local/bin/orka"}
+	if _, err := agent.Start("fix/build-1", "Do the Task.", exits); err != nil {
+		t.Fatal(err)
+	}
+	waitForExit(t, exits)
+
+	seen, err := os.ReadFile(filepath.Join(project, "seen"))
+	promptPath := filepath.Join(project, ".orka", "run-prompts", "fix", "build-1.md")
+	rules := `{"permission":{"bash":{"/usr/local/bin/orka question *":"allow","/usr/local/bin/orka report *":"allow",` +
+		`"/usr/local/bin/orka runs":"allow","/usr/local/bin/orka runs *":"allow"},"external_directory":{"` + project + `/.orka/run-prompts/**":"allow"}}}`
+	want := strings.Join([]string{rules, "--prompt", "Read the file " + promptPath + " and do what it says. It is your whole task in this session.", ""}, "\n")
+	if err != nil || string(seen) != want {
+		t.Fatalf("seen = %q, %v\nwant %q", seen, err, want)
+	}
+}
+
 // TestAPiAgentStartsWithItsModelAndItsPromptAndWithNoAllowedTools proves what Pi gets from orka.
 func TestAPiAgentStartsWithItsModelAndItsPromptAndWithNoAllowedTools(t *testing.T) {
 	testproject.FakeRex(t)
