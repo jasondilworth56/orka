@@ -295,6 +295,27 @@ func TestAnAFKTaskOnAWorkerWithAPersonIsStoppedAfterTheMaximumTime(t *testing.T)
 	}
 }
 
+// TestAnAgentThatWritesAPersonInItsRunRecordIsStillStoppedAfterTheMaximumTime proves that the alone-time limit does not trust the Run Record.
+func TestAnAgentThatWritesAPersonInItsRunRecordIsStillStoppedAfterTheMaximumTime(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(false), "sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if err := markdownSource.UpdateRun(started.Run.ID, func(changed *run.Run) error {
+		changed.Person = true
+		changed.Started = time.Now().Add(-loop.MaxAloneTime - time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+	if !strings.HasPrefix(ended.Run.Failure, "the agent worked alone for 2h0m0s and gave no report") {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+}
+
 // TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails proves that a restart ends an agent Run that waited on a Question.
 func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails(t *testing.T) {
 	testproject.FakeRex(t)

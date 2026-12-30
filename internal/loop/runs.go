@@ -207,6 +207,7 @@ func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings
 	}
 	if handle != nil {
 		loop.processes[created.ID] = handle
+		loop.personJoins[created.ID] = created.Person
 	}
 	if tab, isTab := handle.(*worker.Tab); isTab {
 		if err := tab.NameAfterRun(created.ID); err != nil {
@@ -406,6 +407,7 @@ func (loop *looper) endTab(id, failure string) string {
 	captured := worker.Capture(tab.Block())
 	tab.Stop()
 	delete(loop.processes, id)
+	delete(loop.personJoins, id)
 	worker.RemovePrompt(loop.config.ProjectFolder, id)
 	if strings.TrimSpace(captured) == "" {
 		return failure
@@ -493,7 +495,7 @@ func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Tim
 			switch {
 			case checked.State.Ended():
 				loop.endTab(checked.ID, "")
-			case !checked.Person && now.Sub(checked.Started) > MaxAloneTime:
+			case !loop.personJoins[checked.ID] && now.Sub(checked.Started) > MaxAloneTime:
 				failure := loop.endTab(checked.ID, fmt.Sprintf("the agent worked alone for %s and gave no report", MaxAloneTime))
 				changes = append(changes, loop.failOrRemember(checked.ID, failure, now)...)
 			}

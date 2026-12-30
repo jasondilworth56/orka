@@ -23,6 +23,8 @@ This ADR changes the acceptance criteria of Task 51. The Project Settings get no
 
 An `AFK` Task on a Worker with `person: true` runs alone, so the alone-time limit applies to it.
 
-The Run Record now holds whether a person joins, and it is in the Source, where an agent can write. Before, orka read this from the Project Settings for this reason. An agent that sets it to true could ask Questions and escape the alone-time limit. orka accepts this, because an agent that can write the Run Record can also change the Task's labels.
+The Run Record now holds whether a person joins, and it is in the Source, where an agent can write. So the alone-time limit does not read the Run Record. orka keeps the value in memory when it starts the Run, and the limit reads that value. The limit applies only to the tabs that this copy of orka started, so the value is always in memory.
+
+`orka question ask` reads the value from the Run Record, because it runs in a different process. An agent that sets the value to true can record a Question. orka accepts this, because the Run still ends at the alone-time limit.
 
 The Run Record format goes to version 2 (ADR 0041), because an older orka refuses the new field. orka still reads version 1, where no person joins.
