@@ -275,6 +275,26 @@ func TestAnAgentWithNoPersonIsStoppedAfterTheMaximumTime(t *testing.T) {
 	}
 }
 
+// TestAnAFKTaskOnAWorkerWithAPersonIsStoppedAfterTheMaximumTime proves that the alone-time limit follows the Task Mode.
+func TestAnAFKTaskOnAWorkerWithAPersonIsStoppedAfterTheMaximumTime(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\nmode: afk\n---\n"})
+	markdownSource, events := runningAgents(t, project, withAgent(true), "sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if err := markdownSource.UpdateRun(started.Run.ID, func(changed *run.Run) error {
+		changed.Started = time.Now().Add(-loop.MaxAloneTime - time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+	if !strings.HasPrefix(ended.Run.Failure, "the agent worked alone for 2h0m0s and gave no report") {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+}
+
 // TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails proves that a restart ends an agent Run that waited on a Question.
 func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails(t *testing.T) {
 	testproject.FakeRex(t)

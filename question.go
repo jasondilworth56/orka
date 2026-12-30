@@ -9,7 +9,6 @@ import (
 
 	orkarun "github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safetext"
-	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
 )
 
@@ -53,13 +52,13 @@ func question(args []string, stdout, stderr io.Writer) int {
 	if err := checkQuestion(*text, options); err != nil {
 		return refuse(stderr, err)
 	}
-	_, loaded, opened, err := commandSource()
+	_, _, opened, err := commandSource()
 	if err != nil {
 		return refuse(stderr, err)
 	}
 
 	if asking {
-		err = ask(loaded, opened, runID, orkarun.Question{Text: *text, Options: options, Asked: time.Now()})
+		err = ask(opened, runID, orkarun.Question{Text: *text, Options: options, Asked: time.Now()})
 	} else {
 		err = answer(opened, runID, *text)
 	}
@@ -90,13 +89,11 @@ func checkQuestion(text string, options []string) error {
 	return errors.Join(problems...)
 }
 
-// ask records a Question and sets the Run to Waiting. It reads from the Project Settings whether a person joins the Worker,
-// because the Run Record is in the Source, where the agent itself can write.
-func ask(loaded settings.Settings, opened source.Source, runID string, asked orkarun.Question) error {
+// ask records a Question and sets the Run to Waiting.
+func ask(opened source.Source, runID string, asked orkarun.Question) error {
 	return opened.UpdateRun(runID, func(changed *orkarun.Run) error {
-		stepWorker, _ := loaded.StepWorker(changed.Step)
 		switch {
-		case !stepWorker.HasPerson():
+		case !changed.Person:
 			return fmt.Errorf("the Worker %s of the Run %s works alone, so nobody can answer a Question: report failed with the reason", changed.Worker, changed.ID)
 		case changed.State == orkarun.Waiting:
 			return fmt.Errorf("the Run %s already waits for an answer: record it with orka question answer first", changed.ID)
