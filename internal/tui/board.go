@@ -74,6 +74,8 @@ type Board struct {
 	confirmingDrain bool
 	// selected is the ID of the Task that the arrow keys move and the r key acts on. If it is empty or not on the board, the first Task on the board is selected.
 	selected string
+	// askingRuns holds the waiting human Runs of the selected Task while the person picks one of them.
+	askingRuns []run.Run
 	// chosen is the Run that the Outcome choice ends, while choosing is true.
 	chosen   run.Run
 	choosing bool
@@ -120,16 +122,21 @@ func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return board, nil
 }
 
-// press applies one key. While the person chooses an Outcome, only Ctrl-C, Esc and the Outcome numbers do something.
+// press applies one key. While the person picks a Run or an Outcome, only Ctrl-C, Esc and the number keys do something.
 func (board Board) press(key string) (Board, tea.Cmd) {
 	if key == "ctrl+c" {
 		board.stopping = true
 		board.stop()
 		return board, nil
 	}
+	if len(board.askingRuns) > 0 {
+		board.chosen, board.choosing = choiceForKey(board.askingRuns, key)
+		board.askingRuns = nil
+		return board, nil
+	}
 	if board.choosing {
 		board.choosing = false
-		outcome, chosen := outcomeForKey(board.people.StepOutcomes(board.chosen.Step), key)
+		outcome, chosen := choiceForKey(board.people.StepOutcomes(board.chosen.Step), key)
 		if !chosen {
 			return board, nil
 		}
@@ -164,15 +171,20 @@ func keyStep(key string) int {
 	return -1
 }
 
-// startEnding starts the r key for the selected Task: it asks for the Outcome of the Task's first waiting human Run.
-// With no waiting human Run it does nothing.
+// startEnding starts the r key for the selected Task. With one waiting human Run it asks for the Outcome, and with
+// more it asks which Run first. With none it does nothing.
 func (board Board) startEnding() Board {
 	current, found := board.selectedTask()
 	if !found {
 		return board
 	}
-	if waits := board.humanWaitsOf(current.ID); len(waits) > 0 {
+	waits := board.humanWaitsOf(current.ID)
+	switch len(waits) {
+	case 0:
+	case 1:
 		board.chosen, board.choosing = waits[0], true
+	default:
+		board.askingRuns = waits
 	}
 	return board
 }
@@ -193,14 +205,15 @@ func reportNotice(reported reportedMsg) string {
 	return "Run " + safetext.Escape(reported.runID) + " ended with the outcome " + string(reported.outcome)
 }
 
-// outcomeForKey gives the Outcome that a number key chooses: 1 for the first of outcomes, and so on.
-func outcomeForKey(outcomes []run.Outcome, key string) (run.Outcome, bool) {
-	for index, outcome := range outcomes {
+// choiceForKey gives the item that a number key chooses: 1 for the first of items, and so on.
+func choiceForKey[Item any](items []Item, key string) (Item, bool) {
+	for index, item := range items {
 		if key == strconv.Itoa(index+1) {
-			return outcome, true
+			return item, true
 		}
 	}
-	return "", false
+	var none Item
+	return none, false
 }
 
 // humanWaitsOf gives the open human Runs of a Task that wait for a person, in order of their IDs.
@@ -386,13 +399,15 @@ func (board Board) openWorkRuns() int {
 // help gives the keys that the person can use now.
 func (board Board) help() string {
 	switch {
+	case len(board.askingRuns) > 0:
+		return "End which Run: " + numberedChoices(runIDs(board.askingRuns)) + " · Esc cancels"
 	case board.choosing:
 		outcomes := board.people.StepOutcomes(board.chosen.Step)
-		choices := make([]string, 0, len(outcomes)+1)
-		for index, outcome := range outcomes {
-			choices = append(choices, fmt.Sprintf("%d %s", index+1, outcome))
+		outcomeNames := make([]string, 0, len(outcomes))
+		for _, outcome := range outcomes {
+			outcomeNames = append(outcomeNames, string(outcome))
 		}
-		return "End the Run " + safetext.Escape(board.chosen.ID) + " with the outcome: " + strings.Join(append(choices, "Esc cancels"), " · ")
+		return "End the Run " + safetext.Escape(board.chosen.ID) + " with the outcome: " + numberedChoices(outcomeNames) + " · Esc cancels"
 	case board.stopping:
 		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
 	case board.confirmingDrain:
@@ -401,6 +416,24 @@ func (board Board) help() string {
 		return "Draining: orka starts no new Runs · Ctrl-C stops orka"
 	}
 	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · d drains · Ctrl-C stops orka"
+}
+
+// numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".
+func numberedChoices(choices []string) string {
+	numbered := make([]string, 0, len(choices))
+	for index, choice := range choices {
+		numbered = append(numbered, fmt.Sprintf("%d %s", index+1, safetext.Escape(choice)))
+	}
+	return strings.Join(numbered, " · ")
+}
+
+// runIDs gives the IDs of Runs, to show them as choices.
+func runIDs(runs []run.Run) []string {
+	ids := make([]string, 0, len(runs))
+	for _, each := range runs {
+		ids = append(ids, each.ID)
+	}
+	return ids
 }
 
 // taskIDsIn gives the IDs of the Tasks in a Task State, in the loop's order.

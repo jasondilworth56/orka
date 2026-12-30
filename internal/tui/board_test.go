@@ -382,6 +382,24 @@ func TestTheLeftKeySkipsColumnsWithNoTasks(t *testing.T) {
 	}
 }
 
+// TestTheRKeyAsksWhichRunEndsWhenTheTaskHasTwoWaitingHumanRuns proves that the person picks the Run before the Outcome.
+func TestTheRKeyAsksWhichRunEndsWhenTheTaskHasTwoWaitingHumanRuns(t *testing.T) {
+	var reports []report
+	model := fedWith(t, mergeReporter(&reports),
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-2", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	model = pressed(model, keyR)
+	testproject.AssertContains(t, shown(model), "End which Run: 1 b/merge-1 · 2 b/merge-2 · Esc cancels")
+	pressed(model, keyTwo, keyOne)
+
+	if len(reports) != 1 || reports[0] != (report{"b/merge-2", run.OutcomeDone}) {
+		t.Fatalf("reports = %v", reports)
+	}
+}
+
 // TestTheRKeyDoesNothingForATaskWithNoWaitingHumanRun proves that r needs a human Run that waits on the selected Task.
 func TestTheRKeyDoesNothingForATaskWithNoWaitingHumanRun(t *testing.T) {
 	model, reports := humanBoard(t, nil)
