@@ -21,8 +21,8 @@ import (
 
 var noon = time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)
 
-// nobody is People for a project with no human Step.
-var nobody = tui.People{HumanStep: func(string) bool { return false }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+// nobody is Actions for a project with no human Step.
+var nobody = tui.Actions{HumanStep: func(string) bool { return false }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
 
 // outcomesOfStep gives the Outcomes of a Step whose name is its Step Kind, as the Project Settings would.
 func outcomesOfStep(step string) []run.Outcome {
@@ -35,21 +35,21 @@ func fed(t *testing.T, events ...event.Event) tea.Model {
 	return fedWith(t, nobody, events...)
 }
 
-// fedWith is fed for a project whose human Steps and reports people gives.
-func fedWith(t *testing.T, people tui.People, events ...event.Event) tea.Model {
+// fedWith is fed for a project whose human Steps and reports actions gives.
+func fedWith(t *testing.T, actions tui.Actions, events ...event.Event) tea.Model {
 	t.Helper()
-	return fedWithCalls(t, people, func() {}, func() {}, events...)
+	return fedWithCalls(t, actions, func() {}, func() {}, events...)
 }
 
 // fedWithCalls is fedWith for a Board that calls stop on Ctrl-C and startDrain on a confirmed drain.
-func fedWithCalls(t *testing.T, people tui.People, stop, startDrain func(), events ...event.Event) tea.Model {
+func fedWithCalls(t *testing.T, actions tui.Actions, stop, startDrain func(), events ...event.Event) tea.Model {
 	t.Helper()
 	queue := make(chan event.Event, len(events))
 	for _, each := range events {
 		queue <- each
 	}
 	close(queue)
-	var model tea.Model = tui.New(queue, stop, startDrain, people)
+	var model tea.Model = tui.New(queue, stop, startDrain, actions)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	command := model.Init()
 	for command != nil {
@@ -207,7 +207,7 @@ type report struct {
 func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
 	t.Helper()
 	var reports []report
-	people := tui.People{
+	actions := tui.Actions{
 		HumanStep:    func(step string) bool { return step == "merge" },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -215,7 +215,7 @@ func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
 			return err
 		},
 	}
-	return fedWith(t, people, humanBoardEvents()...), &reports
+	return fedWith(t, actions, humanBoardEvents()...), &reports
 }
 
 // humanBoardEvents gives the Events of humanBoard: three Tasks, two human Runs that wait and one agent Run with a Question.
@@ -283,7 +283,7 @@ func TestTheKeyOffersOnlyTheOutcomesThatOrkaReportAccepts(t *testing.T) {
 // TestTheKeyOffersSplitAndPuntedForAHumanTriageRun proves that a person can triage from the board.
 func TestTheKeyOffersSplitAndPuntedForAHumanTriageRun(t *testing.T) {
 	var reports []report
-	people := tui.People{
+	actions := tui.Actions{
 		HumanStep:    func(string) bool { return true },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -291,7 +291,7 @@ func TestTheKeyOffersSplitAndPuntedForAHumanTriageRun(t *testing.T) {
 			return nil
 		},
 	}
-	model := fedWith(t, people,
+	model := fedWith(t, actions,
 		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.InProgress}},
 		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/triage-1", TaskID: "a", Step: "triage", Worker: "human", State: run.Waiting}},
 	)
@@ -327,9 +327,9 @@ func TestTheUpKeySelectsThePreviousTaskInTheColumn(t *testing.T) {
 	}
 }
 
-// mergeReporter gives People whose merge Step has a Human Worker, and whose reports go into the list.
-func mergeReporter(reports *[]report) tui.People {
-	return tui.People{
+// mergeReporter gives Actions whose merge Step has a Human Worker, and whose reports go into the list.
+func mergeReporter(reports *[]report) tui.Actions {
+	return tui.Actions{
 		HumanStep:    func(step string) bool { return step == "merge" },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -492,9 +492,9 @@ func TestTheRKeyIgnoresARunWhoseStepHasNoHumanWorker(t *testing.T) {
 // keyD is the d key, which asks for a drain.
 var keyD = tea.KeyPressMsg{Code: 'd', Text: "d"}
 
-// mergeSteps is People for a project whose merge Step has a Human Worker.
-func mergeSteps() tui.People {
-	return tui.People{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+// mergeSteps is Actions for a project whose merge Step has a Human Worker.
+func mergeSteps() tui.Actions {
+	return tui.Actions{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
 }
 
 // drainCounter gives a Board whose drain counts each call, and the counter.
@@ -548,7 +548,7 @@ func TestTheBoardSaysThatOrkaDrainsAndCountsItsAgentAndProgramRuns(t *testing.T)
 // TestReportsStillWorkWhileOrkaDrains proves that a waiting human Run can end during a drain.
 func TestReportsStillWorkWhileOrkaDrains(t *testing.T) {
 	var reports []report
-	people := tui.People{
+	actions := tui.Actions{
 		HumanStep:    func(step string) bool { return step == "merge" },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -556,7 +556,7 @@ func TestReportsStillWorkWhileOrkaDrains(t *testing.T) {
 			return nil
 		},
 	}
-	model := fedWith(t, people,
+	model := fedWith(t, actions,
 		event.Event{Time: noon, Kind: event.DrainStarted, Message: "orka starts no new Runs"},
 		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", State: task.InProgress}},
 		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
@@ -700,8 +700,8 @@ type sweepMode struct {
 // sweptBoard gives a Board in the mode, and the view that a key that press does not handle leaves.
 func sweptBoard(t *testing.T, mode sweepMode, stop, startDrain func()) (tea.Model, string) {
 	t.Helper()
-	people := tui.People{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
-	model := pressed(fedWithCalls(t, people, stop, startDrain, sweepBoardEvents()...), mode.selecting...)
+	actions := tui.Actions{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+	model := pressed(fedWithCalls(t, actions, stop, startDrain, sweepBoardEvents()...), mode.selecting...)
 	unhandled := shown(model)
 	model = pressed(model, mode.opening...)
 	if !mode.anyKeyCloses {

@@ -29,8 +29,8 @@ var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
 
 // Run shows the board until the events channel closes. On Ctrl-C it calls stop and goes on drawing while orka stops.
 // When the person confirms a drain, it calls startDrain.
-func Run(events <-chan event.Event, stop, startDrain func(), people People, output io.Writer) error {
-	program := tea.NewProgram(New(events, stop, startDrain, people), tea.WithOutput(output), tea.WithoutSignalHandler())
+func Run(events <-chan event.Event, stop, startDrain func(), actions Actions, output io.Writer) error {
+	program := tea.NewProgram(New(events, stop, startDrain, actions), tea.WithOutput(output), tea.WithoutSignalHandler())
 	_, err := program.Run()
 	return err
 }
@@ -48,8 +48,8 @@ type reportedMsg struct {
 	err     error
 }
 
-// People is what the board needs to let a person end a human Run.
-type People struct {
+// Actions is what the board needs to act for a person.
+type Actions struct {
 	// HumanStep reports whether a Step has a Human Worker. It comes from the Project Settings, not from the Run Record.
 	HumanStep func(step string) bool
 	// StepOutcomes gives the Outcomes of a Step, from the Project Settings.
@@ -82,7 +82,7 @@ type Board struct {
 	events     <-chan event.Event
 	stop       func()
 	startDrain func()
-	people     People
+	actions    Actions
 	tasks      map[string]task.Task
 	openRuns   map[string]run.Run
 	recent     []string
@@ -107,8 +107,8 @@ type Board struct {
 
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
 // confirms a drain, and lets the person end human Runs.
-func New(events <-chan event.Event, stop, startDrain func(), people People) Board {
-	return Board{events: events, stop: stop, startDrain: startDrain, people: people, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+func New(events <-chan event.Event, stop, startDrain func(), actions Actions) Board {
+	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -162,7 +162,7 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 	}
 	if board.choosing {
 		board.choosing = false
-		outcome, chosen := choiceForKey(board.people.StepOutcomes(board.chosen.Step), key)
+		outcome, chosen := choiceForKey(board.actions.StepOutcomes(board.chosen.Step), key)
 		if !chosen {
 			return board, nil
 		}
@@ -219,7 +219,7 @@ func (board Board) startEnding() Board {
 
 // reportCmd ends the Run away from Update, because a Source such as GitHub can take a while to answer.
 func (board Board) reportCmd(runID string, outcome run.Outcome) tea.Cmd {
-	report := board.people.Report
+	report := board.actions.Report
 	return func() tea.Msg {
 		return reportedMsg{runID: runID, outcome: outcome, err: report(runID, outcome)}
 	}
@@ -248,7 +248,7 @@ func choiceForKey[Item any](items []Item, key string) (Item, bool) {
 func (board Board) humanWaitsOf(taskID string) []run.Run {
 	var waits []run.Run
 	for _, open := range board.runsOf(taskID) {
-		if open.State == run.Waiting && board.people.HumanStep(open.Step) {
+		if open.State == run.Waiting && board.actions.HumanStep(open.Step) {
 			waits = append(waits, open)
 		}
 	}
@@ -498,7 +498,7 @@ func (board Board) footer() string {
 func (board Board) openWorkRuns() int {
 	count := 0
 	for _, open := range board.openRuns {
-		if !board.people.HumanStep(open.Step) {
+		if !board.actions.HumanStep(open.Step) {
 			count++
 		}
 	}
@@ -511,7 +511,7 @@ func (board Board) help() string {
 	case len(board.askingRuns) > 0:
 		return "End which Run: " + numberedChoices(runIDs(board.askingRuns)) + " · Esc cancels"
 	case board.choosing:
-		outcomes := board.people.StepOutcomes(board.chosen.Step)
+		outcomes := board.actions.StepOutcomes(board.chosen.Step)
 		outcomeNames := make([]string, 0, len(outcomes))
 		for _, outcome := range outcomes {
 			outcomeNames = append(outcomeNames, string(outcome))
