@@ -172,9 +172,24 @@ func TestAPromptOverrideThatCannotBeUsedIsRefusedAtStart(t *testing.T) {
 
 // TestAnUnknownHarnessIsRefusedAtStart proves acceptance criterion 1.
 func TestAnUnknownHarnessIsRefusedAtStart(t *testing.T) {
+	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: codex", 1)
+
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "codex": use claude-code or pi or opencode`) {
+		t.Fatalf("stderr = %q", message)
+	}
+}
+
+// TestAnOpenCodeAgentStepIsRefusedWhenOpenCodeIsNotInstalled proves the start-up check finds the program of the Harness.
+func TestAnOpenCodeAgentStepIsRefusedWhenOpenCodeIsNotInstalled(t *testing.T) {
+	testproject.FakeRex(t)
+	fakeRex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fakeRex)+string(os.PathListSeparator)+"/usr/bin:/bin")
 	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: opencode", 1)
 
-	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "opencode": use claude-code or pi`) {
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, "cannot find opencode, which an agent Step needs") {
 		t.Fatalf("stderr = %q", message)
 	}
 }

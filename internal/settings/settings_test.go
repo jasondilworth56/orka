@@ -416,6 +416,19 @@ func TestAgentHarnessesNamesEachHarnessThatAStepUsesOnce(t *testing.T) {
 	}
 }
 
+// TestAgentHarnessesNamesEachHarnessOnceInStepOrder proves that the OpenCode Harness is listed once, in the order of the Steps.
+func TestAgentHarnessesNamesEachHarnessOnceInStepOrder(t *testing.T) {
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  open:\n    kind: agent\n    harness: opencode\n    person: false\n" +
+		"  first:\n    kind: agent\n    harness: claude-code\n    person: false\n  second:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+		"steps:\n  - name: build\n    kind: build\n    worker: open\n  - name: review\n    kind: review\n    worker: first\n  - name: docs\n    kind: docs\n    worker: second\n"
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+
+	if err != nil || !reflect.DeepEqual(loaded.AgentHarnesses(), []string{"opencode", "claude-code"}) {
+		t.Fatalf("AgentHarnesses = %v, %v", loaded.AgentHarnesses(), err)
+	}
+}
+
 // TestEveryAgentProblemIsNamedAtOnce proves the start-up check of an agent Worker and its Step.
 func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
 	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: codex\n    command: x\n" +
