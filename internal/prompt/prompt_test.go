@@ -30,7 +30,7 @@ func writeOverride(t *testing.T, project, kind, content string) {
 // build loads the prompts of the project for the build kind and builds one prompt.
 func build(t *testing.T, project string, input prompt.Input) string {
 	t.Helper()
-	prompts, problems := prompt.Load(project, []string{"build"})
+	prompts, problems := prompt.Load(project, []string{"build", "design"})
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -127,7 +127,7 @@ func TestAnOverrideReplacesTheDefaultPrompt(t *testing.T) {
 func TestAnOverrideIsReadOnlyWhenOrkaStarts(t *testing.T) {
 	project := t.TempDir()
 	writeOverride(t, project, "build", "First.\n")
-	prompts, problems := prompt.Load(project, []string{"build"})
+	prompts, problems := prompt.Load(project, []string{"build", "design"})
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -156,7 +156,7 @@ func TestAnOverrideThatOrkaCannotUseIsRefused(t *testing.T) {
 		project := t.TempDir()
 		makeOverride(project)
 
-		if _, problems := prompt.Load(project, []string{"build"}); len(problems) != 1 {
+		if _, problems := prompt.Load(project, []string{"build", "design"}); len(problems) != 1 {
 			t.Errorf("%s: problems = %v", name, problems)
 		}
 	}
@@ -273,6 +273,17 @@ func TestAnAgentIsToldHowToReadEarlierRunsOnlyWhenTheyExist(t *testing.T) {
 	testproject.AssertContains(t, with, "## Earlier Runs", "    /bin/orka runs\n")
 	if strings.Contains(without, "Earlier Runs") || strings.Contains(without, "orka runs") {
 		t.Fatalf("a Run with no earlier Runs got text about them:\n%s", without)
+	}
+}
+
+// TestADesignAgentIsToldHowToSplitATaskThatIsTooLarge proves that only the design Step Kind gets the text about a split.
+func TestADesignAgentIsToldHowToSplitATaskThatIsTooLarge(t *testing.T) {
+	design := build(t, t.TempDir(), prompt.Input{Kind: "design", Task: fixLogin, Orka: "/bin/orka", Outcomes: doneOrFailed})
+	buildPrompt := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "/bin/orka", Outcomes: doneOrFailed})
+
+	testproject.AssertContains(t, design, "## If the Task is too large", "`/bin/orka task create --title <title> --body <body>`", "Then report done.")
+	if strings.Contains(buildPrompt, "task create") {
+		t.Fatalf("a build prompt got text about a split:\n%s", buildPrompt)
 	}
 }
 
