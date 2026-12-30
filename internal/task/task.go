@@ -55,6 +55,8 @@ type Task struct {
 	// Marker changes each time the Source changes the Task, even when no field above changes.
 	// orka writes a Task only if its Marker is still the one that orka read.
 	Marker string
+	// URL is the address of the Task in its Source: an https address, or the absolute path of a Task file.
+	URL string
 }
 
 // HasLabel reports whether the Task has the label, in any letter case, as GitHub compares labels.

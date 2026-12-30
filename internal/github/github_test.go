@@ -91,10 +91,22 @@ func TestTheStateMappingGivesEachIssueItsTaskState(t *testing.T) {
 	}
 	for id, wanted := range want {
 		got := tasks[id]
-		got.Marker = ""
+		got.Marker, got.URL = "", ""
 		if !reflect.DeepEqual(got, wanted) {
 			t.Errorf("Task %s = %+v, want %+v", id, got, wanted)
 		}
+	}
+}
+
+// TestAGitHubTaskHasTheAddressOfItsIssue proves that the board can open a GitHub Task in its Source.
+func TestAGitHubTaskHasTheAddressOfItsIssue(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Open me"})
+
+	got := listTasks(t, opened)["7"].URL
+
+	if want := server.URL + "/" + fakegithub.Repo + "/issues/7"; got != want {
+		t.Errorf("URL = %q, want %q", got, want)
 	}
 }
 
