@@ -94,7 +94,7 @@ func ask(opened source.Source, runID string, asked orkarun.Question) error {
 	return opened.UpdateRun(runID, func(changed *orkarun.Run) error {
 		switch {
 		case !changed.Person:
-			return fmt.Errorf("the Worker %s of the Run %s works alone, so nobody can answer a Question: report failed with the reason", changed.Worker, changed.ID)
+			return fmt.Errorf("the Run %s works alone, so nobody can answer a Question: report failed with the reason", changed.ID)
 		case changed.State == orkarun.Waiting:
 			return fmt.Errorf("the Run %s already waits for an answer: record it with orka question answer first", changed.ID)
 		case changed.State != orkarun.Running:

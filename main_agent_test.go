@@ -191,7 +191,7 @@ func TestAskReadsWhetherAPersonJoinsFromTheRunRecord(t *testing.T) {
 	}
 }
 
-// TestAnAFKTaskRunsAloneOnAWorkerWithAPerson proves that the Task Mode AFK wins over person: true.
+// TestAnAFKTaskRunsAloneOnAWorkerWithAPerson proves that the Task Mode AFK wins over person: true, and that the refusal names the Run.
 func TestAnAFKTaskRunsAloneOnAWorkerWithAPerson(t *testing.T) {
 	withFakeAgent(t, `orka question ask --text "Which?" > "$ORKA_PROJECT/ask.out" 2>&1; sleep 30`)
 	folder := project(t, agentSettings("true"), map[string]string{"fix.md": "---\nmode: afk\n---\n"})
@@ -201,7 +201,7 @@ func TestAnAFKTaskRunsAloneOnAWorkerWithAPerson(t *testing.T) {
 
 	output := waitForFile(t, filepath.Join(folder, "ask.out"))
 
-	if !strings.Contains(output, "works alone, so nobody can answer a Question") {
+	if !strings.Contains(output, "the Run fix/build-1 works alone, so nobody can answer a Question") {
 		t.Fatalf("ask output = %q", output)
 	}
 }
