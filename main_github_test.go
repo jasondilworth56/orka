@@ -30,6 +30,18 @@ func githubSettings(command string) string {
 		"\nworkers:\n  script:\n    kind: program\n    command: '" + command + "'\nsteps:\n  - name: build\n    worker: script\n"
 }
 
+// designSettings gives settings with a design Step and a build Step, for a Source of the given kind.
+// The design Step has an agent Worker, because only an agent Step can have the design Step Kind.
+func designSettings(sourceText string) string {
+	return "version: 1\ninterval: 5s\nsource:\n" + sourceText + "workers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+		"  script:\n    kind: program\n    command: 'true'\nsteps:\n  - name: design\n    kind: design\n    worker: claude\n" +
+		"  - name: build\n    worker: script\n    needs: [design]\n"
+}
+
+// githubSource and markdownSource give the source part of designSettings.
+func githubSource() string   { return "  kind: github\n  repo: " + fakegithub.Repo + "\n" }
+func markdownSource() string { return "  kind: markdown\n" }
+
 // TestAnIssueGoesThroughOneStepToDoneOnGitHub proves the goal of slice 4 with a fake GitHub.
 func TestAnIssueGoesThroughOneStepToDoneOnGitHub(t *testing.T) {
 	server := withFakeGitHub(t)
@@ -94,22 +106,36 @@ func TestTaskCreateWritesATaskFileOnAMarkdownSource(t *testing.T) {
 func TestTaskCreateInARunMakesASubIssueOfTheRunsTask(t *testing.T) {
 	server := withFakeGitHub(t)
 	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Big", Labels: []string{"orka:in progress"}})
-	folder := project(t, githubSettings("true"), nil)
+	folder := project(t, designSettings(githubSource()), nil)
 
 	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=7/design-1"}, "task", "create", "--title", "Add a cache")
 
-	if code != 0 || server.GetIssue(8).Parent != 7 {
-		t.Fatalf("task create = %q, %d, parent = %d", stderr, code, server.GetIssue(8).Parent)
+	if code != 0 {
+		t.Fatalf("task create = %q, %d", stderr, code)
+	}
+	if parent := server.GetIssue(8).Parent; parent != 7 {
+		t.Fatalf("parent = %d, want 7", parent)
 	}
 }
 
 // TestTaskCreateInARunWritesTheParentOnAMarkdownSource proves that a Markdown Source keeps the same link.
 func TestTaskCreateInARunWritesTheParentOnAMarkdownSource(t *testing.T) {
-	folder := project(t, validSettings, nil)
+	folder := project(t, designSettings(markdownSource()), nil)
 
 	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=big/design-1"}, "task", "create", "--title", "Add a cache")
 
 	if content := readFile(t, folder, ".tasks/add-a-cache.md"); code != 0 || content != "---\ntitle: Add a cache\nparent: big\n---\n" {
+		t.Fatalf("task create = %q, %d, file = %q", stderr, code, content)
+	}
+}
+
+// TestTaskCreateInARunOfAnotherStepMakesATaskWithNoParent proves that a triage or build agent that files a Task does not hide its own Task.
+func TestTaskCreateInARunOfAnotherStepMakesATaskWithNoParent(t *testing.T) {
+	folder := project(t, designSettings(markdownSource()), nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=big/build-1"}, "task", "create", "--title", "Add a cache")
+
+	if content := readFile(t, folder, ".tasks/add-a-cache.md"); code != 0 || content != "---\ntitle: Add a cache\n---\n" {
 		t.Fatalf("task create = %q, %d, file = %q", stderr, code, content)
 	}
 }
@@ -201,12 +227,11 @@ func TestATaskThatADesignRunSplitsGetsNoBuildRunAndDoesNotBecomeNotDone(t *testi
 	server := withFakeGitHub(t)
 	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Big"})
 	// Only the Run of Task 7 splits it, so the new Task does not split again.
-	splitCommand := `case "$ORKA_RUN" in 7/*) orka task create --title Small;; esac; orka report --outcome done --summary Designed.`
-	settingsText := "version: 1\ninterval: 5s\nsource:\n  kind: github\n  repo: " + fakegithub.Repo + "\nworkers:\n" +
-		"  designer:\n    kind: program\n    command: '" + splitCommand + "'\n" +
-		"  builder:\n    kind: program\n    command: 'orka report --outcome done'\n" +
-		"steps:\n  - name: design\n    worker: designer\n  - name: build\n    worker: builder\n    needs: [design]\n"
-	orka := start(t, project(t, settingsText, nil))
+	withFakeAgent(t, `case "$ORKA_RUN" in 7/*) orka task create --title Small;; esac; orka report --outcome done --summary Designed.
+sleep 30`)
+	folder := project(t, designSettings(githubSource()), nil)
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
 
 	orka.waitForLine(t, "Run ended: 7/design-1 (Done: done) Designed.")
 	lines := orka.linesFor(12 * time.Second)
