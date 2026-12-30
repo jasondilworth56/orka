@@ -749,3 +749,117 @@ func TestEachKeyThatPressHandlesIsInTheHelpView(t *testing.T) {
 		}
 	}
 }
+
+var keyO = tea.KeyPressMsg{Code: 'o', Text: "o"}
+
+// openBoard gives a Board with one Task at the address, and the list of addresses that the board gives to the opener.
+// The opener fails with err.
+func openBoard(t *testing.T, address string, err error) (tea.Model, *[]string) {
+	t.Helper()
+	var opened []string
+	actions := nobody
+	actions.Open = func(given string) error {
+		opened = append(opened, given)
+		return err
+	}
+	model := fedWith(t, actions, event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.Ready, URL: address}})
+	return model, &opened
+}
+
+// TestTheOKeyOpensTheAddressOfTheSelectedTask proves that the board gives the opener the address of the Task that the arrow keys chose.
+func TestTheOKeyOpensTheAddressOfTheSelectedTask(t *testing.T) {
+	model, opened := openBoard(t, "https://github.com/owner/project/issues/7", nil)
+
+	pressed(model, keyO)
+
+	if want := []string{"https://github.com/owner/project/issues/7"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheOKeyOpensTheFilePathOfAMarkdownTask proves that an absolute path is an address that the board accepts.
+func TestTheOKeyOpensTheFilePathOfAMarkdownTask(t *testing.T) {
+	model, opened := openBoard(t, "/home/me/project/.tasks/a.md", nil)
+
+	pressed(model, keyO)
+
+	if want := []string{"/home/me/project/.tasks/a.md"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheOKeyRefusesAnAddressThatStartsWithAHyphen proves that the opener cannot take an address for one of its options.
+func TestTheOKeyRefusesAnAddressThatStartsWithAHyphen(t *testing.T) {
+	model, opened := openBoard(t, "--help", nil)
+
+	model = pressed(model, keyO)
+
+	if len(*opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", *opened)
+	}
+	testproject.AssertContains(t, shown(model), "Cannot open the Task a: the address starts with a hyphen: --help")
+}
+
+// TestTheOKeyRefusesAnAddressThatIsNotHTTPS proves that the board gives the opener no other kind of URL.
+func TestTheOKeyRefusesAnAddressThatIsNotHTTPS(t *testing.T) {
+	for _, address := range []string{"http://example.com/issues/7", "file:///etc/passwd", "ssh://host/path", "https:///no-host", "issues/7"} {
+		model, opened := openBoard(t, address, nil)
+
+		model = pressed(model, keyO)
+
+		if len(*opened) != 0 {
+			t.Errorf("%q: opened = %q, want nothing", address, *opened)
+		}
+		testproject.AssertContains(t, shown(model), "the address is not an https address or an absolute path: "+address)
+	}
+}
+
+// TestTheOKeyRefusesATaskWithNoAddress proves that the board says why nothing opens.
+func TestTheOKeyRefusesATaskWithNoAddress(t *testing.T) {
+	model, opened := openBoard(t, "", nil)
+
+	model = pressed(model, keyO)
+
+	if len(*opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", *opened)
+	}
+	testproject.AssertContains(t, shown(model), "Cannot open the Task a: the Task has no address")
+}
+
+// TestTheNoticeGivesTheErrorAndTheAddressWhenTheOpenerFails proves that a person with no desktop can still copy the address.
+func TestTheNoticeGivesTheErrorAndTheAddressWhenTheOpenerFails(t *testing.T) {
+	model, _ := openBoard(t, "https://github.com/owner/project/issues/7", errors.New("no display"))
+
+	model = pressed(model, keyO)
+
+	testproject.AssertContains(t, shown(model), "Cannot open https://github.com/owner/project/issues/7: no display")
+}
+
+// TestTheNoticeShowsTheAddressWhenTheOpenerSucceeds proves that the address shows even when a desktop opens it.
+func TestTheNoticeShowsTheAddressWhenTheOpenerSucceeds(t *testing.T) {
+	model, _ := openBoard(t, "https://github.com/owner/project/issues/7", nil)
+
+	model = pressed(model, keyO)
+
+	testproject.AssertContains(t, shown(model), "Opened https://github.com/owner/project/issues/7")
+}
+
+// TestTheOKeyDoesNothingWhileThePersonChoosesAnOutcome proves that o is not a way past the Outcome choice.
+func TestTheOKeyDoesNothingWhileThePersonChoosesAnOutcome(t *testing.T) {
+	var opened []string
+	actions := mergeSteps()
+	actions.Open = func(address string) error {
+		opened = append(opened, address)
+		return nil
+	}
+	model := fedWith(t, actions,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.InProgress, URL: "https://example.com/a"}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/merge-1", TaskID: "a", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	pressed(model, keyR, keyO)
+
+	if len(opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", opened)
+	}
+}

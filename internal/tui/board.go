@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +50,12 @@ type reportedMsg struct {
 	err     error
 }
 
+// openedMsg says how the system opener ended.
+type openedMsg struct {
+	address string
+	err     error
+}
+
 // Actions is what the board needs to act for a person.
 type Actions struct {
 	// HumanStep reports whether a Step has a Human Worker. It comes from the Project Settings, not from the Run Record.
@@ -56,6 +64,8 @@ type Actions struct {
 	StepOutcomes func(step string) []run.Outcome
 	// Report ends a human Run with an Outcome, as orka report does.
 	Report func(runID string, outcome run.Outcome) error
+	// Open gives an address of a Task to the system opener, such as a browser. The board checks the address first.
+	Open func(address string) error
 }
 
 // keyHelp is one line of the help view: the keys that press handles, how the view names them, and what they do.
@@ -70,6 +80,7 @@ type keyHelp struct {
 var boardKeys = []keyHelp{
 	{keys: []string{"up", "down", "left", "right"}, label: "↑/↓/←/→", does: "chooses a Task"},
 	{keys: []string{"r"}, label: "r", does: "ends a waiting human Run of the chosen Task: then press its number, if asked"},
+	{keys: []string{"o"}, label: "o", does: "opens the chosen Task in its Source"},
 	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
 	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
 	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, or closes this view"},
@@ -139,6 +150,8 @@ func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return board.press(typed.String())
 	case reportedMsg:
 		board.notice = reportNotice(typed)
+	case openedMsg:
+		board.notice = openedNotice(typed)
 	}
 	return board, nil
 }
@@ -183,6 +196,8 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		board.selected = board.moveAcrossColumns(keyStep(key))
 	case "r":
 		board = board.startEnding()
+	case "o":
+		return board.openSelected()
 	case "d":
 		board.confirmingDrain = !board.draining
 	case "?":
@@ -215,6 +230,55 @@ func (board Board) startEnding() Board {
 		board.askingRuns = waits
 	}
 	return board
+}
+
+// openSelected gives the address of the selected Task to the system opener, if the address is safe to give.
+// The notice shows the address, so a person on a machine with no desktop can copy it.
+func (board Board) openSelected() (Board, tea.Cmd) {
+	current, found := board.selectedTask()
+	if !found {
+		return board, nil
+	}
+	if reason := refusalOf(current.URL); reason != "" {
+		board.notice = "Cannot open the Task " + safetext.Escape(current.ID) + ": " + reason + ": " + oneLine(current.URL)
+		return board, nil
+	}
+	board.notice = "Opening " + oneLine(current.URL) + "…"
+	return board, board.openCmd(current.URL)
+}
+
+// refusalOf says why the board does not give an address to the opener, or gives an empty text for an address that is safe.
+// An address that starts with a hyphen could pass for an option of the opener, and a URL that is not https could reach a program other than a browser.
+func refusalOf(address string) string {
+	if address == "" {
+		return "the Task has no address"
+	}
+	if strings.HasPrefix(address, "-") {
+		return "the address starts with a hyphen"
+	}
+	if filepath.IsAbs(address) {
+		return ""
+	}
+	if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return "the address is not an https address or an absolute path"
+	}
+	return ""
+}
+
+// openCmd calls the opener away from Update, because it can take a while to start a program.
+func (board Board) openCmd(address string) tea.Cmd {
+	open := board.actions.Open
+	return func() tea.Msg {
+		return openedMsg{address: address, err: open(address)}
+	}
+}
+
+// openedNotice gives the line that tells the person how the opener ended, with the address in both cases.
+func openedNotice(opened openedMsg) string {
+	if opened.err != nil {
+		return "Cannot open " + oneLine(opened.address) + ": " + oneLine(opened.err.Error())
+	}
+	return "Opened " + oneLine(opened.address)
 }
 
 // reportCmd ends the Run away from Update, because a Source such as GitHub can take a while to answer.
@@ -526,7 +590,7 @@ func (board Board) help() string {
 	case board.draining:
 		return "Draining: orka starts no new Runs · Ctrl-C stops orka · ? keys"
 	}
-	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · d drains · Ctrl-C stops orka · ? keys"
+	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · o opens it in its Source · d drains · Ctrl-C stops orka · ? keys"
 }
 
 // numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".
