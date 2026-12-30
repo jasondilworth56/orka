@@ -102,7 +102,10 @@ func supervise(folder, id string, argv []string) {
 			code = exitError.ExitCode()
 		}
 	}
-	must(os.WriteFile(filepath.Join(folder, id+".exit"), []byte(strconv.Itoa(code)), 0o600))
+	// waitForTab reads .exit as soon as it exists, so the code must appear whole. A rename does that, a write does not.
+	partial := filepath.Join(folder, id+".exit.partial")
+	must(os.WriteFile(partial, []byte(strconv.Itoa(code)), 0o600))
+	must(os.Rename(partial, filepath.Join(folder, id+".exit")))
 }
 
 // waitForTab prints the exit code when the tab's program ends, or fails as rex does when the tab is gone.
