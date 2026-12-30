@@ -57,8 +57,11 @@ type looper struct {
 	// earlierCopyEnded is true once the Runs that an earlier copy left Running are ended.
 	earlierCopyEnded bool
 	earlierCopyError string
-	// waitingRunsContinued is true once this copy has given each Waiting agent Run of an earlier copy a new session.
-	waitingRunsContinued bool
+	// waitingRunsFound is true once this copy has put each Waiting agent Run of an earlier copy in runsToContinue.
+	waitingRunsFound bool
+	// runsToContinue holds the ID of each Waiting agent Run that still waits for its new session, because its Task
+	// could not be read.
+	runsToContinue map[string]bool
 	// draining is true once the person starts a drain, so no pass starts a Run.
 	draining bool
 	// drained is true once a drain has no agent or program Run open, so Run can return.

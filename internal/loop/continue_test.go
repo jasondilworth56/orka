@@ -182,3 +182,27 @@ func TestTheRunFailsWhenTheTabOfItsNewSessionClosesAndGetsNoThirdSession(t *test
 		}
 	}
 }
+
+// TestAWaitingAgentRunWaitsForItsTaskFileToBeReadableAtStart proves that a Task file that orka cannot read does not fail the Run.
+func TestAWaitingAgentRunWaitsForItsTaskFileToBeReadableAtStart(t *testing.T) {
+	project := stoppedWhileWaiting(t)
+	testproject.WriteTask(t, project, "fix.md", "---\ntitle: Fix\nbogus: [\n---\n")
+
+	markdownSource, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	waitFor(t, events, event.TaskFileNotRead, anyEvent)
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.RunEnded || received.Kind == event.RunContinued {
+			t.Fatalf("orka acted on the Run before it could read its Task: %s %+v", received.Kind, received.Run)
+		}
+	}
+	if waiting := onlyRun(t, markdownSource); waiting.State != run.Waiting {
+		t.Fatalf("run = %+v", waiting)
+	}
+	testproject.WriteTask(t, project, "fix.md", "---\ntitle: Fix\nstate: in progress\n---\n")
+
+	continued := waitFor(t, events, event.RunContinued, anyEvent)
+
+	if continued.Run.ID != "fix/build-1" {
+		t.Fatalf("continued = %+v", continued.Run)
+	}
+}

@@ -367,19 +367,29 @@ func (loop *looper) openAgentTab(opened run.Run, folder, text string) (*worker.T
 }
 
 // continueWaitingRuns gives each Waiting agent Run that this copy holds no tab for a new session in its Worktree, with
-// its Questions in the prompt. It runs once for each copy, so a Run whose new tab closes fails and gets no third session.
-func (loop *looper) continueWaitingRuns(current map[string]task.Task, runsByTask map[string][]run.Run, now time.Time) []event.Event {
-	if loop.waitingRunsContinued {
-		return nil
+// its Questions in the prompt. It finds those Runs once for each copy, so a Run whose new tab closes fails and gets no
+// third session. A Run whose Task is blocked waits for a pass that can read the Task.
+func (loop *looper) continueWaitingRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+	if !loop.waitingRunsFound {
+		loop.waitingRunsFound = true
+		loop.runsToContinue = map[string]bool{}
+		for _, id := range sortedRunIDs(runsByTask) {
+			waiting := findRun(runsByTask, id)
+			if _, held := loop.processes[id]; !held && waiting.State == run.Waiting && loop.agentStep(waiting.Step) {
+				loop.runsToContinue[id] = true
+			}
+		}
 	}
-	loop.waitingRunsContinued = true
 	var changes []event.Event
-	for _, id := range sortedRunIDs(runsByTask) {
-		waiting := findRun(runsByTask, id)
-		if _, held := loop.processes[id]; held || waiting.State != run.Waiting || !loop.agentStep(waiting.Step) {
+	for _, id := range slices.Sorted(maps.Keys(loop.runsToContinue)) {
+		if taskID, _, _, _ := run.ParseID(id); blocked[taskID] {
 			continue
 		}
-		changes = append(changes, loop.continueRun(current, waiting, now)...)
+		waiting := findRun(runsByTask, id)
+		delete(loop.runsToContinue, id)
+		if waiting.State == run.Waiting {
+			changes = append(changes, loop.continueRun(current, waiting, now)...)
+		}
 	}
 	return changes
 }
@@ -544,7 +554,7 @@ func (loop *looper) failRunsWithNoWorker(runsByTask map[string][]run.Run, now ti
 		checked := findRun(runsByTask, id)
 		_, held := loop.processes[id]
 		_, retried := loop.unwrittenFailures[id]
-		if held || retried || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) {
+		if held || retried || loop.runsToContinue[id] || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) {
 			continue
 		}
 		changes = append(changes, loop.failOrRemember(id, "orka has no process or tab for this Run", now)...)
