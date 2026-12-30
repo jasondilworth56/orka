@@ -21,6 +21,9 @@ const ClaudeCode = "claude-code"
 // Pi is the name of the Pi Harness in the Project Settings.
 const Pi = "pi"
 
+// OpenCode is the name of the OpenCode Harness in the Project Settings.
+const OpenCode = "opencode"
+
 // Program gives the name of the program that runs the named Harness.
 func Program(name string) string {
 	if name == ClaudeCode {
