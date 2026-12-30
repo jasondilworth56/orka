@@ -66,7 +66,7 @@ func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 		message := taskError.Err.Error()
 		fileErrors[taskError.Ref] = message
 		if memory.fileErrors[taskError.Ref] != message {
-			changes = append(changes, event.Event{Time: now, Kind: event.TaskFileNotRead, Ref: taskError.Ref, Message: message})
+			changes = append(changes, event.Event{Time: now, Kind: event.TaskNotRead, Ref: taskError.Ref, Message: message})
 		}
 	}
 	changes = append(changes, compare(memory.tasks, current, now)...)

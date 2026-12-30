@@ -57,7 +57,7 @@ func TestAnIssueWithBothTheHITLAndTheAFKLabelStartsNoRun(t *testing.T) {
 	folder := project(t, githubSettings(`orka report --outcome done`), nil)
 	orka := start(t, folder)
 
-	orka.waitForLine(t, "Task file not read: issue 7: the issue has both the HITL and the AFK label: remove one")
+	orka.waitForLine(t, "Task not read: issue 7: the issue has both the HITL and the AFK label: remove one")
 	orka.waitForLine(t, "Run ended: 8/build-1 (Done: done)")
 
 	if comments := server.Comments(7); len(comments) != 0 {

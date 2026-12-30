@@ -12,11 +12,11 @@ import (
 type Kind string
 
 const (
-	TaskFound       Kind = "task found"
-	TaskChanged     Kind = "task changed"
-	TaskGone        Kind = "task gone"
-	TaskFileNotRead Kind = "task file not read"
-	SourceNotRead   Kind = "source not read"
+	TaskFound     Kind = "task found"
+	TaskChanged   Kind = "task changed"
+	TaskGone      Kind = "task gone"
+	TaskNotRead   Kind = "task not read"
+	SourceNotRead Kind = "source not read"
 
 	// RunFound is for each open Run that the first pass reads, so a screen can show Runs that an earlier copy started.
 	RunFound         Kind = "run found"

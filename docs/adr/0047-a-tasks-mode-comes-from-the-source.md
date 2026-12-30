@@ -8,7 +8,7 @@ The Step still names one Worker for every Task. The Worker's kind, Harness and n
 
 When orka starts an agent Run, it decides whether a person joins and writes that in the Run Record. The Run keeps that value until it ends, even if a person changes the label during the Run. The Run Record still names the Worker.
 
-If an issue has both the `HITL` and the `AFK` label, orka starts no Run of the Task. It sends an Event that names both labels, until a person removes one.
+If an issue has both the `HITL` and the `AFK` label, orka starts no Run of the Task. It sends one Event that names both labels. When a person removes one of the labels, the Task can start a Run again.
 
 This ADR changes the acceptance criteria of Task 51. The Project Settings get no map from a label to a Worker, so the start-up check gets nothing new to refuse.
 
