@@ -41,8 +41,7 @@ type taskFields struct {
 	Priority string   `yaml:"priority"`
 	Mode     string   `yaml:"mode"`
 	Labels   []string `yaml:"labels"`
-	// Parent is the ID of the Task that this Task was split from.
-	Parent string `yaml:"parent"`
+	Parent   string   `yaml:"parent"`
 }
 
 // Open returns the Markdown Source of projectFolder, or an error if its Tasks folder is not a real folder.
