@@ -573,3 +573,111 @@ func TestTheDKeyStartsNoSecondDrainOnceOrkaDrains(t *testing.T) {
 		t.Fatalf("drains = %d, want 0 once orka drains", drains)
 	}
 }
+
+var keyHelpMark = tea.KeyPressMsg{Code: '?', Text: "?"}
+
+// TestTheQuestionMarkShowsEachKeyWithWhatItDoes proves that the help view names every key of the board.
+func TestTheQuestionMarkShowsEachKeyWithWhatItDoes(t *testing.T) {
+	model, _ := humanBoard(t, nil)
+
+	model = pressed(model, keyHelpMark)
+
+	board := shown(model)
+	for _, entry := range tui.BoardKeys() {
+		testproject.AssertContains(t, board, entry.Label)
+		testproject.AssertContains(t, board, entry.Does)
+	}
+}
+
+// TestTheFooterSaysThatTheQuestionMarkShowsTheKeys proves that a person can find the help view.
+func TestTheFooterSaysThatTheQuestionMarkShowsTheKeys(t *testing.T) {
+	model, _ := humanBoard(t, nil)
+
+	testproject.AssertContains(t, shown(model), "? keys")
+}
+
+// TestEscapeClosesTheHelpViewAndTheSelectionStays proves that Esc leaves the chosen Run as it was.
+func TestEscapeClosesTheHelpViewAndTheSelectionStays(t *testing.T) {
+	model, _ := humanBoard(t, nil)
+	model = pressed(model, keyDown)
+	before := shown(model)
+
+	model = pressed(model, keyHelpMark)
+	if shown(model) == before {
+		t.Fatal("the help view did not open")
+	}
+	model = pressed(model, keyEsc)
+
+	if got := shown(model); got != before {
+		t.Fatalf("the board after Esc differs from the board before:\n%s\n---\n%s", got, before)
+	}
+}
+
+// TestTheQuestionMarkClosesTheHelpView proves that the key that opens the help view also closes it.
+func TestTheQuestionMarkClosesTheHelpView(t *testing.T) {
+	model, _ := humanBoard(t, nil)
+	before := shown(model)
+
+	model = pressed(model, keyHelpMark, keyHelpMark)
+
+	if got := shown(model); got != before {
+		t.Fatalf("the board after ? ? differs from the board before:\n%s", got)
+	}
+}
+
+// TestKeysOtherThanEscapeAndTheQuestionMarkDoNothingInTheHelpView proves that r cannot end a Run behind the help view.
+func TestKeysOtherThanEscapeAndTheQuestionMarkDoNothingInTheHelpView(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	model = pressed(model, keyHelpMark, keyR, keyOne, keyDown)
+
+	if len(*reports) != 0 {
+		t.Fatalf("a Run ended behind the help view: %v", *reports)
+	}
+	testproject.AssertContains(t, shown(model), "Esc or ? closes the keys")
+}
+
+// TestCtrlCStopsOrkaFromTheHelpView proves that the help view does not trap the person.
+func TestCtrlCStopsOrkaFromTheHelpView(t *testing.T) {
+	stopped := false
+	var model tea.Model = tui.New(make(chan event.Event), func() { stopped = true }, func() {}, nobody)
+
+	pressed(model, keyHelpMark, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+
+	if !stopped {
+		t.Fatal("Ctrl-C did not call stop")
+	}
+}
+
+// TestEachKeyThatPressHandlesIsInTheHelpView proves that a key cannot work and stay out of the help view.
+// A key that changes the board is a key that press handles. The board has two human Runs, so each key can show a change.
+func TestEachKeyThatPressHandlesIsInTheHelpView(t *testing.T) {
+	listed := map[string]bool{}
+	for _, entry := range tui.BoardKeys() {
+		for _, key := range entry.Keys {
+			listed[key] = true
+		}
+	}
+	candidates := []tea.KeyPressMsg{{Code: tea.KeyUp}, {Code: tea.KeyDown}, {Code: tea.KeyLeft}, {Code: tea.KeyRight},
+		{Code: tea.KeyEnter}, {Code: tea.KeyTab}, {Code: tea.KeyEscape}, {Code: tea.KeySpace, Text: " "}}
+	for character := 'a'; character <= 'z'; character++ {
+		candidates = append(candidates, tea.KeyPressMsg{Code: character, Text: string(character)})
+	}
+	for character := '0'; character <= '9'; character++ {
+		candidates = append(candidates, tea.KeyPressMsg{Code: character, Text: string(character)})
+	}
+	candidates = append(candidates, keyHelpMark)
+
+	for _, candidate := range candidates {
+		model, _ := humanBoard(t, nil)
+		before := shown(model)
+		after := shown(pressed(model, candidate))
+		if after != before && !listed[candidate.String()] {
+			t.Errorf("press handles %q, and the help view does not list it", candidate.String())
+		}
+	}
+	// Ctrl-C calls stop and does not change the board, so the loop above cannot see it.
+	if !listed["ctrl+c"] || !listed["esc"] {
+		t.Error("the help view does not list Ctrl-C and Esc")
+	}
+}
