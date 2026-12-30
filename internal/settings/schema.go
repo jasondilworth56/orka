@@ -34,7 +34,7 @@ func Schema(project Settings) []byte {
 		"kind":    enum("program runs a command, agent runs an agent in a Harness, human is a person.", WorkerKinds),
 		"command": text("The shell command that does the Run. Only for kind: program."),
 		"harness": enum("The Harness that runs the agent. Only for kind: agent.", Harnesses),
-		"person":  boolean("true if a person joins the agent. Only for kind: agent, which must give it."),
+		"person":  boolean("true if a person joins the agent. The Task Mode HITL or AFK wins over it. Only for kind: agent, which must give it."),
 	})
 	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
 		"name":   pattern("The name of the Step.", nameRule.String()),

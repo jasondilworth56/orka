@@ -89,6 +89,7 @@ type Worker struct {
 	// Harness is for an agent Worker only.
 	Harness string `yaml:"harness"`
 	// Person says whether a person joins an agent Worker, which makes it a HITL Worker. An agent Worker must give it.
+	// A Task Mode wins over it: see PersonJoins.
 	Person *bool `yaml:"person"`
 }
 
