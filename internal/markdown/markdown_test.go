@@ -45,12 +45,33 @@ func TestATaskFileGivesATaskWithItsFields(t *testing.T) {
 
 	tasks, taskErrors := listTasks(t, project)
 
-	want := task.Task{ID: "add-the-lock-file", Title: "Add the lock file", State: task.InProgress}
+	want := task.Task{ID: "add-the-lock-file", Title: "Add the lock file", State: task.InProgress, URL: filepath.Join(project, ".tasks", "add-the-lock-file.md")}
 	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].Marker == "" {
 		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
 	}
 	if tasks[0].Marker = ""; !reflect.DeepEqual(tasks[0], want) {
 		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAMarkdownTaskHasTheAbsolutePathOfItsFileAsItsAddress proves that the board can open a Markdown Task in its Source.
+func TestAMarkdownTaskHasTheAbsolutePathOfItsFileAsItsAddress(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"a.md": "---\ntitle: A\n---\n"})
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := markdownSource.CreateTask("New one", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed, _ := listTasks(t, project)
+
+	for _, got := range []task.Task{listed[0], created} {
+		if want := filepath.Join(project, ".tasks", got.ID+".md"); got.URL != want || !filepath.IsAbs(got.URL) {
+			t.Errorf("Task %s URL = %q, want %q", got.ID, got.URL, want)
+		}
 	}
 }
 

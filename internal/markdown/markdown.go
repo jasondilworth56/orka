@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -126,7 +127,7 @@ func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task
 	if state != task.NotDone && fields.Reason != "" {
 		return task.Task{}, errors.New("a reason is only for state: not done")
 	}
-	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason, Priority: priority, Mode: mode, Labels: fields.Labels, Marker: stamp.Marker()}, nil
+	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason, Priority: priority, Mode: mode, Labels: fields.Labels, Marker: stamp.Marker(), URL: filepath.Join(markdownSource.projectFolder, relativePath)}, nil
 }
 
 // taskID returns the Task ID in a Task file name, or empty if the name breaks the rule.
@@ -166,7 +167,7 @@ func (markdownSource *Source) CreateTask(title, body string) (task.Task, error) 
 		}
 		err := safefile.CreateNew(markdownSource.projectFolder, tasksFolder+"/"+id+".md", []byte(content), 0o644)
 		if err == nil {
-			return task.Task{ID: id, Title: title, State: task.Ready}, nil
+			return task.Task{ID: id, Title: title, State: task.Ready, URL: filepath.Join(markdownSource.projectFolder, tasksFolder, id+".md")}, nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			return task.Task{}, fmt.Errorf("%s/%s.md: %w", tasksFolder, id, err)
