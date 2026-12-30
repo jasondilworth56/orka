@@ -676,16 +676,20 @@ func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, e
 // The check is inside UpdateRun, so a Run that an answer makes Running as orka stops is failed.
 func (loop *looper) failUnlessWaiting(id string, now time.Time) []event.Event {
 	changes, _ := loop.failRunWith(id, func(stopped run.Run) (string, error) {
-		switch {
-		case stopped.State != run.Waiting:
-			return "orka stopped while the Run was running", nil
-		case loop.agentStep(stopped.Step):
+		if stopped.State == run.Waiting && loop.agentStep(stopped.Step) {
 			return "", errLeftOpen
-		default:
-			return "orka stopped while the Run waited for an answer, and only an agent Run can start again", nil
 		}
+		return stopFailure(stopped.State), nil
 	}, now)
 	return changes
+}
+
+// stopFailure gives the failure of a Run that orka stopped and cannot start again, by the state of the Run.
+func stopFailure(state run.State) string {
+	if state == run.Waiting {
+		return "orka stopped while the Run waited for an answer, and only an agent Run can start again"
+	}
+	return "orka stopped while the Run was running"
 }
 
 // failRunWith marks an open Run with no Outcome as Failed, with the failure that failureOf gives for the Run as it is
@@ -764,7 +768,7 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		if pid != 0 {
 			worker.KillGroup(pid)
 		}
-		changes = append(changes, loop.failOrRemember(left.ID, "orka stopped while the Run was running", now)...)
+		changes = append(changes, loop.failOrRemember(left.ID, stopFailure(left.State), now)...)
 	}
 	return append(changes, loop.saveHandles(now)...)
 }

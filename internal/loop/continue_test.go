@@ -2,7 +2,9 @@ package loop_test
 
 import (
 	"context"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -204,5 +206,28 @@ func TestAWaitingAgentRunWaitsForItsTaskFileToBeReadableAtStart(t *testing.T) {
 
 	if continued.Run.ID != "fix/build-1" {
 		t.Fatalf("continued = %+v", continued.Run)
+	}
+}
+
+// TestAWaitingProgramRunThatAnEarlierCopyLeftFailsAndSaysWhy proves that a crash gives a Waiting program Run the same clear failure as Ctrl-C.
+func TestAWaitingProgramRunThatAnEarlierCopyLeftFailsAndSaysWhy(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	leftOver := exec.Command("sleep", "30")
+	leftOver.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := leftOver.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = leftOver.Wait() }()
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: script\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n"+
+		"questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n---\n")
+	if err := worker.SavePIDs(project, map[string]int{"fix/build-1": leftOver.Process.Pid}); err != nil {
+		t.Fatal(err)
+	}
+	_, events, _ := runningWith(t, project, withStep("sleep 30"))
+
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+
+	if ended.Run.Failure != "orka stopped while the Run waited for an answer, and only an agent Run can start again" {
+		t.Fatalf("ended = %+v", ended.Run)
 	}
 }
