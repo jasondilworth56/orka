@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/github"
+	"github.com/jasondilworth56/orka/internal/gittrack"
 	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safefile"
@@ -47,7 +48,8 @@ type stepAnswer struct {
 
 // answers is everything that the form asks.
 type answers struct {
-	Source settings.Source
+	Source     settings.Source
+	BaseBranch string
 	// Harness runs each agent Worker.
 	Harness string
 	Steps   []stepAnswer
@@ -55,8 +57,9 @@ type answers struct {
 
 // findings is what orka finds by itself before it asks.
 type findings struct {
-	Source    settings.Source
-	Harnesses []string
+	Source     settings.Source
+	BaseBranch string
+	Harnesses  []string
 }
 
 // initProject asks questions in a form and writes .orka/settings.yaml: orka init.
@@ -74,7 +77,11 @@ func initProject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !isTerminal(stdin) || !isTerminal(stdout) {
 		return refuse(stderr, errors.New("orka init asks questions, so it needs a terminal for input and output"))
 	}
-	found := findings{Source: findSource(projectFolder), Harnesses: installedHarnesses(harness.Known)}
+	found := findings{
+		Source:     findSource(projectFolder),
+		BaseBranch: findBaseBranch(projectFolder),
+		Harnesses:  installedHarnesses(harness.Known),
+	}
 	chosen, err := askQuestions(found, stdin, stdout)
 	if errors.Is(err, huh.ErrUserAborted) {
 		return refuse(stderr, errors.New("orka init stopped: it wrote nothing"))
@@ -110,6 +117,18 @@ func findSource(projectFolder string) settings.Source {
 	return settings.Source{Kind: "markdown"}
 }
 
+// findBaseBranch gives the default branch of git remote origin, or else the current branch, or else nothing.
+func findBaseBranch(projectFolder string) string {
+	if name, err := originHead(projectFolder); err == nil {
+		return name
+	}
+	output, err := gittrack.Command(projectFolder, "symbolic-ref", "--short", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(output))
+}
+
 // installedHarnesses gives the names of the Harnesses whose program is on the PATH.
 func installedHarnesses(known []harness.Harness) []string {
 	var installed []string
@@ -123,13 +142,16 @@ func installedHarnesses(known []harness.Harness) []string {
 
 // askQuestions runs the form. What orka found is the first choice of each question.
 func askQuestions(found findings, stdin io.Reader, stdout io.Writer) (answers, error) {
-	chosen := answers{Source: found.Source}
+	chosen := answers{Source: found.Source, BaseBranch: found.BaseBranch}
 	if found.Source.Kind == "github" {
 		if err := askSource(&chosen.Source, found.Source.Repo, stdin, stdout); err != nil {
 			return answers{}, err
 		}
 	} else {
 		_, _ = fmt.Fprintln(stdout, "orka: git remote origin is not a GitHub repo, so the Source is the Markdown files in the "+tasksFolder+" folder.")
+	}
+	if err := askBaseBranch(&chosen.BaseBranch, stdin, stdout); err != nil {
+		return answers{}, err
 	}
 	kinds, err := askStepKinds(stdin, stdout)
 	if err != nil {
@@ -164,6 +186,17 @@ func askSource(source *settings.Source, repo string, stdin io.Reader, stdout io.
 		source.Repo = ""
 	}
 	return nil
+}
+
+// askBaseBranch lets the person keep the Base Branch that orka found, or give another.
+func askBaseBranch(baseBranch *string, stdin io.Reader, stdout io.Writer) error {
+	return huh.NewForm(huh.NewGroup(
+		huh.NewInput().
+			Title("Which branch does each Task Branch start from?").
+			Description("orka starts each Task Branch from this branch, and rebases the Task Branch onto it.").
+			Validate(settings.CheckBranchName).
+			Value(baseBranch),
+	)).WithInput(stdin).WithOutput(stdout).Run()
 }
 
 // stepKindChoices are the Step Kinds that the form offers, in the order of prompt.Kinds. The rebase and unblock Steps
@@ -264,9 +297,10 @@ func askWorkers(kinds, harnesses []string, chosenHarness *string, stdin io.Reade
 // It leaves out the keys that the form does not ask, so each of them keeps its default.
 func buildSettings(chosen answers) settings.Settings {
 	built := settings.Settings{
-		Version: settings.FormatVersion,
-		Source:  settings.Source{Kind: chosen.Source.Kind},
-		Workers: map[string]settings.Worker{},
+		Version:    settings.FormatVersion,
+		Source:     settings.Source{Kind: chosen.Source.Kind},
+		BaseBranch: chosen.BaseBranch,
+		Workers:    map[string]settings.Worker{},
 	}
 	var previous string
 	for _, answer := range chosen.Steps {

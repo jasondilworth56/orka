@@ -250,3 +250,32 @@ func TestInitGivesEachAgentWorkerTheHarnessThatThePersonChose(t *testing.T) {
 		t.Errorf("Harnesses = %q, want %q", got, "other-harness|other-harness")
 	}
 }
+
+// TestFindBaseBranchGivesTheDefaultBranchOfOrigin proves that orka init finds the Base Branch as start-up does.
+func TestFindBaseBranchGivesTheDefaultBranchOfOrigin(t *testing.T) {
+	project := t.TempDir()
+	testproject.GitRepo(t, project)
+	testproject.Git(t, project, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+	testproject.Git(t, project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	if got := findBaseBranch(project); got != "trunk" {
+		t.Errorf("Base Branch = %q, want %q", got, "trunk")
+	}
+}
+
+// TestFindBaseBranchGivesTheCurrentBranchWhenOriginHasNoHead proves the fallback for a repo with no remote.
+func TestFindBaseBranchGivesTheCurrentBranchWhenOriginHasNoHead(t *testing.T) {
+	project := t.TempDir()
+	testproject.GitRepo(t, project)
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "work")
+	if got := findBaseBranch(project); got != "work" {
+		t.Errorf("Base Branch = %q, want %q", got, "work")
+	}
+}
+
+// TestInitWritesTheBaseBranch proves that the settings keep the Base Branch that the person chose.
+func TestInitWritesTheBaseBranch(t *testing.T) {
+	loaded := writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, BaseBranch: "trunk", Steps: []stepAnswer{{Kind: "build", Worker: workerHuman}}})
+	if loaded.BaseBranch != "trunk" {
+		t.Errorf("base_branch = %q, want %q", loaded.BaseBranch, "trunk")
+	}
+}
