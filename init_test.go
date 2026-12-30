@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
@@ -36,14 +37,14 @@ func TestInitWritesSettingsThatPassTheStartUpCheckForEachWorker(t *testing.T) {
 		"a human with triage": {Kind: "triage", Worker: workerHuman},
 	} {
 		t.Run(name, func(t *testing.T) {
-			writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Steps: []stepAnswer{worker}})
+			writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Harness: harness.ClaudeCode, Steps: []stepAnswer{worker}})
 		})
 	}
 }
 
 // TestInitMakesOneLineOfStepsInTheOrderThatTheFormGives proves that each Step needs the Step before it.
 func TestInitMakesOneLineOfStepsInTheOrderThatTheFormGives(t *testing.T) {
-	loaded := writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Steps: []stepAnswer{
+	loaded := writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Harness: harness.ClaudeCode, Steps: []stepAnswer{
 		{Kind: "triage", Worker: workerHuman},
 		{Kind: "design", Worker: workerHuman},
 		{Kind: "build", Worker: workerAgent},
@@ -94,7 +95,7 @@ func TestInitWritesNoEmptyKeys(t *testing.T) {
 // TestInitKeepsPersonFalseForAnAgentThatWorksAlone proves that omitempty does not drop person: false, which an agent must give.
 func TestInitKeepsPersonFalseForAnAgentThatWorksAlone(t *testing.T) {
 	project := t.TempDir()
-	writeAndLoad(t, project, answers{Source: markdownSource, Steps: []stepAnswer{{Kind: "build", Worker: workerAgent}}})
+	writeAndLoad(t, project, answers{Source: markdownSource, Harness: harness.ClaudeCode, Steps: []stepAnswer{{Kind: "build", Worker: workerAgent}}})
 	content, err := os.ReadFile(filepath.Join(project, settingsFile))
 	if err != nil {
 		t.Fatal(err)
@@ -211,5 +212,41 @@ func TestInitRefusesWithoutATerminal(t *testing.T) {
 func TestInitOffersTheStepKindsThatFormALine(t *testing.T) {
 	if got, want := strings.Join(stepKindChoices(), " "), "triage design build review docs pull-request merge"; got != want {
 		t.Errorf("Step Kinds = %q, want %q", got, want)
+	}
+}
+
+// TestInstalledHarnessesGivesOnlyTheHarnessesWhoseProgramIsOnThePath proves that the form offers only installed Harnesses.
+func TestInstalledHarnessesGivesOnlyTheHarnessesWhoseProgramIsOnThePath(t *testing.T) {
+	t.Setenv("PATH", filepath.Dir(testproject.FakeClaude(t, "exit 0")))
+	known := []harness.Harness{{Name: "installed", Program: "claude"}, {Name: "missing", Program: "orka-no-such-program"}}
+	if got := strings.Join(installedHarnesses(known), " "); got != "installed" {
+		t.Errorf("installed Harnesses = %q, want %q", got, "installed")
+	}
+}
+
+// TestWorkerOptionsOfferNoAgentWithoutAHarness proves that a person cannot choose an agent that orka cannot start.
+func TestWorkerOptionsOfferNoAgentWithoutAHarness(t *testing.T) {
+	for withAgents, want := range map[bool]string{
+		true:  "agent pair human program",
+		false: "human program",
+	} {
+		var offered []string
+		for _, option := range workerOptions(withAgents) {
+			offered = append(offered, option.Value)
+		}
+		if got := strings.Join(offered, " "); got != want {
+			t.Errorf("with agents %v: Workers = %q, want %q", withAgents, got, want)
+		}
+	}
+}
+
+// TestInitGivesEachAgentWorkerTheHarnessThatThePersonChose proves that the Harness is not fixed to Claude Code.
+func TestInitGivesEachAgentWorkerTheHarnessThatThePersonChose(t *testing.T) {
+	built := buildSettings(answers{Source: markdownSource, Harness: "other-harness", Steps: []stepAnswer{
+		{Kind: "design", Worker: workerPair},
+		{Kind: "build", Worker: workerAgent},
+	}})
+	if got := built.Workers[workerPair].Harness + "|" + built.Workers[workerAgent].Harness; got != "other-harness|other-harness" {
+		t.Errorf("Harnesses = %q, want %q", got, "other-harness|other-harness")
 	}
 }

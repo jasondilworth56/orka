@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/jasondilworth56/orka/internal/github"
+	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/settings"
@@ -46,7 +48,15 @@ type stepAnswer struct {
 // answers is everything that the form asks.
 type answers struct {
 	Source settings.Source
-	Steps  []stepAnswer
+	// Harness runs each agent Worker.
+	Harness string
+	Steps   []stepAnswer
+}
+
+// findings is what orka finds by itself before it asks.
+type findings struct {
+	Source    settings.Source
+	Harnesses []string
 }
 
 // initProject asks questions in a form and writes .orka/settings.yaml: orka init.
@@ -64,7 +74,8 @@ func initProject(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !isTerminal(stdin) || !isTerminal(stdout) {
 		return refuse(stderr, errors.New("orka init asks questions, so it needs a terminal for input and output"))
 	}
-	chosen, err := askQuestions(findSource(projectFolder), stdin, stdout)
+	found := findings{Source: findSource(projectFolder), Harnesses: installedHarnesses(harness.Known)}
+	chosen, err := askQuestions(found, stdin, stdout)
 	if errors.Is(err, huh.ErrUserAborted) {
 		return refuse(stderr, errors.New("orka init stopped: it wrote nothing"))
 	}
@@ -99,11 +110,22 @@ func findSource(projectFolder string) settings.Source {
 	return settings.Source{Kind: "markdown"}
 }
 
-// askQuestions runs the form. The Source that findSource gave is the first choice.
-func askQuestions(found settings.Source, stdin io.Reader, stdout io.Writer) (answers, error) {
-	chosen := answers{Source: found}
-	if found.Kind == "github" {
-		if err := askSource(&chosen.Source, found.Repo, stdin, stdout); err != nil {
+// installedHarnesses gives the names of the Harnesses whose program is on the PATH.
+func installedHarnesses(known []harness.Harness) []string {
+	var installed []string
+	for _, candidate := range known {
+		if _, err := exec.LookPath(candidate.Program); err == nil {
+			installed = append(installed, candidate.Name)
+		}
+	}
+	return installed
+}
+
+// askQuestions runs the form. What orka found is the first choice of each question.
+func askQuestions(found findings, stdin io.Reader, stdout io.Writer) (answers, error) {
+	chosen := answers{Source: found.Source}
+	if found.Source.Kind == "github" {
+		if err := askSource(&chosen.Source, found.Source.Repo, stdin, stdout); err != nil {
 			return answers{}, err
 		}
 	} else {
@@ -113,7 +135,12 @@ func askQuestions(found settings.Source, stdin io.Reader, stdout io.Writer) (ans
 	if err != nil {
 		return answers{}, err
 	}
-	chosen.Steps, err = askWorkers(kinds, stdin, stdout)
+	if len(found.Harnesses) == 0 {
+		_, _ = fmt.Fprintln(stdout, "orka: no Harness is on the PATH, so an agent cannot do a Step. To use agents, install Claude Code and run orka init again.")
+	} else {
+		chosen.Harness = found.Harnesses[0]
+	}
+	chosen.Steps, err = askWorkers(kinds, found.Harnesses, &chosen.Harness, stdin, stdout)
 	return chosen, err
 }
 
@@ -175,23 +202,38 @@ func askStepKinds(stdin io.Reader, stdout io.Writer) ([]string, error) {
 	return chosen, nil
 }
 
-// askWorkers asks for the Worker of each Step, and for the command of a program Worker.
-func askWorkers(kinds []string, stdin io.Reader, stdout io.Writer) ([]stepAnswer, error) {
+// workerOptions gives the Workers that the form offers. Without a Harness, it offers no agent.
+func workerOptions(withAgents bool) []huh.Option[string] {
+	var options []huh.Option[string]
+	if withAgents {
+		options = append(options,
+			huh.NewOption("An agent works alone", workerAgent),
+			huh.NewOption("An agent and a person work together", workerPair),
+		)
+	}
+	return append(options,
+		huh.NewOption("A person does it", workerHuman),
+		huh.NewOption("A program runs a shell command", workerProgram),
+	)
+}
+
+// askWorkers asks for the Worker of each Step, and for the command of a program Worker. If two or more Harnesses are
+// installed and an agent does a Step, it also asks which Harness runs the agents.
+func askWorkers(kinds, harnesses []string, chosenHarness *string, stdin io.Reader, stdout io.Writer) ([]stepAnswer, error) {
 	steps := make([]stepAnswer, len(kinds))
+	withAgents := len(harnesses) > 0
 	var groups []*huh.Group
 	for index, kind := range kinds {
 		step := &steps[index]
 		step.Kind = kind
-		step.Worker = workerAgent
+		step.Worker = workerHuman
+		if withAgents {
+			step.Worker = workerAgent
+		}
 		groups = append(groups,
 			huh.NewGroup(huh.NewSelect[string]().
 				Title("Who does the "+kind+" Step?").
-				Options(
-					huh.NewOption("An agent works alone", workerAgent),
-					huh.NewOption("An agent and a person work together", workerPair),
-					huh.NewOption("A person does it", workerHuman),
-					huh.NewOption("A program runs a shell command", workerProgram),
-				).
+				Options(workerOptions(withAgents)...).
 				Value(&step.Worker)),
 			huh.NewGroup(huh.NewInput().
 				Title("What shell command does the "+kind+" Step run?").
@@ -204,6 +246,13 @@ func askWorkers(kinds []string, stdin io.Reader, stdout io.Writer) ([]stepAnswer
 				Value(&step.Command)).
 				WithHideFunc(func() bool { return step.Worker != workerProgram }),
 		)
+	}
+	if len(harnesses) > 1 {
+		groups = append(groups, huh.NewGroup(huh.NewSelect[string]().
+			Title("Which Harness runs the agents?").
+			Options(huh.NewOptions(harnesses...)...).
+			Value(chosenHarness)).
+			WithHideFunc(func() bool { return !slices.ContainsFunc(steps, isAgentStep) }))
 	}
 	if err := huh.NewForm(groups...).WithInput(stdin).WithOutput(stdout).Run(); err != nil {
 		return nil, err
@@ -221,7 +270,7 @@ func buildSettings(chosen answers) settings.Settings {
 	}
 	var previous string
 	for _, answer := range chosen.Steps {
-		workerName, worker := workerFor(answer)
+		workerName, worker := workerFor(answer, chosen.Harness)
 		built.Workers[workerName] = worker
 		step := settings.Step{Name: answer.Kind, Kind: stepKindFor(answer), Worker: workerName}
 		if previous != "" {
@@ -235,11 +284,11 @@ func buildSettings(chosen answers) settings.Settings {
 
 // workerFor gives the name and the definition of the Worker for a Step. Each program Step has its own Worker,
 // because each one has its own command.
-func workerFor(answer stepAnswer) (string, settings.Worker) {
+func workerFor(answer stepAnswer, harnessName string) (string, settings.Worker) {
 	person := answer.Worker == workerPair
 	switch answer.Worker {
 	case workerAgent, workerPair:
-		return answer.Worker, settings.Worker{Kind: "agent", Harness: "claude-code", Person: &person}
+		return answer.Worker, settings.Worker{Kind: "agent", Harness: harnessName, Person: &person}
 	case workerProgram:
 		return answer.Kind + "-program", settings.Worker{Kind: "program", Command: strings.TrimSpace(answer.Command)}
 	}
@@ -249,11 +298,15 @@ func workerFor(answer stepAnswer) (string, settings.Worker) {
 // stepKindFor gives the Step Kind that the settings file needs for a Step. Only an agent Step has one, except triage and
 // pull request, which a human or a program can do too.
 func stepKindFor(answer stepAnswer) string {
-	isAgent := answer.Worker == workerAgent || answer.Worker == workerPair
-	if isAgent || answer.Kind == prompt.Triage || answer.Kind == prompt.PullRequest {
+	if isAgentStep(answer) || answer.Kind == prompt.Triage || answer.Kind == prompt.PullRequest {
 		return answer.Kind
 	}
 	return ""
+}
+
+// isAgentStep reports whether an agent does the Step, alone or with a person.
+func isAgentStep(answer stepAnswer) bool {
+	return answer.Worker == workerAgent || answer.Worker == workerPair
 }
 
 // writeSettings writes the settings file and the schema. A Markdown Source also gets its empty Tasks folder, because
