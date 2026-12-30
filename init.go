@@ -153,7 +153,7 @@ func askQuestions(found findings, stdin io.Reader, stdout io.Writer) (answers, e
 	if err := askBaseBranch(&chosen.BaseBranch, stdin, stdout); err != nil {
 		return answers{}, err
 	}
-	kinds, err := askStepKinds(stdin, stdout)
+	kinds, err := askStepKinds(defaultStepKinds(found.Source.Kind == "github"), stdin, stdout)
 	if err != nil {
 		return answers{}, err
 	}
@@ -199,20 +199,28 @@ func askBaseBranch(baseBranch *string, stdin io.Reader, stdout io.Writer) error 
 	)).WithInput(stdin).WithOutput(stdout).Run()
 }
 
-// stepKindChoices are the Step Kinds that the form offers, in the order of prompt.Kinds. The rebase and unblock Steps
-// do not belong in a line of Steps: orka starts them on a conflict or at a loop maximum.
+// stepKindChoices are the Step Kinds that the form offers, in the order of prompt.Kinds. It leaves out the unblock Step,
+// which needs a loop maximum that the form does not ask.
 func stepKindChoices() []string {
-	return slices.DeleteFunc(slices.Clone(prompt.Kinds), func(kind string) bool {
-		return kind == prompt.Rebase || kind == prompt.Unblock
-	})
+	return slices.DeleteFunc(slices.Clone(prompt.Kinds), func(kind string) bool { return kind == prompt.Unblock })
+}
+
+// defaultStepKinds are the Step Kinds that the form chooses before the person changes them (ADRs 0028 and 0042).
+// A pull request Step needs a code host, so the form chooses it only for a GitHub remote.
+func defaultStepKinds(gitHubRemote bool) []string {
+	kinds := []string{"build", prompt.Rebase}
+	if gitHubRemote {
+		kinds = append(kinds, prompt.PullRequest)
+	}
+	return kinds
 }
 
 // askStepKinds asks which Steps the project has, and gives them in the order of prompt.Kinds.
-func askStepKinds(stdin io.Reader, stdout io.Writer) ([]string, error) {
+func askStepKinds(defaults []string, stdin io.Reader, stdout io.Writer) ([]string, error) {
 	var chosen []string
 	options := make([]huh.Option[string], 0, len(prompt.Kinds))
 	for _, kind := range stepKindChoices() {
-		options = append(options, huh.NewOption(kind, kind).Selected(kind == "build"))
+		options = append(options, huh.NewOption(kind, kind).Selected(slices.Contains(defaults, kind)))
 	}
 	form := huh.NewForm(huh.NewGroup(
 		huh.NewMultiSelect[string]().
@@ -220,8 +228,8 @@ func askStepKinds(stdin io.Reader, stdout io.Writer) ([]string, error) {
 			Description("The Steps run in this order. Press x to choose a Step.").
 			Options(options...).
 			Validate(func(picked []string) error {
-				if len(picked) == 0 {
-					return errors.New("choose at least one Step")
+				if !slices.ContainsFunc(picked, func(kind string) bool { return kind != prompt.Rebase }) {
+					return errors.New("choose at least one Step other than rebase")
 				}
 				return nil
 			}).
@@ -294,6 +302,7 @@ func askWorkers(kinds, harnesses []string, chosenHarness *string, stdin io.Reade
 }
 
 // buildSettings turns the answers into Project Settings. The Steps make one line: each Step needs the Step before it.
+// The rebase Step is apart from the line, because orka starts it on a conflict.
 // It leaves out the keys that the form does not ask, so each of them keeps its default.
 func buildSettings(chosen answers) settings.Settings {
 	built := settings.Settings{
@@ -307,6 +316,10 @@ func buildSettings(chosen answers) settings.Settings {
 		workerName, worker := workerFor(answer, chosen.Harness)
 		built.Workers[workerName] = worker
 		step := settings.Step{Name: answer.Kind, Kind: stepKindFor(answer), Worker: workerName}
+		if answer.Kind == prompt.Rebase {
+			built.Steps = append(built.Steps, step)
+			continue
+		}
 		if previous != "" {
 			step.Needs = []string{previous}
 		}
@@ -329,10 +342,10 @@ func workerFor(answer stepAnswer, harnessName string) (string, settings.Worker) 
 	return workerHuman, settings.Worker{Kind: "human"}
 }
 
-// stepKindFor gives the Step Kind that the settings file needs for a Step. Only an agent Step has one, except triage and
-// pull request, which a human or a program can do too.
+// stepKindFor gives the Step Kind that the settings file needs for a Step. Only an agent Step has one, except triage,
+// pull request and rebase, which a human or a program can do too.
 func stepKindFor(answer stepAnswer) string {
-	if isAgentStep(answer) || answer.Kind == prompt.Triage || answer.Kind == prompt.PullRequest {
+	if isAgentStep(answer) || answer.Kind == prompt.Triage || answer.Kind == prompt.PullRequest || answer.Kind == prompt.Rebase {
 		return answer.Kind
 	}
 	return ""

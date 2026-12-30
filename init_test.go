@@ -208,9 +208,9 @@ func TestInitRefusesWithoutATerminal(t *testing.T) {
 	}
 }
 
-// TestInitOffersTheStepKindsThatFormALine proves that the form leaves out the rebase and unblock Steps.
-func TestInitOffersTheStepKindsThatFormALine(t *testing.T) {
-	if got, want := strings.Join(stepKindChoices(), " "), "triage design build review docs pull-request merge"; got != want {
+// TestInitOffersEachStepKindExceptUnblock proves that the form offers the rebase Step but not the unblock Step.
+func TestInitOffersEachStepKindExceptUnblock(t *testing.T) {
+	if got, want := strings.Join(stepKindChoices(), " "), "triage design build review docs pull-request merge rebase"; got != want {
 		t.Errorf("Step Kinds = %q, want %q", got, want)
 	}
 }
@@ -277,5 +277,48 @@ func TestInitWritesTheBaseBranch(t *testing.T) {
 	loaded := writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, BaseBranch: "trunk", Steps: []stepAnswer{{Kind: "build", Worker: workerHuman}}})
 	if loaded.BaseBranch != "trunk" {
 		t.Errorf("base_branch = %q, want %q", loaded.BaseBranch, "trunk")
+	}
+}
+
+// TestInitChoosesAPullRequestStepOnlyForAGitHubRemote proves the default Steps of ADRs 0028 and 0042.
+func TestInitChoosesAPullRequestStepOnlyForAGitHubRemote(t *testing.T) {
+	for gitHubRemote, want := range map[bool]string{
+		true:  "build rebase pull-request",
+		false: "build rebase",
+	} {
+		if got := strings.Join(defaultStepKinds(gitHubRemote), " "); got != want {
+			t.Errorf("with a GitHub remote %v: default Steps = %q, want %q", gitHubRemote, got, want)
+		}
+	}
+}
+
+// TestInitKeepsTheRebaseStepApartFromTheLineOfSteps proves that the rebase Step needs no Step and that no Step needs it.
+func TestInitKeepsTheRebaseStepApartFromTheLineOfSteps(t *testing.T) {
+	loaded := writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Harness: harness.ClaudeCode, Steps: []stepAnswer{
+		{Kind: "build", Worker: workerAgent},
+		{Kind: "pull-request", Worker: workerProgram, Command: "gh pr create --fill"},
+		{Kind: "rebase", Worker: workerHuman},
+	}})
+	var names []string
+	for _, step := range loaded.Steps {
+		names = append(names, step.Name+" needs "+strings.Join(step.Needs, ","))
+	}
+	if got, want := strings.Join(names, "; "), "build needs ; pull-request needs build; rebase needs "; got != want {
+		t.Errorf("steps = %q, want %q", got, want)
+	}
+}
+
+// TestInitGivesTheRebaseStepItsKindForEachWorker proves that orka can find the rebase Step whoever does it.
+func TestInitGivesTheRebaseStepItsKindForEachWorker(t *testing.T) {
+	for _, worker := range []string{workerHuman, workerAgent, workerPair, workerProgram} {
+		t.Run(worker, func(t *testing.T) {
+			loaded := writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Harness: harness.ClaudeCode, Steps: []stepAnswer{
+				{Kind: "build", Worker: workerHuman},
+				{Kind: "rebase", Worker: worker, Command: "git rebase --abort"},
+			}})
+			if _, found := loaded.RebaseStep(); !found {
+				t.Errorf("no rebase Step in the settings")
+			}
+		})
 	}
 }
