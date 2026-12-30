@@ -334,3 +334,69 @@ func TestListTasksFailsWhenTheTasksFolderIsDeleted(t *testing.T) {
 		t.Fatalf("ListTasks error = %v, want an error with no absolute path", err)
 	}
 }
+
+// TestATaskThatAnotherFileNamesAsParentIsNotATask proves that a split Task leaves the Tasks and its children stay.
+func TestATaskThatAnotherFileNamesAsParentIsNotATask(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{
+		"big.md":   "---\ntitle: Big\nstate: in progress\n---\n",
+		"small.md": "---\ntitle: Small\nparent: big\n---\n",
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].ID != "small" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasAnotherProblem proves that one bad edit does not start work on a split Task.
+func TestAParentStaysHiddenWhenItsChildFileHasAnotherProblem(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{
+		"big.md":   "---\ntitle: Big\nstate: in progress\n---\n",
+		"small.md": "---\ntitle: Small\nparent: big\nstat: done\n---\n",
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(tasks) != 0 || len(taskErrors) != 1 || taskErrors[0].ID != "small" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAParentThatIsNotATaskIDIsATaskError proves that a typo in the parent field is named.
+func TestAParentThatIsNotATaskIDIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\ntitle: A\nparent: ../b\n---\n"}), `parent "../b" is not the ID of another Task`)
+}
+
+// TestATaskThatNamesItselfAsParentIsATaskError proves that a Task cannot hide itself.
+func TestATaskThatNamesItselfAsParentIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\ntitle: A\nparent: a\n---\n"}), `parent "a" is not the ID of another Task`)
+}
+
+// TestCreateTaskWithAParentWritesTheParentField proves that the link lives in the file of the child.
+func TestCreateTaskWithAParentWritesTheParentField(t *testing.T) {
+	project := testproject.WithTasks(t, nil)
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := markdownSource.CreateTask("Add a cache", "Use sqlite.", "big")
+
+	content, readErr := os.ReadFile(filepath.Join(project, ".tasks", created.ID+".md"))
+	if err != nil || readErr != nil || string(content) != "---\ntitle: Add a cache\nparent: big\n---\nUse sqlite.\n" {
+		t.Fatalf("created = %+v, %v, file = %q, %v", created, err, content, readErr)
+	}
+}
+
+// TestCreateTaskRefusesAParentThatIsNotATaskID proves that the parent field cannot hold other YAML.
+func TestCreateTaskRefusesAParentThatIsNotATaskID(t *testing.T) {
+	markdownSource, err := markdown.Open(testproject.WithTasks(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := markdownSource.CreateTask("Add a cache", "", "a\nstate: done"); err == nil {
+		t.Fatal("CreateTask gave no error")
+	}
+}
