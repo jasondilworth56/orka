@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/loop"
 	"github.com/jasondilworth56/orka/internal/markdown"
 	"github.com/jasondilworth56/orka/internal/prompt"
@@ -51,7 +52,7 @@ func agentConfig(t *testing.T, project string, loaded settings.Settings, script 
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	return loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, script), Orka: "orka", BaseBranch: "main"}
+	return loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Programs: map[string]string{harness.ClaudeCode: testproject.FakeClaude(t, script)}, Orka: "orka", BaseBranch: "main"}
 }
 
 // runningLoop starts the loop with config on the Markdown Source of its project, and gives the Source and the Events.
@@ -322,7 +323,7 @@ func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunWithNoWorktreeFails(t *testi
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
 	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n"+
 		"questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n---\n")
-	earlier := worker.Agent{ProjectFolder: project, Folder: project, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}
+	earlier := worker.Agent{ProjectFolder: project, Folder: project, Harness: harness.ClaudeCode, Program: testproject.FakeClaude(t, "sleep 30"), Orka: "orka"}
 	if _, err := earlier.Start("fix/build-1", "x", make(chan worker.Exit, 1)); err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +351,7 @@ func TestCtrlCDeletesThePromptOfAnOpenAgentRun(t *testing.T) {
 	testproject.GitRepo(t, project)
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan event.Event)
-	go loop.Run(ctx, markdownSource, loop.Config{Settings: withAgent(true), ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka", BaseBranch: "main"}, events)
+	go loop.Run(ctx, markdownSource, loop.Config{Settings: withAgent(true), ProjectFolder: project, Prompts: prompts, Programs: map[string]string{harness.ClaudeCode: testproject.FakeClaude(t, "sleep 30")}, Orka: "orka", BaseBranch: "main"}, events)
 	waitFor(t, events, event.RunStarted, anyEvent)
 
 	cancel()
@@ -743,7 +744,7 @@ func TestARunIsToldHowToReadEarlierRunsOnlyWhenTheTaskHasThem(t *testing.T) {
 		t.Fatal(problems)
 	}
 	testproject.GitRepo(t, project)
-	markdownSource, events := runningLoop(t, loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "orka", BaseBranch: "main"})
+	markdownSource, events := runningLoop(t, loop.Config{Settings: loaded, ProjectFolder: project, Prompts: prompts, Programs: map[string]string{harness.ClaudeCode: testproject.FakeClaude(t, "sleep 30")}, Orka: "orka", BaseBranch: "main"})
 
 	design := waitFor(t, events, event.RunStarted, anyEvent)
 	designPrompt := readRunPrompt(t, project, design.Run.ID)

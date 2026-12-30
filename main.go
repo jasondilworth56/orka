@@ -19,6 +19,7 @@ import (
 
 	"github.com/jasondilworth56/orka/internal/event"
 	"github.com/jasondilworth56/orka/internal/gittrack"
+	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/lock"
 	"github.com/jasondilworth56/orka/internal/loop"
 	"github.com/jasondilworth56/orka/internal/modelchooser"
@@ -126,7 +127,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, userEvent := range userRouting.events {
 		events <- userEvent
 	}
-	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Drain: drain, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base,
+	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Drain: drain, Prompts: agents.prompts, Programs: agents.programs, Orka: agents.orka, BaseBranch: agents.base,
 		Chooser: userRouting.chooser, CacheFolder: userRouting.cacheFolder, Merger: mergeQueueSetup(loaded, taskSource)}
 	drained := loop.Run(ctx, taskSource, config, events)
 	<-shown
@@ -162,13 +163,13 @@ func show(events <-chan event.Event, press, startDrain func(), people tui.People
 
 // agentSetup is what the loop needs to start agent Runs.
 type agentSetup struct {
-	prompts prompt.Prompts
-	claude  string
-	orka    string
-	base    string
+	prompts  prompt.Prompts
+	programs map[string]string
+	orka     string
+	base     string
 }
 
-// checkAgents is the part of the start-up check for agent Steps: rex reaches its server, claude is installed,
+// checkAgents is the part of the start-up check for agent Steps: rex reaches its server, the program of each Harness is installed,
 // and every prompt override can be used. A project with no agent Step needs none of them.
 func checkAgents(projectFolder string, loaded settings.Settings, opened source.Source) (agentSetup, error) {
 	kinds := loaded.AgentKinds()
@@ -177,9 +178,14 @@ func checkAgents(projectFolder string, loaded settings.Settings, opened source.S
 	}
 	var setup agentSetup
 	problems := []error{worker.CheckRex()}
-	claude, err := exec.LookPath("claude")
-	if err != nil {
-		problems = append(problems, fmt.Errorf("cannot find claude, which an agent Step needs: %w", err))
+	programs := map[string]string{}
+	for _, harnessName := range loaded.AgentHarnesses() {
+		program := harness.Program(harnessName)
+		path, err := exec.LookPath(program)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("cannot find %s, which an agent Step needs: %w", program, err))
+		}
+		programs[harnessName] = path
 	}
 	orka, err := os.Executable()
 	if err != nil {
@@ -190,7 +196,7 @@ func checkAgents(projectFolder string, loaded settings.Settings, opened source.S
 		problems = append(problems, err)
 	}
 	prompts, promptProblems := prompt.Load(projectFolder, kinds)
-	setup.prompts, setup.claude, setup.orka, setup.base = prompts, claude, orka, base
+	setup.prompts, setup.programs, setup.orka, setup.base = prompts, programs, orka, base
 	return setup, errors.Join(append(problems, promptProblems...)...)
 }
 
