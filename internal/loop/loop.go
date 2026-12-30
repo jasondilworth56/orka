@@ -57,6 +57,8 @@ type looper struct {
 	// earlierCopyEnded is true once the Runs that an earlier copy left Running are ended.
 	earlierCopyEnded bool
 	earlierCopyError string
+	// waitingRunsContinued is true once this copy has given each Waiting agent Run of an earlier copy a new session.
+	waitingRunsContinued bool
 	// draining is true once the person starts a drain, so no pass starts a Run.
 	draining bool
 	// drained is true once a drain has no agent or program Run open, so Run can return.
@@ -67,7 +69,7 @@ type looper struct {
 }
 
 // Run ends the Runs of an earlier copy, then makes one pass at once and one pass each interval until ctx ends.
-// When ctx ends, it stops each process that it started and marks its Run Failed. It closes events when it returns.
+// When ctx ends, it stops each process that it started and marks its Run Failed, except a Waiting agent Run. It closes events when it returns.
 // It returns true when a drain ends because no agent or program Run is open, and false when ctx ends first.
 func Run(ctx context.Context, taskSource source.Source, config Config, events chan<- event.Event) bool {
 	defer close(events)
@@ -123,7 +125,8 @@ func send(ctx context.Context, events chan<- event.Event, changes []event.Event)
 	return ctx.Err() == nil
 }
 
-// stopAll stops every process that this copy started, all at the same time, and marks each Run Failed.
+// stopAll stops every process that this copy started, all at the same time, and marks each Run Failed. A Waiting agent
+// Run stays open, so the next start can give it a new session.
 // If Kill closes while they stop, every group gets SIGKILL at once.
 func (loop *looper) stopAll(now time.Time) []event.Event {
 	var stopping sync.WaitGroup
@@ -149,7 +152,7 @@ func (loop *looper) stopAll(now time.Time) []event.Event {
 
 	var changes []event.Event
 	for _, id := range slices.Sorted(maps.Keys(loop.processes)) {
-		changes = append(changes, loop.failOrRemember(id, "orka stopped while the Run was running", now)...)
+		changes = append(changes, loop.failUnlessWaiting(id, now)...)
 	}
 	loop.processes = map[string]worker.Handle{}
 	return append(changes, loop.saveHandles(now)...)

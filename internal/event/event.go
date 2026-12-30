@@ -19,8 +19,10 @@ const (
 	SourceNotRead   Kind = "source not read"
 
 	// RunFound is for each open Run that the first pass reads, so a screen can show Runs that an earlier copy started.
-	RunFound         Kind = "run found"
-	RunStarted       Kind = "run started"
+	RunFound   Kind = "run found"
+	RunStarted Kind = "run started"
+	// RunContinued is for a Waiting agent Run that orka gave a new session at start-up, because the earlier copy closed its tab.
+	RunContinued     Kind = "run continued"
 	RunEnded         Kind = "run ended"
 	RunRecordNotRead Kind = "run record not read"
 	SourceNotWritten Kind = "source not written"
