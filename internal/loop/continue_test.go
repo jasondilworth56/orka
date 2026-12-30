@@ -2,7 +2,9 @@ package loop_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -206,6 +208,36 @@ func TestAWaitingAgentRunWaitsForItsTaskFileToBeReadableAtStart(t *testing.T) {
 
 	if continued.Run.ID != "fix/build-1" {
 		t.Fatalf("continued = %+v", continued.Run)
+	}
+}
+
+// TestAWaitingAgentRunFailsAtStartWhenItsTaskIsNotInTheSource proves that orka starts no session for a Task that is gone.
+func TestAWaitingAgentRunFailsAtStartWhenItsTaskIsNotInTheSource(t *testing.T) {
+	project := stoppedWhileWaiting(t)
+	if err := os.Remove(filepath.Join(project, ".tasks", "fix.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+
+	if ended.Run.Failure != "the Task is not in the Source, so orka starts no new session" {
+		t.Fatalf("ended = %+v", ended.Run)
+	}
+}
+
+// TestAWaitingAgentRunFailsAtStartWhenRexCannotOpenTheTabOfItsNewSession proves that a failed start ends the Run and says why.
+func TestAWaitingAgentRunFailsAtStartWhenRexCannotOpenTheTabOfItsNewSession(t *testing.T) {
+	project := stoppedWhileWaiting(t)
+	if err := os.WriteFile(filepath.Join(os.Getenv("FAKE_REX_DIR"), "run-fails"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	ended := waitFor(t, events, event.RunEnded, anyEvent)
+
+	if !strings.HasPrefix(ended.Run.Failure, "orka could not start a new session: cannot open a Rex tab") {
+		t.Fatalf("ended = %+v", ended.Run)
 	}
 }
 
