@@ -282,3 +282,29 @@ func TestAnAgentAfterABackToRuleIsToldToActOnEachFinding(t *testing.T) {
 
 	testproject.AssertContains(t, built, "Act on each finding", "say why in your summary", "/bin/orka runs")
 }
+
+// TestAContinuedRunIsToldItsQuestionsAndToAskTheOpenOneAgainWithoutRecordingIt proves what a new session of a Waiting Run gets.
+func TestAContinuedRunIsToldItsQuestionsAndToAskTheOpenOneAgainWithoutRecordingIt(t *testing.T) {
+	questions := []prompt.PastQuestion{
+		{Text: "Which store?", Options: []string{"file", "table"}, Answer: "table"},
+		{Text: "Which name?", Options: []string{"a", "b"}},
+	}
+
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Person: true, Orka: "orka", Outcomes: doneOrFailed, Questions: questions})
+
+	testproject.AssertContains(t, built,
+		"## This Run continues",
+		"Your work so far is in this Worktree, committed and uncommitted.",
+		"1. Which store?\n   Options: file, table\n   Answer: table\n",
+		"2. Which name?\n   Options: a, b\n   No answer yet.\n",
+		"Do not run orka question ask for it. When the person answers, run orka question answer.")
+}
+
+// TestANewRunIsNotToldThatItContinues proves that only a new session of an earlier Run gets the continued text.
+func TestANewRunIsNotToldThatItContinues(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Person: true, Orka: "orka", Outcomes: doneOrFailed})
+
+	if strings.Contains(built, "This Run continues") {
+		t.Fatalf("a new Run got the continued text:\n%s", built)
+	}
+}
