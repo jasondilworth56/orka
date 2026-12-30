@@ -121,7 +121,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	events := make(chan event.Event)
 	shown := make(chan struct{})
 	go func() {
-		show(events, press, startDrain, tui.Actions{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
+		show(events, press, startDrain, tui.Actions{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded), Open: openAddress}, stdout, stderr, *plain)
 		close(shown)
 	}()
 	for _, userEvent := range userRouting.events {
