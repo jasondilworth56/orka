@@ -23,7 +23,7 @@ var SourceKinds = []string{"markdown", "github"}
 var WorkerKinds = []string{"program", "agent", "human", MergeQueue}
 
 // Harnesses are the Harnesses that an agent Worker can use.
-var Harnesses = []string{"claude-code"}
+var Harnesses = []string{"claude-code", "pi"}
 
 // Schema gives the JSON Schema of the Project Settings, so an editor can check .orka/settings.yaml.
 // The Worker names and Step names of project become the lists that a Step's worker and needs take.

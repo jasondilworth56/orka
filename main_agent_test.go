@@ -145,9 +145,9 @@ func TestAPromptOverrideThatCannotBeUsedIsRefusedAtStart(t *testing.T) {
 
 // TestAnUnknownHarnessIsRefusedAtStart proves acceptance criterion 1.
 func TestAnUnknownHarnessIsRefusedAtStart(t *testing.T) {
-	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: pi", 1)
+	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: opencode", 1)
 
-	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "pi": use claude-code`) {
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "opencode": use claude-code or pi`) {
 		t.Fatalf("stderr = %q", message)
 	}
 }
