@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/merge"
 	"github.com/jasondilworth56/orka/internal/modelchooser"
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/settings"
@@ -45,6 +46,8 @@ type Config struct {
 	Chooser *modelchooser.Chooser
 	// CacheFolder holds the cached lists of the models of each Harness.
 	CacheFolder string
+	// Merger is the merger that the Merge Queue copies for each Run. The loop gives the copy the Run and its Task Branch.
+	Merger merge.Merger
 }
 
 // looper holds what one call of Run keeps while it runs.
@@ -69,6 +72,10 @@ type looper struct {
 	// unwrittenFailures holds each failure that orka could not write, by Run ID, so a later pass tries it again
 	// and the Run does not stay open for ever.
 	unwrittenFailures map[string]string
+	// merging is the Run whose pull request the Merge Queue works on, or "" when it works on none.
+	merging      string
+	stopMerge    context.CancelFunc
+	mergeResults chan mergeResult
 	// personJoins holds whether a person joins each agent Run that this copy started, by Run ID. The alone-time limit
 	// reads it, not the Run Record, because the agent can write its own Run Record.
 	personJoins map[string]bool
@@ -88,6 +95,8 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 		processes:   map[string]worker.Handle{},
 		personJoins: map[string]bool{},
 		exits:       make(chan worker.Exit, MaxOpenRuns),
+		// The merge goroutine can then end after the loop stopped waiting for it.
+		mergeResults: make(chan mergeResult, 1),
 	}
 	defer loop.killOnPanic()
 
@@ -105,6 +114,8 @@ waiting:
 			pending = nil
 		case exit := <-loop.exits:
 			pending = loop.processEnded(exit, time.Now())
+		case result := <-loop.mergeResults:
+			pending = loop.mergeEnded(result, time.Now())
 		case <-drain:
 			drain = nil
 			loop.draining = true
@@ -113,6 +124,7 @@ waiting:
 			break waiting
 		}
 	}
+	loop.stopMergeQueue()
 	// The printer reads until the channel closes, so these sends cannot block for ever.
 	for _, change := range loop.stopAll(time.Now()) {
 		events <- change

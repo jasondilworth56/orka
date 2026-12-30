@@ -1,4 +1,4 @@
-// Package fakegithub is a GitHub REST API in memory, for orka's tests. It serves only the calls that the GitHub Source makes,
+// Package fakegithub is a GitHub REST API in memory, for orka's tests. It serves only the calls that orka makes,
 // with paging, ETags and 304s as GitHub gives them.
 package fakegithub
 
@@ -77,6 +77,10 @@ type Server struct {
 	SecondaryLimit bool
 	// TokenLife is how long an installation token of the app lasts: one hour, as on GitHub, unless the test sets otherwise.
 	TokenLife time.Duration
+	// GitFolder is a bare git repo that holds the branches of the pull requests.
+	GitFolder string
+	// MergeMethods are the merge methods that the repo allows: all three, unless the test sets otherwise.
+	MergeMethods []string
 
 	appKey *rsa.PublicKey
 	// tokens gives the time when each installation token expires.
@@ -84,6 +88,7 @@ type Server struct {
 
 	mutex        sync.Mutex
 	issues       map[int]*Issue
+	pulls        map[int]*PullRequest
 	comments     map[int64]*Comment
 	nextComment  int64
 	loseNextPost bool
@@ -95,8 +100,8 @@ var labelPath = regexp.MustCompile(`^/repos/` + regexp.QuoteMeta(Repo) + `/issue
 // New starts a server with no issues. The test closes it when it ends.
 func New() *Server {
 	server := &Server{
-		Login: "orka-bot", PageSize: 100, Permissions: map[string]string{}, TokenLife: time.Hour,
-		issues: map[int]*Issue{}, comments: map[int64]*Comment{}, nextComment: 1000, tokens: map[string]time.Time{},
+		Login: "orka-bot", PageSize: 100, Permissions: map[string]string{}, TokenLife: time.Hour, MergeMethods: []string{"merge", "squash", "rebase"},
+		issues: map[int]*Issue{}, pulls: map[int]*PullRequest{}, comments: map[int64]*Comment{}, nextComment: 1000, tokens: map[string]time.Time{},
 	}
 	server.Server = httptest.NewServer(http.HandlerFunc(server.serve))
 	return server
@@ -210,9 +215,14 @@ func (server *Server) serve(writer http.ResponseWriter, request *http.Request) {
 		http.Error(writer, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 		return
 	}
+	if server.servePulls(writer, request, path) {
+		return
+	}
 	switch {
 	case request.Method == "GET" && path == base:
-		server.writeJSON(writer, request, map[string]string{"full_name": Repo, "default_branch": "main"})
+		server.writeJSON(writer, request, map[string]any{"full_name": Repo, "default_branch": "main",
+			"allow_merge_commit": slices.Contains(server.MergeMethods, "merge"), "allow_squash_merge": slices.Contains(server.MergeMethods, "squash"),
+			"allow_rebase_merge": slices.Contains(server.MergeMethods, "rebase")})
 	case request.Method == "GET" && path == "/user" && login == AppLogin:
 		http.Error(writer, `{"message":"Resource not accessible by integration"}`, http.StatusForbidden)
 	case request.Method == "GET" && path == "/user":

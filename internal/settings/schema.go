@@ -20,7 +20,7 @@ const schemaPath = ".orka/schema.json"
 var SourceKinds = []string{"markdown", "github"}
 
 // WorkerKinds are the kinds of Worker that this orka knows.
-var WorkerKinds = []string{"program", "agent", "human"}
+var WorkerKinds = []string{"program", "agent", "human", MergeQueue}
 
 // Harnesses are the Harnesses that an agent Worker can use.
 var Harnesses = []string{"claude-code"}
@@ -31,7 +31,7 @@ func Schema(project Settings) []byte {
 	workerNames := slices.Sorted(maps.Keys(project.Workers))
 	stepNames := stepNamesOf(project.Steps)
 	worker := object("A Worker that does Steps.", []string{"kind"}, map[string]any{
-		"kind":    enum("program runs a command, agent runs an agent in a Harness, human is a person.", WorkerKinds),
+		"kind":    enum("program runs a command, agent runs an agent in a Harness, human is a person, merge-queue is the merge queue of orka, which merges GitHub pull requests one at a time.", WorkerKinds),
 		"command": text("The shell command that does the Run. Only for kind: program."),
 		"harness": enum("The Harness that runs the agent. Only for kind: agent.", Harnesses),
 		"person":  boolean("true if a person joins the agent. The Task Mode HITL or AFK wins over it. Only for kind: agent, which must give it."),

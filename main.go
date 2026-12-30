@@ -127,7 +127,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		events <- userEvent
 	}
 	config := loop.Config{Settings: loaded, ProjectFolder: projectFolder, Kill: kill, Drain: drain, Prompts: agents.prompts, Claude: agents.claude, Orka: agents.orka, BaseBranch: agents.base,
-		Chooser: userRouting.chooser, CacheFolder: userRouting.cacheFolder}
+		Chooser: userRouting.chooser, CacheFolder: userRouting.cacheFolder, Merger: mergeQueueSetup(loaded, taskSource)}
 	drained := loop.Run(ctx, taskSource, config, events)
 	<-shown
 	// The board has left the terminal's alternate screen, so this line stays on screen after orka exits.

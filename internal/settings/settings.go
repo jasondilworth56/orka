@@ -82,7 +82,10 @@ func (loaded Settings) RoutingOff() bool {
 	return loaded.Routing != nil && !*loaded.Routing
 }
 
-// Worker is one named Worker: a program that runs a shell command, an agent in a Harness, or a human.
+// MergeQueue is the Worker kind of the Merge Queue, which orka runs itself.
+const MergeQueue = "merge-queue"
+
+// Worker is one named Worker: a program that runs a shell command, an agent in a Harness, a human, or the Merge Queue.
 type Worker struct {
 	Kind string `yaml:"kind"`
 	// Command is for a program Worker only.
@@ -348,6 +351,17 @@ func (loaded Settings) HumanStep(stepName string) bool {
 	return stepWorker.Kind == "human"
 }
 
+// MergeQueueStep reports whether the Worker of the named Step is the Merge Queue, for which orka starts no process.
+func (loaded Settings) MergeQueueStep(stepName string) bool {
+	stepWorker, _ := loaded.StepWorker(stepName)
+	return stepWorker.Kind == MergeQueue
+}
+
+// HasMergeQueue reports whether a Step of the project has the Merge Queue as its Worker.
+func (loaded Settings) HasMergeQueue() bool {
+	return slices.ContainsFunc(loaded.Steps, func(step Step) bool { return loaded.MergeQueueStep(step.Name) })
+}
+
 // Source names the kind of Source that holds the project's Tasks.
 type Source struct {
 	Kind string `yaml:"kind"`
@@ -478,6 +492,17 @@ func check(loaded *Settings) []error {
 	}
 	problems = append(problems, checkWorkers(loaded.Workers)...)
 	problems = append(problems, checkSteps(loaded.Steps, loaded.Workers)...)
+	return append(problems, checkMergeQueue(loaded.Source, loaded.Workers)...)
+}
+
+// checkMergeQueue refuses a Merge Queue in a project whose Source is not GitHub, because it merges GitHub pull requests.
+func checkMergeQueue(source Source, workers map[string]Worker) []error {
+	var problems []error
+	for _, name := range slices.Sorted(maps.Keys(workers)) {
+		if workers[name].Kind == MergeQueue && source.Kind != "github" {
+			problems = append(problems, fmt.Errorf("workers.%s: the merge queue merges GitHub pull requests, so it needs source kind: github", name))
+		}
+	}
 	return problems
 }
 
@@ -551,6 +576,8 @@ func checkWorkers(workers map[string]Worker) []error {
 func checkStepKind(index int, step Step, worker Worker) []error {
 	kinds := strings.Join(prompt.Kinds, ", ")
 	switch {
+	case worker.Kind == MergeQueue && step.Kind != "":
+		return []error{fmt.Errorf("steps[%d].kind is not for a Step whose Worker is the merge queue", index)}
 	case worker.Kind != "agent" && step.Kind != "" && step.Kind != prompt.Triage && step.Kind != prompt.PullRequest && step.Kind != prompt.Rebase && step.Kind != prompt.Unblock:
 		return []error{fmt.Errorf("steps[%d].kind is only for a Step whose Worker is an agent", index)}
 	case worker.Kind != "agent":
@@ -592,10 +619,14 @@ func checkWorker(name string, worker Worker) []error {
 		if worker.Command != "" || worker.Harness != "" || worker.Person != nil {
 			problems = append(problems, fmt.Errorf("workers.%s: a human Worker takes no command, harness or person", name))
 		}
+	case MergeQueue:
+		if worker.Command != "" || worker.Harness != "" || worker.Person != nil {
+			problems = append(problems, fmt.Errorf("workers.%s: the merge queue takes no command, harness or person", name))
+		}
 	case "":
-		problems = append(problems, fmt.Errorf("workers.%s.kind is missing: use program, agent or human", name))
+		problems = append(problems, fmt.Errorf("workers.%s.kind is missing: use program, agent, human or merge-queue", name))
 	default:
-		problems = append(problems, fmt.Errorf("unknown workers.%s.kind %q: use program, agent or human", name, worker.Kind))
+		problems = append(problems, fmt.Errorf("unknown workers.%s.kind %q: use program, agent, human or merge-queue", name, worker.Kind))
 	}
 	return problems
 }

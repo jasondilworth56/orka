@@ -57,7 +57,7 @@ _Avoid_: state comment, metadata
 ### Workers
 
 **Worker**:
-Who does a Run. A Worker is one of three kinds: a **Human Worker**, a **Program Worker** or a **HITL Worker**. The Project Settings name one Worker for each Step. A Task Mode can change whether a person joins an agent Worker.
+Who does a Run. A Worker is one of four kinds: a **Human Worker**, a **Program Worker**, a **HITL Worker** or the **Merge Queue**. The Project Settings name one Worker for each Step. A Task Mode can change whether a person joins an agent Worker.
 _Avoid_: agent, assignee, executor
 
 **Human Worker**:
@@ -71,6 +71,10 @@ _Avoid_: bot, agent
 **HITL Worker**:
 A program and a person that do one Run together. orka opens a tab or block where the program works and the person gives input alongside it. An agent Worker is a HITL Worker when its Project Settings say that a person joins, or when the Task Mode is HITL. The Task Mode AFK makes it a Program Worker.
 _Avoid_: pair, assisted worker
+
+**Merge Queue**:
+The Worker inside orka that merges the pull requests of Tasks, one at a time. A Run of a Step whose Worker is the Merge Queue is a place in the queue. orka starts no process for it, and the Run stays Running until its pull request merges or fails.
+_Avoid_: merge bot, merger, auto-merge
 
 **Harness**:
 The program that runs an agent, such as Claude Code, Pi or OpenCode. A Harness limits which models a Run can use.

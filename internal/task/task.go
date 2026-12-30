@@ -118,7 +118,12 @@ func CompareIDs(first, second string) int {
 
 // CompareStartOrder orders Ready Tasks by the place that they get when a place becomes free: Priority first, then number.
 func CompareStartOrder(first, second Task) int {
-	return cmp.Or(cmp.Compare(priorityRank(first.Priority), priorityRank(second.Priority)), CompareIDs(first.ID, second.ID))
+	return cmp.Or(ComparePriority(first.Priority, second.Priority), CompareIDs(first.ID, second.ID))
+}
+
+// ComparePriority orders Priorities from the one that starts first: high, medium, none, then low.
+func ComparePriority(first, second Priority) int {
+	return cmp.Compare(priorityRank(first), priorityRank(second))
 }
 
 // priorityRank gives the place of a Priority in the start order, where a lower rank starts first.

@@ -102,10 +102,12 @@ func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 		loop.finishDrainIfIdle(runsByTask)
 		return changes
 	}
+	changes = append(changes, loop.runMergeQueue(current, runsByTask, blocked, now)...)
 	return append(changes, loop.startRuns(ctx, current, runsByTask, blocked, now)...)
 }
 
-// finishDrainIfIdle marks the drain finished once no agent or program Run is open. A human Run does not count.
+// finishDrainIfIdle marks the drain finished once no agent or program Run is open. A human Run does not count. A Run of
+// the Merge Queue does not count either: the next copy of orka takes it again.
 func (loop *looper) finishDrainIfIdle(runsByTask map[string][]run.Run) {
 	if loop.openRuns(runsByTask, true)+loop.openRuns(runsByTask, false) == 0 {
 		loop.drained = true
