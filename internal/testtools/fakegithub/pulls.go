@@ -29,6 +29,10 @@ type PullRequest struct {
 	FailedCheck string
 	// RefuseMerges is how many more merges the server refuses because the base branch moved.
 	RefuseMerges int
+	// LateChecks makes an update of the branch give no checks on the next read, as before CI starts on the new commit.
+	LateChecks bool
+	// ChecksMissing is how many more reads of the checks give no checks.
+	ChecksMissing int
 }
 
 // AddPullRequest puts an open pull request on the server.
@@ -124,6 +128,9 @@ func (server *Server) updateBranch(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	pull.ChecksPending = 1
+	if pull.LateChecks {
+		pull.ChecksPending, pull.ChecksMissing = 0, 1
+	}
 	writer.WriteHeader(http.StatusAccepted)
 	server.writeJSON(writer, request, map[string]string{"message": "Updating pull request branch."})
 }
@@ -191,6 +198,8 @@ func (server *Server) checkRuns(writer http.ResponseWriter, request *http.Reques
 			continue
 		}
 		switch {
+		case pull.ChecksMissing > 0:
+			pull.ChecksMissing--
 		case pull.ChecksPending > 0:
 			pull.ChecksPending--
 			checks = append(checks, map[string]any{"name": "test", "status": "in_progress", "conclusion": nil})

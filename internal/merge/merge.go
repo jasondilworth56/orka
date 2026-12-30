@@ -36,6 +36,10 @@ type progress struct {
 	method   string
 	refusals int
 	resolved bool
+	// updatedFrom is the head commit that orka asked GitHub to update, until a look shows the new head.
+	updatedFrom string
+	// updatedTo is the head commit that orka's last update of the branch made.
+	updatedTo string
 }
 
 // Merge updates, waits for and merges the pull request until it is merged, and gives its link.
@@ -100,12 +104,21 @@ func (merger Merger) try(ctx context.Context, state *progress) (string, error) {
 	}
 	if behind > 0 {
 		merger.say(fmt.Sprintf("the branch is %d commits behind %s: GitHub updates it", behind, pull.Base.Ref))
+		state.updatedFrom = pull.Head.SHA
 		return "", merger.refusable(state, merger.Pulls.UpdateBranch(pull.Number, pull.Head.SHA))
+	}
+	if state.updatedFrom != "" && pull.Head.SHA != state.updatedFrom {
+		state.updatedFrom, state.updatedTo = "", pull.Head.SHA
 	}
 
 	checks, err := merger.Pulls.CheckRuns(pull.Head.SHA)
 	if err != nil {
 		return "", err
+	}
+	// GitHub shows no checks on a new commit until CI starts. A head that orka did not make can have no CI at all.
+	if len(checks) == 0 && pull.Head.SHA == state.updatedTo {
+		merger.say("the updated branch has no checks yet: orka waits for CI to start")
+		return "", nil
 	}
 	if failed := failedChecks(checks); len(failed) > 0 {
 		return "", fmt.Errorf("a check of the pull request %s failed: %s", pull.HTMLURL, strings.Join(failed, ", "))

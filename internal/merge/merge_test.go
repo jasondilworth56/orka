@@ -235,3 +235,29 @@ func TestARepoThatAllowsOnlySquashMergesGetsASquashMerge(t *testing.T) {
 		t.Fatalf("Merge error = %v; pull = %+v", err, pull)
 	}
 }
+
+// TestAfterAnUpdateOrkaWaitsForTheChecksOfTheNewCommitToStart proves that a new commit with no checks yet does not
+// merge at once, because CI has not started on it.
+func TestAfterAnUpdateOrkaWaitsForTheChecksOfTheNewCommitToStart(t *testing.T) {
+	current := newScene(t, "b.txt", "")
+	current.server.AddPullRequest(fakegithub.PullRequest{Number: pullNumber, Head: taskBranch, Base: "main", LateChecks: true})
+
+	_, err := current.merger.Merge(context.Background())
+
+	checkReads := current.requestCount("GET /repos/owner/project/commits/")
+	if err != nil || !current.server.GetPullRequest(pullNumber).Merged || checkReads != 2 {
+		t.Fatalf("Merge error %v; check reads = %d; requests = %q", err, checkReads, current.server.Requests())
+	}
+}
+
+// TestAPullRequestWithNoChecksThatOrkaDidNotUpdateMerges proves that a repo with no CI still merges.
+func TestAPullRequestWithNoChecksThatOrkaDidNotUpdateMerges(t *testing.T) {
+	current := newScene(t, "", "")
+	current.server.AddPullRequest(fakegithub.PullRequest{Number: pullNumber, Head: taskBranch, Base: "main", ChecksMissing: 1 << 30})
+
+	_, err := current.merger.Merge(context.Background())
+
+	if err != nil || !current.server.GetPullRequest(pullNumber).Merged {
+		t.Fatalf("Merge error %v", err)
+	}
+}
