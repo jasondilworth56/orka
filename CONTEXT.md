@@ -26,6 +26,10 @@ _Avoid_: tag
 How soon a Ready Task should start, compared with other Ready Tasks. It comes from the Source, such as a `priority:` label on GitHub.
 _Avoid_: rank, importance
 
+**Task Mode**:
+Whether a person joins the agent Runs of a Task: **HITL** adds a person, and **AFK** lets the agent work alone. It comes from the Source, such as a `HITL` label on GitHub. With no Task Mode, the Worker decides.
+_Avoid_: autonomy, attended
+
 **Step**:
 A kind of work that the Project Settings name once, such as "design", "build" or "review". Steps can form loops and branches, so a Step does not have a fixed position in a sequence.
 _Avoid_: stage, phase, job
@@ -53,7 +57,7 @@ _Avoid_: state comment, metadata
 ### Workers
 
 **Worker**:
-Who does a Run. A Worker is one of four kinds: a **Human Worker**, a **Program Worker**, a **HITL Worker** or the **Merge Queue**. The Project Settings name one Worker for each Step.
+Who does a Run. A Worker is one of four kinds: a **Human Worker**, a **Program Worker**, a **HITL Worker** or the **Merge Queue**. The Project Settings name one Worker for each Step. A Task Mode can change whether a person joins an agent Worker.
 _Avoid_: agent, assignee, executor
 
 **Human Worker**:
@@ -65,7 +69,7 @@ A program that does a Run with no help, such as an agent in a Harness.
 _Avoid_: bot, agent
 
 **HITL Worker**:
-A program and a person that do one Run together. orka opens a tab or block where the program works and the person gives input alongside it.
+A program and a person that do one Run together. orka opens a tab or block where the program works and the person gives input alongside it. An agent Worker is a HITL Worker when its Project Settings say that a person joins, or when the Task Mode is HITL. The Task Mode AFK makes it a Program Worker.
 _Avoid_: pair, assisted worker
 
 **Merge Queue**:

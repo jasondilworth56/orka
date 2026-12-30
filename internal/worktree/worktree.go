@@ -80,6 +80,15 @@ func RemoveEmptyFolders(projectFolder string) error {
 	return err
 }
 
+// Path gives the full path of the folder of the Worktree of a Run.
+func Path(projectFolder, runID string) (string, error) {
+	relative, err := RelativePath(runID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(projectFolder, relative), nil
+}
+
 // Exists reports whether the folder of the Worktree of a Run is there.
 func Exists(projectFolder, runID string) bool {
 	relative, err := RelativePath(runID)

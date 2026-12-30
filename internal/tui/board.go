@@ -232,7 +232,7 @@ func (board Board) apply(received event.Event) Board {
 		delete(board.tasks, received.Task.ID)
 	case event.DrainStarted:
 		board.draining = true
-	case event.RunFound, event.RunStarted, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
+	case event.RunFound, event.RunStarted, event.RunContinued, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
 		if received.Run.State.Ended() {
 			delete(board.openRuns, received.Run.ID)
 		} else {

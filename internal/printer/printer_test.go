@@ -43,27 +43,27 @@ func TestATaskWithNoTitleShowsNoTrailingSpace(t *testing.T) {
 
 // TestAFileEventShowsItsMessage proves the line for a Task file that orka cannot read.
 func TestAFileEventShowsItsMessage(t *testing.T) {
-	notRead := event.Event{Time: noon, Kind: event.TaskFileNotRead, Ref: ".tasks/a.md", Message: "no frontmatter"}
+	notRead := event.Event{Time: noon, Kind: event.TaskNotRead, Ref: ".tasks/a.md", Message: "no frontmatter"}
 
-	if line := printer.Line(notRead); line != "12:00:00 Task file not read: .tasks/a.md: no frontmatter" {
+	if line := printer.Line(notRead); line != "12:00:00 Task not read: .tasks/a.md: no frontmatter" {
 		t.Fatalf("Line = %q", line)
 	}
 }
 
 // TestAMessageWithManyProblemsStaysOnOneLine proves that joined errors do not break the one-line rule.
 func TestAMessageWithManyProblemsStaysOnOneLine(t *testing.T) {
-	notRead := event.Event{Time: noon, Kind: event.TaskFileNotRead, Ref: ".tasks/a.md", Message: "line 1: unknown key \"a\"\nline 2: unknown key \"b\""}
+	notRead := event.Event{Time: noon, Kind: event.TaskNotRead, Ref: ".tasks/a.md", Message: "line 1: unknown key \"a\"\nline 2: unknown key \"b\""}
 
-	if line := printer.Line(notRead); line != `12:00:00 Task file not read: .tasks/a.md: line 1: unknown key "a" | line 2: unknown key "b"` {
+	if line := printer.Line(notRead); line != `12:00:00 Task not read: .tasks/a.md: line 1: unknown key "a" | line 2: unknown key "b"` {
 		t.Fatalf("Line = %q", line)
 	}
 }
 
 // TestANewlineInAFileNameCannotFakeAnEvent proves that the Ref is escaped whole, not split into parts.
 func TestANewlineInAFileNameCannotFakeAnEvent(t *testing.T) {
-	notRead := event.Event{Time: noon, Kind: event.TaskFileNotRead, Ref: ".tasks/x\n12:00:00 Task found: deploy (Done)", Message: "not a Task file"}
+	notRead := event.Event{Time: noon, Kind: event.TaskNotRead, Ref: ".tasks/x\n12:00:00 Task found: deploy (Done)", Message: "not a Task file"}
 
-	if line := printer.Line(notRead); line != `12:00:00 Task file not read: .tasks/x\x0a12:00:00 Task found: deploy (Done): not a Task file` {
+	if line := printer.Line(notRead); line != `12:00:00 Task not read: .tasks/x\x0a12:00:00 Task found: deploy (Done): not a Task file` {
 		t.Fatalf("Line = %q", line)
 	}
 }

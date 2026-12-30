@@ -178,17 +178,49 @@ func TestAnEmptyOrkaRunDoesNotTurnTheCheckOff(t *testing.T) {
 	}
 }
 
-// TestAskReadsWhetherAPersonJoinsFromTheSettingsNotTheRunRecord proves that an agent cannot edit its Run Record to ask a Question.
-func TestAskReadsWhetherAPersonJoinsFromTheSettingsNotTheRunRecord(t *testing.T) {
-	settingsText := strings.Replace(agentSettings("false"), "steps:", "  pair:\n    kind: agent\n    harness: claude-code\n    person: true\nsteps:", 1)
-	folder := project(t, settingsText, map[string]string{"fix.md": "---\n---\n"})
-	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", strings.Replace(runningRecord, "worker: script", "worker: pair", 1))
+// TestAskReadsWhetherAPersonJoinsFromTheRunRecord pins the risk that ADR 0047 accepts: an agent that edits its Run Record can ask.
+func TestAskReadsWhetherAPersonJoinsFromTheRunRecord(t *testing.T) {
+	folder := project(t, agentSettings("false"), map[string]string{"fix.md": "---\n---\n"})
+	record := strings.NewReplacer("version: 1", "version: 2", "worker: script", "worker: claude\nperson: true").Replace(runningRecord)
+	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", record)
 
 	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=fix/build-1"}, "question", "ask", "--text", "Which?")
 
-	if code != 1 || !strings.Contains(stderr, "works alone, so nobody can answer a Question") {
+	if code != 0 {
 		t.Fatalf("question = %q, %d", stderr, code)
 	}
+}
+
+// TestAnAFKTaskRunsAloneOnAWorkerWithAPerson proves that the Task Mode AFK wins over person: true, and that the refusal names the Run.
+func TestAnAFKTaskRunsAloneOnAWorkerWithAPerson(t *testing.T) {
+	withFakeAgent(t, `orka question ask --text "Which?" > "$ORKA_PROJECT/ask.out" 2>&1; sleep 30`)
+	folder := project(t, agentSettings("true"), map[string]string{"fix.md": "---\nmode: afk\n---\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+	orka.waitForLine(t, "Run started: fix/build-1")
+
+	output := waitForFile(t, filepath.Join(folder, "ask.out"))
+
+	if !strings.Contains(output, "the Run fix/build-1 works alone, so nobody can answer a Question") {
+		t.Fatalf("ask output = %q", output)
+	}
+}
+
+// TestAHITLTaskRunsWithAPersonAndTheRunRecordSaysSo proves that the Task Mode HITL wins over person: false, and that
+// the Run Record names the Worker and records the person.
+func TestAHITLTaskRunsWithAPersonAndTheRunRecordSaysSo(t *testing.T) {
+	withFakeAgent(t, `orka question ask --text "Which?" &&
+orka question answer --text this &&
+orka report --outcome done --summary "Agent done."
+sleep 30`)
+	folder := project(t, agentSettings("false"), map[string]string{"fix.md": "---\nmode: hitl\n---\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Question asked: fix/build-1: Which?")
+	orka.waitForLine(t, "Run ended: fix/build-1 (Done: done) Agent done.")
+
+	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/build-1.md"), "worker: claude\n", "person: true\n")
 }
 
 // TestTheAgentsPromptNamesItsRunBranchTheTaskBranchAndTheBaseBranch proves that every agent Run is told where its work goes.

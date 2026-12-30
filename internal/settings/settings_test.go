@@ -11,6 +11,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
 
@@ -938,6 +939,42 @@ func TestAMergeQueueWithACommandIsRefused(t *testing.T) {
 	message := loadError(t, projectWithSettings(t, strings.Replace(withMergeQueue, "    kind: merge-queue\n", "    kind: merge-queue\n    command: x\n", 1)))
 
 	testproject.AssertContains(t, message, "workers.queue: the merge queue takes no command, harness or person")
+}
+
+// workersWithPerson gives Settings with an agent Worker "agent" whose person value is person, and a program Worker "script".
+func workersWithPerson(person bool) settings.Settings {
+	return settings.Settings{Workers: map[string]settings.Worker{
+		"agent":  {Kind: "agent", Harness: "claude-code", Person: &person},
+		"script": {Kind: "program", Command: "./do.sh"},
+	}}
+}
+
+// TestTheHITLTaskModeAddsAPersonToAnAgentThatWorksAlone proves that HITL wins over person: false.
+func TestTheHITLTaskModeAddsAPersonToAnAgentThatWorksAlone(t *testing.T) {
+	if !workersWithPerson(false).PersonJoins("agent", task.HITL) {
+		t.Fatal("no person joins a HITL Task")
+	}
+}
+
+// TestTheAFKTaskModeLetsAnAgentWithAPersonWorkAlone proves that AFK wins over person: true.
+func TestTheAFKTaskModeLetsAnAgentWithAPersonWorkAlone(t *testing.T) {
+	if workersWithPerson(true).PersonJoins("agent", task.AFK) {
+		t.Fatal("a person joins an AFK Task")
+	}
+}
+
+// TestATaskWithNoTaskModeUsesThePersonValueOfTheWorker proves that a Task with no Task Mode changes nothing.
+func TestATaskWithNoTaskModeUsesThePersonValueOfTheWorker(t *testing.T) {
+	if !workersWithPerson(true).PersonJoins("agent", task.NoMode) || workersWithPerson(false).PersonJoins("agent", task.NoMode) {
+		t.Fatal("PersonJoins does not follow the person value of the Worker")
+	}
+}
+
+// TestTheHITLTaskModeAddsNoPersonToAProgramWorker proves that the Task Mode changes only agent Workers.
+func TestTheHITLTaskModeAddsNoPersonToAProgramWorker(t *testing.T) {
+	if workersWithPerson(true).PersonJoins("script", task.HITL) {
+		t.Fatal("a person joins a program Worker")
+	}
 }
 
 // TestAStepWithALabelConditionLoads proves that a Step can name the Task Label that it needs.

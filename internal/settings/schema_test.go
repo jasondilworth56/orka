@@ -59,7 +59,8 @@ func child(t *testing.T, schema map[string]any, path, key string) map[string]any
 func yamlKeys(structType reflect.Type) map[string]reflect.Type {
 	keys := map[string]reflect.Type{}
 	for field := range structType.Fields() {
-		if key := field.Tag.Get("yaml"); key != "-" {
+		// The tag may carry options after the key, such as omitempty.
+		if key, _, _ := strings.Cut(field.Tag.Get("yaml"), ","); key != "-" {
 			keys[key] = field.Type
 		}
 	}

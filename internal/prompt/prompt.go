@@ -51,6 +51,16 @@ type Input struct {
 	EarlierRuns bool
 	// SentBack says that a Run sent the Task back to this Step, so the prompt tells the agent to act on its findings.
 	SentBack bool
+	// Questions are the Questions of a Run that orka continues in a new session, in order. It is empty for a new Run.
+	Questions []PastQuestion
+}
+
+// PastQuestion is a Question that the Run asked before orka stopped, with its answer, which is empty while it is open.
+// It is a plain copy, because prompt cannot import run.
+type PastQuestion struct {
+	Text    string
+	Options []string
+	Answer  string
 }
 
 // Load reads the prompt of each kind: the file .orka/prompts/<kind>.md if the project has one, or else the default.
@@ -126,6 +136,9 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	} else {
 		built.WriteString(aloneText)
 	}
+	if len(input.Questions) > 0 {
+		built.WriteString(continuedText(input.Orka, input.Questions))
+	}
 	return built.String(), nil
 }
 
@@ -194,6 +207,30 @@ func questionText(orka string) string {
 		"\n\n2. Ask the person here, and wait for the answer.\n" +
 		"3. When the person answers, run:\n\n       " + orka + ` question answer --text "<the answer>"` +
 		"\n\nDo not only write a question in your reply or in a file. Do not report until the person has answered each Question.\n"
+}
+
+// continuedText tells an agent in a new session of an earlier Run where its work is, and which Questions the Run asked.
+// The open Question is already in the Run Record, so a second orka question ask would record it twice.
+func continuedText(orka string, questions []PastQuestion) string {
+	var text strings.Builder
+	text.WriteString("\n## This Run continues\n\norka stopped during this Run and started this new session. " +
+		"Your work so far is in this Worktree, committed and uncommitted.\n\nQuestions so far:\n")
+	for index, question := range questions {
+		fmt.Fprintf(&text, "\n%d. %s\n", index+1, clean(question.Text))
+		if len(question.Options) > 0 {
+			text.WriteString("   Options: " + clean(strings.Join(question.Options, ", ")) + "\n")
+		}
+		if question.Answer != "" {
+			text.WriteString("   Answer: " + clean(question.Answer) + "\n")
+		} else {
+			text.WriteString("   No answer yet.\n")
+		}
+	}
+	if questions[len(questions)-1].Answer == "" {
+		text.WriteString("\nThe last Question has no answer. Ask the person again in this session. Do not run " + orka +
+			" question ask for it. When the person answers, run " + orka + " question answer.\n")
+	}
+	return text.String()
 }
 
 const aloneText = "\n## Questions\n\nYou work alone. Nobody reads this session. Do not ask questions. " +
