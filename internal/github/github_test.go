@@ -349,6 +349,45 @@ func TestCreateTaskOpensAReadyIssue(t *testing.T) {
 	}
 }
 
+// TestCreateTaskWithAParentMakesTheIssueASubIssue proves that a split Task becomes the parent of the new Task.
+func TestCreateTaskWithAParentMakesTheIssueASubIssue(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
+
+	created, err := opened.CreateTask("Add a cache", "Use sqlite.", "1")
+
+	if err != nil || server.GetIssue(2).Parent != 1 || server.GetIssue(1).SubIssues != 1 {
+		t.Fatalf("created = %+v, %v, parent = %d", created, err, server.GetIssue(2).Parent)
+	}
+}
+
+// TestAParentIssueIsNotATaskAfterItSplits proves that the Task that an agent splits leaves the Tasks, and its child stays.
+func TestAParentIssueIsNotATaskAfterItSplits(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
+
+	if _, err := opened.CreateTask("Add a cache", "", "1"); err != nil {
+		t.Fatal(err)
+	}
+
+	tasks := listTasks(t, opened)
+	if _, listed := tasks["1"]; listed || tasks["2"].State != task.Ready {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+}
+
+// TestCreateTaskNamesTheNewIssueWhenTheParentCallFails proves that the agent can tell which issue to link by hand.
+func TestCreateTaskNamesTheNewIssueWhenTheParentCallFails(t *testing.T) {
+	server, opened := openFake(t)
+
+	_, err := opened.CreateTask("Add a cache", "", "99")
+
+	want := "orka created Task 1, but cannot make it a child of Task 99"
+	if err == nil || !strings.Contains(err.Error(), want) || server.GetIssue(1).State != "open" {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 // TestSetWaitingAddsAndRemovesTheWaitingLabel proves the Waiting Label of ADR 0002.
 func TestSetWaitingAddsAndRemovesTheWaitingLabel(t *testing.T) {
 	server, opened := openFake(t)
