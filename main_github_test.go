@@ -89,6 +89,41 @@ func TestTaskCreateWritesATaskFileOnAMarkdownSource(t *testing.T) {
 	}
 }
 
+// TestTaskCreateInARunMakesASubIssueOfTheRunsTask proves that a Task that an agent makes is a child of the Task of its Run.
+func TestTaskCreateInARunMakesASubIssueOfTheRunsTask(t *testing.T) {
+	server := withFakeGitHub(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Big", Labels: []string{"orka:in progress"}})
+	folder := project(t, githubSettings("true"), nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=7/design-1"}, "task", "create", "--title", "Add a cache")
+
+	if code != 0 || server.GetIssue(8).Parent != 7 {
+		t.Fatalf("task create = %q, %d, parent = %d", stderr, code, server.GetIssue(8).Parent)
+	}
+}
+
+// TestTaskCreateInARunWritesTheParentOnAMarkdownSource proves that a Markdown Source keeps the same link.
+func TestTaskCreateInARunWritesTheParentOnAMarkdownSource(t *testing.T) {
+	folder := project(t, validSettings, nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=big/design-1"}, "task", "create", "--title", "Add a cache")
+
+	if content := readFile(t, folder, ".tasks/add-a-cache.md"); code != 0 || content != "---\ntitle: Add a cache\nparent: big\n---\n" {
+		t.Fatalf("task create = %q, %d, file = %q", stderr, code, content)
+	}
+}
+
+// TestTaskCreateRefusesAnOrkaRunThatIsNotARunID proves that an agent cannot name any Task as the parent.
+func TestTaskCreateRefusesAnOrkaRunThatIsNotARunID(t *testing.T) {
+	folder := project(t, validSettings, nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=../big"}, "task", "create", "--title", "Add a cache")
+
+	if _, err := os.Stat(filepath.Join(folder, ".tasks", "add-a-cache.md")); code != 1 || !strings.Contains(stderr, "is not a Run ID") || err == nil {
+		t.Fatalf("task create = %q, %d, stat = %v", stderr, code, err)
+	}
+}
+
 // TestAGitHubRepoThatOrkaCannotReachIsRefused proves the start-up check of a GitHub Source.
 func TestAGitHubRepoThatOrkaCannotReachIsRefused(t *testing.T) {
 	withFakeGitHub(t)
