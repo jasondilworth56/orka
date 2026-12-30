@@ -224,6 +224,14 @@ func TestInstalledHarnessesGivesOnlyTheHarnessesWhoseProgramIsOnThePath(t *testi
 	}
 }
 
+// TestTheNoHarnessMessageNamesTheProgramOfEachKnownHarness proves that the message follows harness.Known.
+func TestTheNoHarnessMessageNamesTheProgramOfEachKnownHarness(t *testing.T) {
+	known := []harness.Harness{{Name: "first", Program: "first-program"}, {Name: "second", Program: "second-program"}}
+	if message := noHarnessMessage(known); !strings.Contains(message, "install first-program or second-program and") {
+		t.Errorf("message = %q", message)
+	}
+}
+
 // TestWorkerOptionsOfferNoAgentWithoutAHarness proves that a person cannot choose an agent that orka cannot start.
 func TestWorkerOptionsOfferNoAgentWithoutAHarness(t *testing.T) {
 	for withAgents, want := range map[bool]string{

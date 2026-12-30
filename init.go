@@ -140,6 +140,16 @@ func installedHarnesses(known []harness.Harness) []string {
 	return installed
 }
 
+// noHarnessMessage tells the person which programs to install so that an agent can do a Step.
+func noHarnessMessage(known []harness.Harness) string {
+	programs := make([]string, 0, len(known))
+	for _, candidate := range known {
+		programs = append(programs, candidate.Program)
+	}
+	return "orka: no Harness is on the PATH, so an agent cannot do a Step. To use agents, install " +
+		strings.Join(programs, " or ") + " and run orka init again."
+}
+
 // askQuestions runs the form. What orka found is the first choice of each question.
 func askQuestions(found findings, stdin io.Reader, stdout io.Writer) (answers, error) {
 	chosen := answers{Source: found.Source, BaseBranch: found.BaseBranch}
@@ -158,7 +168,7 @@ func askQuestions(found findings, stdin io.Reader, stdout io.Writer) (answers, e
 		return answers{}, err
 	}
 	if len(found.Harnesses) == 0 {
-		_, _ = fmt.Fprintln(stdout, "orka: no Harness is on the PATH, so an agent cannot do a Step. To use agents, install Claude Code and run orka init again.")
+		_, _ = fmt.Fprintln(stdout, noHarnessMessage(harness.Known))
 	} else {
 		chosen.Harness = found.Harnesses[0]
 	}
