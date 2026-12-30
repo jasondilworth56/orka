@@ -42,6 +42,17 @@ func waitForNoBranch(t *testing.T, project, pattern string) {
 	t.Fatalf("git still has %s after ten seconds", pattern)
 }
 
+// waitForNoPath waits up to ten seconds until nothing is at the path.
+func waitForNoPath(t *testing.T, path, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		}
+	}
+	t.Fatalf("%s is still there after ten seconds", what)
+}
+
 // TestTheBranchesOfADoneTaskWhoseCommitsAreInTheBaseBranchAreDeleted proves the first acceptance criterion of the cleanup.
 func TestTheBranchesOfADoneTaskWhoseCommitsAreInTheBaseBranchAreDeleted(t *testing.T) {
 	testproject.FakeRex(t)
@@ -53,12 +64,10 @@ func TestTheBranchesOfADoneTaskWhoseCommitsAreInTheBaseBranchAreDeleted(t *testi
 	runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
 
 	waitForNoBranch(t, project, "orka/*")
+	waitForNoPath(t, emptyFolder, "the empty Worktree folder of the Task")
 
 	if gitOutput(project, "branch", "--list", "orka-runs/*") != "" {
 		t.Fatal("the Run Branch is still there")
-	}
-	if _, err := os.Stat(emptyFolder); !os.IsNotExist(err) {
-		t.Fatal("the empty Worktree folder of the Task is still there")
 	}
 }
 

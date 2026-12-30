@@ -21,10 +21,21 @@ func agentSettings(person string) string {
 // withFakeAgent puts a fake rex, a fake claude that runs script, and this orka first on PATH for the test.
 func withFakeAgent(t *testing.T, script string) string {
 	t.Helper()
+	return withFakeHarness(t, "claude", script)
+}
+
+// withFakeHarness puts a fake rex, a fake program of a Harness that runs script, and this orka first on PATH for the test.
+func withFakeHarness(t *testing.T, program, script string) string {
+	t.Helper()
 	state := testproject.FakeRex(t)
-	claude := testproject.FakeClaude(t, script)
-	t.Setenv("PATH", filepath.Dir(claude)+string(os.PathListSeparator)+filepath.Dir(orkaBinary)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fake := testproject.FakeHarness(t, program, script)
+	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+filepath.Dir(orkaBinary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return state
+}
+
+// piSettings gives agentSettings with a Pi agent in place of Claude Code.
+func piSettings(person string) string {
+	return strings.Replace(agentSettings(person), "harness: claude-code", "harness: pi", 1)
 }
 
 // TestARealAgentStepTakesATaskToDoneWithAQuestionOnTheWay proves the goal of slice 3, with fakes for Rex and Claude Code.
@@ -45,6 +56,22 @@ sleep 30`)
 
 	record := readFile(t, folder, ".tasks/.runs/fix/build-1.md")
 	testproject.AssertContains(t, record, "text: Which database?", "answer: sqlite", "state: done")
+}
+
+// TestAPiAgentStepTakesATaskToDoneWithAQuestionOnTheWay proves that a Pi agent can run orka question and orka report.
+func TestAPiAgentStepTakesATaskToDoneWithAQuestionOnTheWay(t *testing.T) {
+	withFakeHarness(t, "pi", `orka question ask --text "Which database?" --option postgres --option sqlite &&
+orka question answer --text sqlite &&
+orka report --outcome done --summary "Pi done."
+sleep 30`)
+	folder := project(t, piSettings("true"), map[string]string{"fix.md": "---\ntitle: Fix it\n---\nUse a cache.\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run started: fix/build-1 (build by claude)")
+	orka.waitForLine(t, "Question answered: fix/build-1: sqlite")
+	orka.waitForLine(t, "Run ended: fix/build-1 (Done: done) Pi done.")
+	orka.waitForLine(t, "Task changed: fix (Done) Fix it")
 }
 
 // TestAnAgentWithNoPersonCannotAskAQuestion proves decision 6a in orka question.
@@ -145,9 +172,9 @@ func TestAPromptOverrideThatCannotBeUsedIsRefusedAtStart(t *testing.T) {
 
 // TestAnUnknownHarnessIsRefusedAtStart proves acceptance criterion 1.
 func TestAnUnknownHarnessIsRefusedAtStart(t *testing.T) {
-	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: pi", 1)
+	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: opencode", 1)
 
-	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "pi": use claude-code`) {
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "opencode": use claude-code or pi`) {
 		t.Fatalf("stderr = %q", message)
 	}
 }
@@ -164,6 +191,39 @@ func TestAnAgentStepIsRefusedWhenClaudeIsNotInstalled(t *testing.T) {
 	if message := refusal(t, project(t, agentSettings("true"), nil)); !strings.Contains(message, "cannot find claude, which an agent Step needs") {
 		t.Fatalf("stderr = %q", message)
 	}
+}
+
+// TestAPiAgentStepIsRefusedWhenPiIsNotInstalled proves that the start-up check looks for the program of the Pi Harness.
+func TestAPiAgentStepIsRefusedWhenPiIsNotInstalled(t *testing.T) {
+	fakeClaude := testproject.FakeClaude(t, "true")
+	withOnlyFakeRexAndDir(t, filepath.Dir(fakeClaude))
+
+	if message := refusal(t, project(t, piSettings("true"), nil)); !strings.Contains(message, "cannot find pi, which an agent Step needs") {
+		t.Fatalf("stderr = %q", message)
+	}
+}
+
+// TestAProjectWithOnlyPiAgentsDoesNotNeedClaude proves that the start-up check looks only for the Harness programs that Steps use.
+func TestAProjectWithOnlyPiAgentsDoesNotNeedClaude(t *testing.T) {
+	fakePi := testproject.FakeHarness(t, "pi", "sleep 30")
+	withOnlyFakeRexAndDir(t, filepath.Dir(fakePi))
+	folder := project(t, piSettings("true"), map[string]string{"fix.md": "---\n---\n"})
+	testproject.GitRepo(t, folder)
+
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run started: fix/build-1 (build by claude)")
+}
+
+// withOnlyFakeRexAndDir sets PATH to a fake rex, the folder extra and the system folders, so no real Harness is on it.
+func withOnlyFakeRexAndDir(t *testing.T, extra string) {
+	t.Helper()
+	testproject.FakeRex(t)
+	fakeRex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fakeRex)+string(os.PathListSeparator)+extra+string(os.PathListSeparator)+"/usr/bin:/bin")
 }
 
 // TestAnEmptyOrkaRunDoesNotTurnTheCheckOff proves that ORKA_RUN= cannot let an agent change another Run.

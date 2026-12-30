@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/safefile"
 	"github.com/jasondilworth56/orka/internal/safetext"
@@ -41,16 +42,18 @@ type Handle interface {
 	Kill()
 }
 
-// Agent is an agent Worker: Claude Code in a Rex tab.
+// Agent is an agent Worker: a Harness, such as Claude Code or Pi, in a Rex tab.
 type Agent struct {
 	ProjectFolder string
 	// Folder is where the tab starts: the Worktree of the Run.
 	Folder string
-	// Claude is the full path of the claude command, because rex runs it with no shell.
-	Claude string
-	// Orka is the full path of this orka, for the rule that lets the agent run orka report, orka question and orka runs.
+	// Harness is the name of the Harness in the Project Settings.
+	Harness string
+	// Program is the full path of the program of the Harness, because rex runs it with no shell.
+	Program string
+	// Orka is the full path of this orka, for the rule that lets Claude Code run orka report, orka question and orka runs.
 	Orka string
-	// Model is the model that Claude Code runs. If it is empty, Claude Code uses its default model.
+	// Model is the model that the Harness runs. If it is empty, the Harness uses its default model.
 	Model string
 }
 
@@ -73,7 +76,7 @@ func (exit tabExit) Error() string {
 	return fmt.Sprintf("the program in the tab exited with code %d", exit.code)
 }
 
-// Start writes the prompt to a private file, opens a Rex tab where Claude Code reads it, and watches the tab.
+// Start writes the prompt to a private file, opens a Rex tab where the Harness reads it, and watches the tab.
 // It sends one Exit when the program in the tab ends or the tab closes, unless Stop was called first.
 func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) {
 	promptPath, err := writePrompt(agent.ProjectFolder, runID, prompt)
@@ -83,14 +86,8 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 	label := Label(agent.ProjectFolder, runID)
 	args := []string{"run", "--focus=false", "--json", "--shell=none", "--keep-open",
 		"-c", agent.Folder, "--env", RunVariable + "=" + runID, "--env", ProjectVariable + "=" + agent.ProjectFolder, "--label", label,
-		"--", agent.Claude}
-	if agent.Model != "" {
-		args = append(args, "--model", agent.Model)
-	}
-	args = append(args, "--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
-		"Bash("+agent.Orka+" runs)", "Bash("+agent.Orka+" runs *)",
-		"--", "Read the file "+promptPath+" and do what it says. It is your whole task in this session.")
-	output, err := rex(args...)
+		"--", agent.Program}
+	output, err := rex(append(args, agent.harnessArgs(promptPath)...)...)
 	if err != nil {
 		// rex can open the tab and still fail after it, so look for the tab by its label and close it.
 		closeByLabel(agent.ProjectFolder, runID)
@@ -124,6 +121,19 @@ func (agent Agent) Start(runID, prompt string, exits chan<- Exit) (*Tab, error) 
 	return tab, nil
 }
 
+// harnessArgs gives the words after the program of the Harness: the model, any rules, and the first message.
+func (agent Agent) harnessArgs(promptPath string) []string {
+	var args []string
+	if agent.Model != "" {
+		args = append(args, "--model", agent.Model)
+	}
+	if agent.Harness == harness.ClaudeCode {
+		args = append(args, "--allowedTools", "Bash("+agent.Orka+" report *)", "Bash("+agent.Orka+" question *)",
+			"Bash("+agent.Orka+" runs)", "Bash("+agent.Orka+" runs *)")
+	}
+	return append(args, "--", "Read the file "+promptPath+" and do what it says. It is your whole task in this session.")
+}
+
 // Block gives the Rex block ID of the tab.
 func (tab *Tab) Block() string {
 	return tab.block
@@ -141,7 +151,7 @@ func (tab *Tab) NameAfterRun(runID string) error {
 	return err
 }
 
-// Stop closes the tab, which ends Claude Code, and waits until orka no longer watches it.
+// Stop closes the tab, which ends the Harness, and waits until orka no longer watches it.
 func (tab *Tab) Stop() {
 	tab.stopOnce.Do(func() { close(tab.stopping) })
 	_ = CloseBlock(tab.block)

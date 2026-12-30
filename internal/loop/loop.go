@@ -37,9 +37,10 @@ type Config struct {
 	Drain <-chan struct{}
 	// Prompts are the prompts of the Step Kinds, read when orka started.
 	Prompts prompt.Prompts
-	// Claude and Orka are the full paths of claude and of this orka, for agent Runs.
-	Claude string
-	Orka   string
+	// Programs gives the full path of the program of each Harness that an agent Step uses, by Harness name.
+	Programs map[string]string
+	// Orka is the full path of this orka, for agent Runs.
+	Orka string
 	// BaseBranch is the Base Branch, which each agent Run starts from.
 	BaseBranch string
 	// Chooser is the Model Chooser. It is nil when Routing is off, and then each Harness uses its default model.

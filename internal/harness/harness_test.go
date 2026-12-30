@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/harness"
+	"github.com/jasondilworth56/orka/internal/testproject"
 )
 
 var noon = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
@@ -96,7 +97,32 @@ func TestACacheFileThatOrkaCannotReadIsListedAgain(t *testing.T) {
 
 // TestAHarnessThatOrkaDoesNotKnowIsAnError proves that orka never makes up a list of models.
 func TestAHarnessThatOrkaDoesNotKnowIsAnError(t *testing.T) {
-	if _, err := harness.Models(t.TempDir(), "pi", noon); err == nil {
+	if _, err := harness.Models(t.TempDir(), "opencode", noon); err == nil {
 		t.Fatal("Models gave a list for an unknown Harness")
+	}
+}
+
+// TestTheModelsOfPiComeFromItsListAsProviderAndModel proves that orka reads the table of pi --list-models.
+func TestTheModelsOfPiComeFromItsListAsProviderAndModel(t *testing.T) {
+	fakePi := testproject.FakeHarness(t, "pi", `printf '%s\n' \
+		"provider    model                     context  max-out  thinking  images" \
+		"openrouter  ~anthropic/claude-latest  1M       128K     yes       yes" \
+		"anthropic   claude-haiku-4-5          200K     64K      yes       yes"`)
+	t.Setenv("PATH", filepath.Dir(fakePi)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	models, err := harness.Models(t.TempDir(), harness.Pi, noon)
+
+	if err != nil || !slices.Equal(models, []string{"openrouter/~anthropic/claude-latest", "anthropic/claude-haiku-4-5"}) {
+		t.Fatalf("models = %v, %v", models, err)
+	}
+}
+
+// TestAPiThatListsNoModelsIsAnError proves that orka does not cache an empty list when pi prints only its header.
+func TestAPiThatListsNoModelsIsAnError(t *testing.T) {
+	fakePi := testproject.FakeHarness(t, "pi", `echo "provider  model  context"`)
+	t.Setenv("PATH", filepath.Dir(fakePi)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if models, err := harness.Models(t.TempDir(), harness.Pi, noon); err == nil {
+		t.Fatalf("models = %v", models)
 	}
 }

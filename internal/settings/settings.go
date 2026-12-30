@@ -40,6 +40,8 @@ const (
 // A Worker or Step name becomes part of a Run ID and a file name, so it follows the Task ID rule.
 var nameRule = regexp.MustCompile(`^` + task.IDPattern + `$`)
 
+var harnessChoices = strings.Join(Harnesses, " or ")
+
 const nameRuleText = "use lower-case letters, digits and hyphens, and start with a letter or digit"
 
 const (
@@ -310,6 +312,18 @@ func stepOutcomeList(step Step) []StepOutcome {
 		list = append(list, StepOutcome{Name: run.OutcomeFailed, Rule: RuleStop})
 	}
 	return list
+}
+
+// AgentHarnesses gives each Harness that the Worker of a Step uses, once. It is empty when no Step uses an agent.
+func (loaded Settings) AgentHarnesses() []string {
+	var harnesses []string
+	for _, step := range loaded.Steps {
+		stepWorker := loaded.Workers[step.Worker]
+		if stepWorker.Kind == "agent" && !slices.Contains(harnesses, stepWorker.Harness) {
+			harnesses = append(harnesses, stepWorker.Harness)
+		}
+	}
+	return harnesses
 }
 
 // AgentKinds gives the Step Kind of each Step whose Worker is an agent. It is empty when no Step uses an agent.
@@ -602,12 +616,11 @@ func checkWorker(name string, worker Worker) []error {
 			problems = append(problems, fmt.Errorf("workers.%s: harness and person are only for kind: agent", name))
 		}
 	case "agent":
-		switch worker.Harness {
-		case "claude-code":
-		case "":
-			problems = append(problems, fmt.Errorf("workers.%s.harness is missing: use claude-code", name))
-		default:
-			problems = append(problems, fmt.Errorf("unknown workers.%s.harness %q: use claude-code", name, worker.Harness))
+		switch {
+		case worker.Harness == "":
+			problems = append(problems, fmt.Errorf("workers.%s.harness is missing: use %s", name, harnessChoices))
+		case !slices.Contains(Harnesses, worker.Harness):
+			problems = append(problems, fmt.Errorf("unknown workers.%s.harness %q: use %s", name, worker.Harness, harnessChoices))
 		}
 		if worker.Person == nil {
 			problems = append(problems, fmt.Errorf("workers.%s.person is missing: use true if a person joins the agent, or false", name))

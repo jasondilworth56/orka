@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasondilworth56/orka/internal/harness"
 	"github.com/jasondilworth56/orka/internal/testproject"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
@@ -15,7 +16,7 @@ import (
 func startAgent(t *testing.T, project, script string) (*worker.Tab, chan worker.Exit) {
 	t.Helper()
 	exits := make(chan worker.Exit, 1)
-	agent := worker.Agent{ProjectFolder: project, Folder: project, Claude: testproject.FakeClaude(t, script), Orka: "/usr/local/bin/orka"}
+	agent := worker.Agent{ProjectFolder: project, Folder: project, Harness: harness.ClaudeCode, Program: testproject.FakeClaude(t, script), Orka: "/usr/local/bin/orka"}
 	tab, err := agent.Start("fix/build-1", "Do the Task.", exits)
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,27 @@ func TestAnAgentStartsInATabWithItsRunItsProjectAndItsPrompt(t *testing.T) {
 	}
 	if exit.Describe() != "the agent exited with code 0 and gave no report" {
 		t.Fatalf("Describe = %q", exit.Describe())
+	}
+}
+
+// TestAPiAgentStartsWithItsModelAndItsPromptAndWithNoAllowedTools proves what Pi gets from orka.
+func TestAPiAgentStartsWithItsModelAndItsPromptAndWithNoAllowedTools(t *testing.T) {
+	testproject.FakeRex(t)
+	project := t.TempDir()
+	exits := make(chan worker.Exit, 1)
+	fakePi := testproject.FakeHarness(t, "pi", `printf '%s\n' "$@" > "$ORKA_PROJECT/seen"`)
+	agent := worker.Agent{ProjectFolder: project, Folder: project, Harness: harness.Pi, Program: fakePi, Orka: "/usr/local/bin/orka", Model: "openrouter/some-model"}
+	if _, err := agent.Start("fix/build-1", "Do the Task.", exits); err != nil {
+		t.Fatal(err)
+	}
+	waitForExit(t, exits)
+
+	seen, err := os.ReadFile(filepath.Join(project, "seen"))
+	promptPath := filepath.Join(project, ".orka", "run-prompts", "fix", "build-1.md")
+	want := strings.Join([]string{"--model", "openrouter/some-model", "--",
+		"Read the file " + promptPath + " and do what it says. It is your whole task in this session.", ""}, "\n")
+	if err != nil || string(seen) != want {
+		t.Fatalf("seen = %q, %v\nwant %q", seen, err, want)
 	}
 }
 
@@ -153,7 +175,7 @@ func TestATabIsNamedAfterItsStepTaskAndRun(t *testing.T) {
 	state := testproject.FakeRex(t)
 	project := t.TempDir()
 	exits := make(chan worker.Exit, 1)
-	agent := worker.Agent{ProjectFolder: project, Folder: project, Claude: testproject.FakeClaude(t, "sleep 30"), Orka: "/usr/local/bin/orka"}
+	agent := worker.Agent{ProjectFolder: project, Folder: project, Harness: harness.ClaudeCode, Program: testproject.FakeClaude(t, "sleep 30"), Orka: "/usr/local/bin/orka"}
 	tab, err := agent.Start("26/build-1", "Do the Task.", exits)
 	if err != nil {
 		t.Fatal(err)

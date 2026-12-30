@@ -466,7 +466,9 @@ func (loop *looper) agentInput(ready task.Task, created run.Run, step settings.S
 
 // openAgentTab writes the prompt and opens the agent's tab in the folder.
 func (loop *looper) openAgentTab(opened run.Run, folder, text string) (*worker.Tab, error) {
-	agent := worker.Agent{ProjectFolder: loop.config.ProjectFolder, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka, Model: opened.Model}
+	harnessName := loop.config.Settings.Workers[opened.Worker].Harness
+	agent := worker.Agent{ProjectFolder: loop.config.ProjectFolder, Folder: folder, Harness: harnessName, Program: loop.config.Programs[harnessName],
+		Orka: loop.config.Orka, Model: opened.Model}
 	return agent.Start(opened.ID, text, loop.exits)
 }
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -381,16 +382,39 @@ func TestAnAgentWorkerAndItsStepLoad(t *testing.T) {
 	}
 }
 
+// TestAPiAgentWorkerLoads proves that an agent Worker can name the Pi Harness.
+func TestAPiAgentWorkerLoads(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, strings.Replace(withAgent, "harness: claude-code", "harness: pi", 1)))
+
+	if err != nil || loaded.Workers["claude"].Harness != "pi" {
+		t.Fatalf("Load = %+v, %v", loaded, err)
+	}
+}
+
+// TestAgentHarnessesNamesEachHarnessThatAStepUsesOnce proves which Harness programs the start-up check looks for.
+func TestAgentHarnessesNamesEachHarnessThatAStepUsesOnce(t *testing.T) {
+	text := strings.Replace(withAgent, "steps:", "  pi:\n    kind: agent\n    harness: pi\n    person: false\nsteps:", 1) +
+		"  - name: review\n    kind: review\n    worker: pi\n  - name: docs\n    kind: docs\n    worker: pi\n"
+	loaded, err := settings.Load(projectWithSettings(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if harnesses := loaded.AgentHarnesses(); !slices.Equal(harnesses, []string{"claude-code", "pi"}) {
+		t.Fatalf("AgentHarnesses = %v", harnesses)
+	}
+}
+
 // TestEveryAgentProblemIsNamedAtOnce proves the start-up check of an agent Worker and its Step.
 func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
-	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: pi\n    command: x\n" +
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: opencode\n    command: x\n" +
 		"  script:\n    kind: program\n    command: x\n    person: true\n" +
 		"steps:\n  - name: build\n    kind: deploy\n    worker: pi\n"
 
 	message := loadError(t, projectWithSettings(t, text))
 
 	testproject.AssertContains(t, message,
-		`unknown workers.pi.harness "pi": use claude-code`,
+		`unknown workers.pi.harness "opencode": use claude-code or pi`,
 		"workers.pi.person is missing",
 		"workers.pi.command is only for kind: program",
 		"workers.script: harness and person are only for kind: agent",
