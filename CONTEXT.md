@@ -18,6 +18,10 @@ _Avoid_: tracker, backend, provider
 The `.tasks` folder in a project, where a Markdown Source keeps one file for each Task. The file name gives the Task its identity.
 _Avoid_: tasks dir, issues folder
 
+**Task Label**:
+A name that a person puts on a Task in the Source, such as a GitHub issue label or an entry in the `labels:` list of a Task file. A Step can run only for Tasks that have a given Task Label.
+_Avoid_: tag
+
 **Priority**:
 How soon a Ready Task should start, compared with other Ready Tasks. It comes from the Source, such as a `priority:` label on GitHub.
 _Avoid_: rank, importance
@@ -35,7 +39,7 @@ One time that a Worker does a Step on a Task. If a Task goes through a loop, one
 _Avoid_: job, attempt, execution
 
 **Outcome**:
-The result that ends a Run, such as "approved" or "changes needed". Each Step names its own Outcomes.
+The result that ends a Run, such as "approved" or "changes needed". Each Step names its own Outcomes. orka gives the Outcome "skipped" to a Step that does not run, because the Task lacks the Task Label that the Step needs.
 _Avoid_: result, status, verdict
 
 **Question**:

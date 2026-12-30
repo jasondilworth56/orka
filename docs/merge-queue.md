@@ -1,6 +1,6 @@
 # Merge pull requests with the merge queue
 
-The merge queue of orka merges the pull requests of Tasks, one at a time, with no agent in almost every case. It costs no tokens. It starts an agent only if a pull request has conflicts. ADR 0047 gives the reasons.
+The merge queue of orka merges the pull requests of Tasks, one at a time, with no agent in almost every case. It costs no tokens. It starts an agent only if a pull request has conflicts. ADR 0048 gives the reasons.
 
 ## Set it up
 

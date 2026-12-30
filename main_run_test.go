@@ -245,6 +245,18 @@ func TestAReportOfAnOutcomeThatTheStepDoesNotHaveIsRefused(t *testing.T) {
 	}
 }
 
+// TestAReportOfTheSkippedOutcomeIsRefused proves that no Worker can say that its own Step did not run.
+func TestAReportOfTheSkippedOutcomeIsRefused(t *testing.T) {
+	folder := project(t, settingsWithCommand("sleep 60", ""), map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", runningRecord)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-1"}, "--outcome", "skipped")
+
+	if code != 1 || stderr != "orka: the Step build has no outcome skipped: use done or failed\n" {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+}
+
 // withBuildOutcomes gives settings whose build Step lists its own Outcomes, approved and blocked.
 func withBuildOutcomes() string {
 	return settingsWithCommand("sleep 60", "") + "    outcomes:\n      - approved: next\n      - blocked\n"

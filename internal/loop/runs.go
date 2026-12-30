@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -114,9 +115,14 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 		if loop.startFailedBefore(candidate) {
 			continue
 		}
-		steps, rebaseChanges := loop.rebaseFirst(candidate, runsByTask[id], loop.stepsToStart(candidate, runsByTask[id]), now)
+		runs, skipChanges := loop.skipUnlabelledSteps(&candidate, runsByTask[id], now)
+		changes = append(changes, skipChanges...)
+		steps, rebaseChanges := loop.rebaseFirst(candidate, runs, loop.stepsToStart(candidate, runs), now)
 		changes = append(changes, rebaseChanges...)
 		for _, step := range steps {
+			if step.SkipsTask(candidate) {
+				continue
+			}
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
 			program := !agent && !human && !loop.config.Settings.MergeQueueStep(step.Name)
 			if (agent && openAgents >= maxAgents) || (program && openPrograms >= MaxOpenRuns) {
@@ -136,6 +142,97 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 		}
 	}
 	return changes
+}
+
+// skipUnlabelledSteps writes a skipped Run for each Step to start that needs a label that the Task lacks. It asks again
+// after each skip, because the Steps that need a skipped Step can start at once. It gives the Runs with the new ones.
+func (loop *looper) skipUnlabelledSteps(candidate *task.Task, runs []run.Run, now time.Time) ([]run.Run, []event.Event) {
+	var changes []event.Event
+	// skipStep times each skip so that it counts. This guard keeps a mistake there from writing Run Records without end.
+	skippedNow := map[string]bool{}
+	for {
+		steps := loop.stepsToStart(*candidate, runs)
+		skipping := slices.IndexFunc(steps, func(step settings.Step) bool { return step.SkipsTask(*candidate) })
+		if skipping < 0 || skippedNow[steps[skipping].Name] {
+			return runs, changes
+		}
+		skippedNow[steps[skipping].Name] = true
+		skipped, skipChanges := loop.skipStep(*candidate, steps[skipping], runs, now)
+		changes = append(changes, skipChanges...)
+		if skipped.ID == "" {
+			return runs, changes
+		}
+		runs = append(slices.Clone(runs), skipped)
+		candidate.State = task.InProgress
+	}
+}
+
+// skipStep moves a Ready Task to In Progress, then writes the Done Run with the Outcome skipped. The Run Record fixes the
+// decision, so a label that a person adds later does not start the Step. It gives a Run with no ID if it could not write.
+// The Task moves first: a skipped Run Record on a Ready Task does not count, and the next change to the Task would skip
+// the first Step again.
+func (loop *looper) skipStep(ready task.Task, step settings.Step, runs []run.Run, now time.Time) (run.Run, []event.Event) {
+	var changes []event.Event
+	if ready.State != task.InProgress {
+		if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
+			loop.rememberStartFailed(ready)
+			return run.Run{}, []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
+		}
+		changes = append(changes, loop.taskMoved(ready, task.InProgress, "", now))
+		ready.State = task.InProgress
+	}
+	skippedAt := loop.skipTime(step, runs)
+	skipped, err := loop.taskSource.CreateRun(run.Run{
+		TaskID: ready.ID, Step: step.Name, Worker: step.Worker, State: run.Done, Outcome: run.OutcomeSkipped,
+		Summary: "Skipped: the Task has no label " + *step.OnlyWithLabel + ".", Started: skippedAt, Ended: skippedAt,
+	})
+	if err != nil {
+		loop.rememberStartFailed(ready)
+		return run.Run{}, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
+	}
+	loop.memory.runs[skipped.ID] = skipped
+	return skipped, append(changes, event.Event{Time: now, Kind: event.StepSkipped, Run: skipped})
+}
+
+// skipTime gives this clock, or a later time if readFlow needs one for the skipped Run to count. readFlow counts a Run
+// only if it started after the latest Runs of its needs ended, the first Step started, and any Run that sent the Task
+// back to it ended. Clock skew between copies of orka or a hand edit can put one of those times after this clock.
+// Runs of other Steps do not matter here: a later Step that starts before they end is not a problem of the skip.
+func (loop *looper) skipTime(step settings.Step, runs []run.Run) time.Time {
+	earliest := time.Now()
+	later := func(recorded time.Time) {
+		if recorded.After(earliest) {
+			earliest = recorded
+		}
+	}
+	for _, need := range step.Needs {
+		if latest, found := latestRunOf(runs, need); found {
+			later(latest.Ended)
+		}
+	}
+	if first, found := loop.config.Settings.FirstStep(); found {
+		if latest, found := latestRunOf(runs, first.Name); found {
+			later(latest.Started)
+		}
+	}
+	for _, sender := range runs {
+		if target, isBack := loop.config.Settings.BackToTarget(sender.Step, sender.Outcome); isBack && target == step.Name && sender.State == run.Done {
+			later(sender.Ended)
+		}
+	}
+	return earliest
+}
+
+// latestRunOf gives the latest Run of the named Step, as readFlow chooses it.
+func latestRunOf(runs []run.Run, stepName string) (run.Run, bool) {
+	var latest run.Run
+	found := false
+	for _, candidate := range runs {
+		if candidate.Step == stepName && (!found || isLater(candidate, latest)) {
+			latest, found = candidate, true
+		}
+	}
+	return latest, found
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
@@ -163,7 +260,7 @@ func (loop *looper) openRuns(runsByTask map[string][]run.Run, agents bool) int {
 // startFailedBefore reports whether a Run of this Task failed to start while the Task looked exactly as it does now.
 func (loop *looper) startFailedBefore(candidate task.Task) bool {
 	before, failed := loop.memory.startFailed[candidate.ID]
-	if failed && before != candidate {
+	if failed && !reflect.DeepEqual(before, candidate) {
 		delete(loop.memory.startFailed, candidate.ID)
 		return false
 	}

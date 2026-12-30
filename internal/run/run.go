@@ -41,6 +41,9 @@ const (
 	OutcomePunted Outcome = "punted"
 	OutcomeFailed Outcome = "failed"
 
+	// OutcomeSkipped is for a Step that orka did not run, because its label condition did not hold. Only orka writes it.
+	OutcomeSkipped Outcome = "skipped"
+
 	OutcomeResolved      Outcome = "resolved"
 	OutcomeCannotResolve Outcome = "cannot-resolve"
 )
