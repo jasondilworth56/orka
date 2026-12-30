@@ -243,6 +243,7 @@ var (
 	keyLeft  = tea.KeyPressMsg{Code: tea.KeyLeft}
 	keyRight = tea.KeyPressMsg{Code: tea.KeyRight}
 	keyEsc   = tea.KeyPressMsg{Code: tea.KeyEscape}
+	keyS     = tea.KeyPressMsg{Code: 's', Text: "s"}
 )
 
 // TestTheRKeyEndsTheWaitingHumanRunOfTheSelectedTask proves that the key is a front for orka report.
@@ -571,5 +572,59 @@ func TestTheDKeyStartsNoSecondDrainOnceOrkaDrains(t *testing.T) {
 
 	if drains != 0 {
 		t.Fatalf("drains = %d, want 0 once orka drains", drains)
+	}
+}
+
+// routingEvent gives the start-up Event that says whether Routing is on, with its Message.
+func routingEvent(message string) event.Event {
+	return event.Event{Time: noon, Kind: event.Routing, Message: message}
+}
+
+// TestTheUserSettingsMenuShowsRoutingOnAfterTheRoutingEvent proves that the menu keeps the Routing state of the start-up Event.
+func TestTheUserSettingsMenuShowsRoutingOnAfterTheRoutingEvent(t *testing.T) {
+	model := pressed(fed(t, routingEvent("on")), keyS)
+
+	testproject.AssertContains(t, shown(model), "User Settings")
+	testproject.AssertContains(t, shown(model), "Routing: on")
+}
+
+// TestTheUserSettingsMenuShowsRoutingOffForThisProject proves that the menu shows a project that turns Routing off.
+func TestTheUserSettingsMenuShowsRoutingOffForThisProject(t *testing.T) {
+	model := pressed(fed(t, routingEvent("off for this project")), keyS)
+
+	testproject.AssertContains(t, shown(model), "Routing: off for this project")
+}
+
+// TestTheUserSettingsMenuSaysRoutingIsNotKnownYetBeforeTheRoutingEvent proves that the menu does not guess the Routing state.
+func TestTheUserSettingsMenuSaysRoutingIsNotKnownYetBeforeTheRoutingEvent(t *testing.T) {
+	model := pressed(fed(t), keyS)
+
+	testproject.AssertContains(t, shown(model), "Routing: not known yet")
+}
+
+// TestTheSKeyOpensTheUserSettingsInPlaceOfTheColumns proves that the menu takes the place of the Task columns.
+func TestTheSKeyOpensTheUserSettingsInPlaceOfTheColumns(t *testing.T) {
+	model := pressed(fed(t, routingEvent("on")), keyS)
+
+	if strings.Contains(shown(model), "Ready (") || !strings.Contains(shown(model), "User Settings") {
+		t.Fatalf("the board with the settings open:\n%s", shown(model))
+	}
+}
+
+// TestEscClosesTheUserSettingsMenu proves that Esc brings the Task columns back.
+func TestEscClosesTheUserSettingsMenu(t *testing.T) {
+	model := pressed(fed(t, routingEvent("on")), keyS, keyEsc)
+
+	if strings.Contains(shown(model), "User Settings") || !strings.Contains(shown(model), "Ready (") {
+		t.Fatalf("the board after Esc:\n%s", shown(model))
+	}
+}
+
+// TestASecondSKeyClosesTheUserSettingsMenu proves that s also closes the menu it opened.
+func TestASecondSKeyClosesTheUserSettingsMenu(t *testing.T) {
+	model := pressed(fed(t, routingEvent("on")), keyS, keyS)
+
+	if strings.Contains(shown(model), "User Settings") {
+		t.Fatalf("the board after the second s:\n%s", shown(model))
 	}
 }

@@ -80,8 +80,11 @@ type Board struct {
 	chosen   run.Run
 	choosing bool
 	notice   string
-	width    int
-	height   int
+	// routing is the Message of the last Routing Event, such as "on".
+	routing         string
+	showingSettings bool
+	width           int
+	height          int
 }
 
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
@@ -150,6 +153,12 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		}
 		return board, nil
 	}
+	if board.showingSettings {
+		if key == "s" || key == "esc" {
+			board.showingSettings = false
+		}
+		return board, nil
+	}
 	switch key {
 	case "up", "down":
 		board.selected = board.moveInColumn(keyStep(key))
@@ -159,6 +168,8 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		board = board.startEnding()
 	case "d":
 		board.confirmingDrain = !board.draining
+	case "s":
+		board.showingSettings = true
 	}
 	return board, nil
 }
@@ -302,6 +313,8 @@ func (board Board) apply(received event.Event) Board {
 		delete(board.tasks, received.Task.ID)
 	case event.DrainStarted:
 		board.draining = true
+	case event.Routing:
+		board.routing = received.Message
 	case event.RunFound, event.RunStarted, event.RunContinued, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
 		if received.Run.State.Ended() {
 			delete(board.openRuns, received.Run.ID)
@@ -340,10 +353,26 @@ func (board Board) View() tea.View {
 		heading += warnStyle.Render(fmt.Sprintf("  draining: %d agent and program Runs still open", board.openWorkRuns()))
 	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, drawn...)
+	if board.showingSettings {
+		body = board.settingsMenu()
+	}
 	view := tea.NewView(heading + "\n\n" + body + "\n" + footer)
 	view.AltScreen = true
 	view.WindowTitle = "orka"
 	return view
+}
+
+// settingsMenu draws the User Settings, which for now is only Routing.
+func (board Board) settingsMenu() string {
+	return headingStyle.Render("User Settings") + "\n\n" + "Routing: " + board.routingState()
+}
+
+// routingState gives the Routing state from the start-up Event, or says that orka does not know it yet.
+func (board Board) routingState() string {
+	if board.routing == "" {
+		return "not known yet"
+	}
+	return board.routing
 }
 
 // column draws the Tasks in one Task State. It scrolls so that the selected Task is shown, and says how many Tasks are above or below.
@@ -475,12 +504,14 @@ func (board Board) help() string {
 		return "End the Run " + safetext.Escape(board.chosen.ID) + " with the outcome: " + numberedChoices(outcomeNames) + " · Esc cancels"
 	case board.stopping:
 		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
+	case board.showingSettings:
+		return "Esc closes the settings · Ctrl-C stops orka"
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
-		return "Draining: orka starts no new Runs · Ctrl-C stops orka"
+		return "Draining: orka starts no new Runs · s settings · Ctrl-C stops orka"
 	}
-	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · d drains · Ctrl-C stops orka"
+	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · s settings · d drains · Ctrl-C stops orka"
 }
 
 // numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".
