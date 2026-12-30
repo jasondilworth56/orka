@@ -606,11 +606,15 @@ func TestTheFooterSaysThatTheQuestionMarkShowsTheKeys(t *testing.T) {
 	testproject.AssertContains(t, shown(model), "? keys")
 }
 
-// TestEscapeClosesTheHelpViewAndTheSelectionStays proves that Esc leaves the chosen Run as it was.
+// TestEscapeClosesTheHelpViewAndTheSelectionStays proves that Esc leaves the selected Task as it was.
 func TestEscapeClosesTheHelpViewAndTheSelectionStays(t *testing.T) {
-	model, _ := humanBoard(t, nil)
-	model = pressed(model, keyDown)
+	events := append(humanBoardEvents(),
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "x", Title: "Fifth", State: task.Done}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "y", Title: "Sixth", State: task.Done}},
+	)
+	model := pressed(fed(t, events...), keyRight, keyDown)
 	before := shown(model)
+	testproject.AssertContains(t, before, "▶y Sixth")
 
 	model = pressed(model, keyHelpMark)
 	if shown(model) == before {
