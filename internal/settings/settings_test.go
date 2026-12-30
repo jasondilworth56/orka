@@ -11,6 +11,7 @@ import (
 	"github.com/jasondilworth56/orka/internal/prompt"
 	"github.com/jasondilworth56/orka/internal/run"
 	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/task"
 	"github.com/jasondilworth56/orka/internal/testproject"
 )
 
@@ -905,4 +906,94 @@ func TestTheUnblockStepIsNotTheFirstStepEvenWithNoNeeds(t *testing.T) {
 	if first, found := loaded.FirstStep(); !found || first.Name != "build" {
 		t.Fatalf("first = %+v, found = %v", first, found)
 	}
+}
+
+// workersWithPerson gives Settings with an agent Worker "agent" whose person value is person, and a program Worker "script".
+func workersWithPerson(person bool) settings.Settings {
+	return settings.Settings{Workers: map[string]settings.Worker{
+		"agent":  {Kind: "agent", Harness: "claude-code", Person: &person},
+		"script": {Kind: "program", Command: "./do.sh"},
+	}}
+}
+
+// TestTheHITLTaskModeAddsAPersonToAnAgentThatWorksAlone proves that HITL wins over person: false.
+func TestTheHITLTaskModeAddsAPersonToAnAgentThatWorksAlone(t *testing.T) {
+	if !workersWithPerson(false).PersonJoins("agent", task.HITL) {
+		t.Fatal("no person joins a HITL Task")
+	}
+}
+
+// TestTheAFKTaskModeLetsAnAgentWithAPersonWorkAlone proves that AFK wins over person: true.
+func TestTheAFKTaskModeLetsAnAgentWithAPersonWorkAlone(t *testing.T) {
+	if workersWithPerson(true).PersonJoins("agent", task.AFK) {
+		t.Fatal("a person joins an AFK Task")
+	}
+}
+
+// TestATaskWithNoTaskModeUsesThePersonValueOfTheWorker proves that a Task with no Task Mode changes nothing.
+func TestATaskWithNoTaskModeUsesThePersonValueOfTheWorker(t *testing.T) {
+	if !workersWithPerson(true).PersonJoins("agent", task.NoMode) || workersWithPerson(false).PersonJoins("agent", task.NoMode) {
+		t.Fatal("PersonJoins does not follow the person value of the Worker")
+	}
+}
+
+// TestTheHITLTaskModeAddsNoPersonToAProgramWorker proves that the Task Mode changes only agent Workers.
+func TestTheHITLTaskModeAddsNoPersonToAProgramWorker(t *testing.T) {
+	if workersWithPerson(true).PersonJoins("script", task.HITL) {
+		t.Fatal("a person joins a program Worker")
+	}
+}
+
+// TestAStepWithALabelConditionLoads proves that a Step can name the Task Label that it needs.
+func TestAStepWithALabelConditionLoads(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withTriage+"    only_with_label: orka:review\n"))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Steps[1].OnlyWithLabel; got == nil || *got != "orka:review" {
+		t.Fatalf("only_with_label = %v", got)
+	}
+}
+
+// TestALabelConditionThatIsNotAnOrdinaryLabelIsRefused proves that the settings check names each label that orka cannot read.
+func TestALabelConditionThatIsNotAnOrdinaryLabelIsRefused(t *testing.T) {
+	cases := map[string]struct{ value, want string }{
+		"empty":             {`""`, "steps[1].only_with_label: orka cannot read an empty label"},
+		"space at the end":  {`"orka:triage "`, `steps[1].only_with_label "orka:triage ": remove the space at the start or end`},
+		"too long":          {`"` + strings.Repeat("a", 51) + `"`, "steps[1].only_with_label: a label has at most 50 characters"},
+		"control character": {`"a\tb"`, "steps[1].only_with_label: a label has no control characters"},
+		"in progress label": {"Orka:In Progress", `orka writes this label itself, so use another label`},
+		"waiting label":     {`"orka:waiting: human"`, `orka writes this label itself, so use another label`},
+		"skip label":        {"orka:skip", `orka writes this label itself, so use another label`},
+		"not done label":    {`"orka:not done: punted"`, `orka writes this label itself, so use another label`},
+	}
+	for name, given := range cases {
+		message := loadError(t, projectWithSettings(t, withTriage+"    only_with_label: "+given.value+"\n"))
+
+		if !strings.Contains(message, given.want) {
+			t.Errorf("%s: message = %q, want it to contain %q", name, message, given.want)
+		}
+	}
+}
+
+// TestALabelConditionThatIsAListIsRefused proves that one Step names one label.
+func TestALabelConditionThatIsAListIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withTriage+"    only_with_label: [a, b]\n"))
+
+	testproject.AssertContains(t, message, "line 14: cannot unmarshal !!seq into string")
+}
+
+// TestALabelConditionOnTheRebaseStepIsRefused proves that a conflict, and not the flow, starts the rebase Step.
+func TestALabelConditionOnTheRebaseStepIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withRebase+"    only_with_label: orka:rebase\n"))
+
+	testproject.AssertContains(t, message, "steps[2].only_with_label: orka starts a rebase Step on its own, so it has no label")
+}
+
+// TestAStepThatListsTheSkippedOutcomeIsRefused proves that only orka writes the Outcome skipped.
+func TestAStepThatListsTheSkippedOutcomeIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, withOutcomes("      - done\n      - skipped\n")))
+
+	testproject.AssertContains(t, message, "steps[0].outcomes: skipped is only for orka to write when a Step does not run")
 }

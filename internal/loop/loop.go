@@ -57,6 +57,11 @@ type looper struct {
 	// earlierCopyEnded is true once the Runs that an earlier copy left Running are ended.
 	earlierCopyEnded bool
 	earlierCopyError string
+	// waitingRunsFound is true once this copy has put each Waiting agent Run of an earlier copy in runsToContinue.
+	waitingRunsFound bool
+	// runsToContinue holds the ID of each Waiting agent Run that still waits for its new session, because its Task
+	// could not be read.
+	runsToContinue map[string]bool
 	// draining is true once the person starts a drain, so no pass starts a Run.
 	draining bool
 	// drained is true once a drain has no agent or program Run open, so Run can return.
@@ -64,10 +69,13 @@ type looper struct {
 	// unwrittenFailures holds each failure that orka could not write, by Run ID, so a later pass tries it again
 	// and the Run does not stay open for ever.
 	unwrittenFailures map[string]string
+	// personJoins holds whether a person joins each agent Run that this copy started, by Run ID. The alone-time limit
+	// reads it, not the Run Record, because the agent can write its own Run Record.
+	personJoins map[string]bool
 }
 
 // Run ends the Runs of an earlier copy, then makes one pass at once and one pass each interval until ctx ends.
-// When ctx ends, it stops each process that it started and marks its Run Failed. It closes events when it returns.
+// When ctx ends, it stops each process that it started and marks its Run Failed, except a Waiting agent Run. It closes events when it returns.
 // It returns true when a drain ends because no agent or program Run is open, and false when ctx ends first.
 func Run(ctx context.Context, taskSource source.Source, config Config, events chan<- event.Event) bool {
 	defer close(events)
@@ -75,10 +83,11 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 	defer ticker.Stop()
 
 	loop := &looper{
-		taskSource: taskSource,
-		config:     config,
-		processes:  map[string]worker.Handle{},
-		exits:      make(chan worker.Exit, MaxOpenRuns),
+		taskSource:  taskSource,
+		config:      config,
+		processes:   map[string]worker.Handle{},
+		personJoins: map[string]bool{},
+		exits:       make(chan worker.Exit, MaxOpenRuns),
 	}
 	defer loop.killOnPanic()
 
@@ -123,7 +132,8 @@ func send(ctx context.Context, events chan<- event.Event, changes []event.Event)
 	return ctx.Err() == nil
 }
 
-// stopAll stops every process that this copy started, all at the same time, and marks each Run Failed.
+// stopAll stops every process that this copy started, all at the same time, and marks each Run Failed. A Waiting agent
+// Run stays open, so the next start can give it a new session.
 // If Kill closes while they stop, every group gets SIGKILL at once.
 func (loop *looper) stopAll(now time.Time) []event.Event {
 	var stopping sync.WaitGroup
@@ -149,7 +159,7 @@ func (loop *looper) stopAll(now time.Time) []event.Event {
 
 	var changes []event.Event
 	for _, id := range slices.Sorted(maps.Keys(loop.processes)) {
-		changes = append(changes, loop.failOrRemember(id, "orka stopped while the Run was running", now)...)
+		changes = append(changes, loop.failUnlessWaiting(id, now)...)
 	}
 	loop.processes = map[string]worker.Handle{}
 	return append(changes, loop.saveHandles(now)...)

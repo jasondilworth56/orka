@@ -3,6 +3,7 @@ package markdown_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestATaskFileGivesATaskWithItsFields(t *testing.T) {
 	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].Marker == "" {
 		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
 	}
-	if tasks[0].Marker = ""; tasks[0] != want {
+	if tasks[0].Marker = ""; !reflect.DeepEqual(tasks[0], want) {
 		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
 	}
 }
@@ -174,9 +175,37 @@ func TestAPriorityFieldGivesTheTaskItsPriority(t *testing.T) {
 	}
 }
 
+// TestALabelsFieldGivesTheTaskItsLabels proves that the labels field gives the Task its Task Labels.
+func TestALabelsFieldGivesTheTaskItsLabels(t *testing.T) {
+	tasks, taskErrors := listTasks(t, testproject.WithTasks(t, map[string]string{"a.md": "---\nlabels: [orka:triage, bug]\n---\n"}))
+
+	if want := []string{"orka:triage", "bug"}; len(taskErrors) != 0 || len(tasks) != 1 || !reflect.DeepEqual(tasks[0].Labels, want) {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestALabelsFieldThatIsNotAListIsATaskError proves that a text where a list belongs is not read.
+func TestALabelsFieldThatIsNotAListIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\nlabels: orka:triage\n---\n"}), "line 2: cannot unmarshal")
+}
+
 // TestAnUnknownPriorityIsATaskError proves that a Priority outside high, medium and low is not read.
 func TestAnUnknownPriorityIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\npriority: urgent\n---\n"}), `unknown priority "urgent": use high, medium or low`)
+}
+
+// TestAModeFieldGivesTheTaskItsTaskMode proves that the mode field gives the Task its Task Mode.
+func TestAModeFieldGivesTheTaskItsTaskMode(t *testing.T) {
+	tasks, taskErrors := listTasks(t, testproject.WithTasks(t, map[string]string{"a.md": "---\nmode: afk\n---\n"}))
+
+	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].Mode != task.AFK {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAnUnknownModeIsATaskError proves that a Task Mode outside hitl and afk is not read.
+func TestAnUnknownModeIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\nmode: alone\n---\n"}), `unknown mode "alone": use hitl or afk`)
 }
 
 // TestNotDoneWithNoReasonIsATaskError proves that a Not Done Task must say why.

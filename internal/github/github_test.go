@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,9 +82,9 @@ func TestTheStateMappingGivesEachIssueItsTaskState(t *testing.T) {
 	tasks := listTasks(t, opened)
 
 	want := map[string]task.Task{
-		"1": {ID: "1", Title: "Ready", State: task.Ready}, "2": {ID: "2", State: task.InProgress}, "3": {ID: "3", State: task.Done},
-		"4": {ID: "4", State: task.NotDone, NotDoneReason: "punted"}, "5": {ID: "5", State: task.NotDone, NotDoneReason: "not planned"},
-		"11": {ID: "11", State: task.Done},
+		"1": {ID: "1", Title: "Ready", State: task.Ready}, "2": {ID: "2", State: task.InProgress, Labels: []string{"Orka:In Progress"}}, "3": {ID: "3", State: task.Done},
+		"4": {ID: "4", State: task.NotDone, NotDoneReason: "punted", Labels: []string{"orka:not done: punted"}}, "5": {ID: "5", State: task.NotDone, NotDoneReason: "not planned"},
+		"11": {ID: "11", State: task.Done, Labels: []string{"orka:in progress"}},
 	}
 	if len(tasks) != len(want) {
 		t.Fatalf("tasks = %+v", tasks)
@@ -91,7 +92,7 @@ func TestTheStateMappingGivesEachIssueItsTaskState(t *testing.T) {
 	for id, wanted := range want {
 		got := tasks[id]
 		got.Marker = ""
-		if got != wanted {
+		if !reflect.DeepEqual(got, wanted) {
 			t.Errorf("Task %s = %+v, want %+v", id, got, wanted)
 		}
 	}
@@ -556,6 +557,47 @@ func TestAPriorityLabelGivesItsPriorityInAnyLetterCase(t *testing.T) {
 
 	if tasks["1"].Priority != task.High || tasks["2"].Priority != task.Low {
 		t.Fatalf("priorities = %q and %q, want high and low", tasks["1"].Priority, tasks["2"].Priority)
+	}
+}
+
+// TestAHITLOrAFKLabelGivesItsTaskModeInAnyLetterCase proves that GitHub compares a Task Mode label without case.
+func TestAHITLOrAFKLabelGivesItsTaskModeInAnyLetterCase(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"HITL"}})
+	server.AddIssue(fakegithub.Issue{Number: 2, Labels: []string{"afk"}})
+	server.AddIssue(fakegithub.Issue{Number: 3})
+
+	tasks := listTasks(t, opened)
+
+	if tasks["1"].Mode != task.HITL || tasks["2"].Mode != task.AFK || tasks["3"].Mode != task.NoMode {
+		t.Fatalf("modes = %q, %q and %q, want hitl, afk and none", tasks["1"].Mode, tasks["2"].Mode, tasks["3"].Mode)
+	}
+}
+
+// TestAnIssueWithBothTheHITLAndTheAFKLabelIsATaskErrorThatNamesBoth proves that orka does not guess between two Task Modes.
+func TestAnIssueWithBothTheHITLAndTheAFKLabelIsATaskErrorThatNamesBoth(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"HITL", "AFK"}})
+
+	tasks, taskErrors, err := opened.ListTasks()
+
+	if err != nil || len(tasks) != 0 || len(taskErrors) != 1 || taskErrors[0].ID != "1" {
+		t.Fatalf("ListTasks = %v, %v, %v, want one TaskError for Task 1 and no Task", tasks, taskErrors, err)
+	}
+	if !strings.Contains(taskErrors[0].Error(), "issue 1: the issue has both the HITL and the AFK label") {
+		t.Fatalf("TaskError = %v", taskErrors[0])
+	}
+}
+
+// TestAnIssueGivesItsLabelsToTheTask proves that the Task has the labels of its issue, in the letter case that GitHub keeps.
+func TestAnIssueGivesItsLabelsToTheTask(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"Orka:Triage", "bug"}})
+
+	tasks := listTasks(t, opened)
+
+	if want := []string{"Orka:Triage", "bug"}; !reflect.DeepEqual(tasks["1"].Labels, want) {
+		t.Fatalf("labels = %q, want %q", tasks["1"].Labels, want)
 	}
 }
 

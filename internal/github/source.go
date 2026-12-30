@@ -198,6 +198,7 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 	}
 	githubSource.issues = map[int]issue{}
 	current := map[string]task.Task{}
+	var taskErrors []source.TaskError
 	for _, raw := range append(open, closed...) {
 		var read issue
 		if err := json.Unmarshal(raw, &read); err != nil {
@@ -208,6 +209,10 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 			continue
 		}
 		githubSource.issues[read.Number] = read
+		if mapped.Mode, err = modeOf(read); err != nil {
+			taskErrors = append(taskErrors, source.TaskError{Ref: "issue " + mapped.ID, ID: mapped.ID, Err: err})
+			continue
+		}
 		current[mapped.ID] = mapped
 	}
 	githubSource.keepMissingOnce(current)
@@ -216,7 +221,7 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 	for _, listed := range current {
 		tasks = append(tasks, listed)
 	}
-	return tasks, nil, nil
+	return tasks, taskErrors, nil
 }
 
 // keepMissingOnce keeps a Task at work that was there last pass but is in neither list now, for one pass.
@@ -244,7 +249,7 @@ func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
 	if read.PullRequest != nil || read.SubIssues.Total > 0 || hasLabel(read, labelSkip) || !githubSource.trusted(read) {
 		return task.Task{}, false
 	}
-	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read)}
+	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read), Labels: labelNames(read)}
 	switch {
 	case read.State == "closed" && read.StateReason == "not_planned":
 		mapped.State, mapped.NotDoneReason = task.NotDone, notDoneReason(read)
@@ -323,6 +328,15 @@ func hasLabel(read issue, name string) bool {
 	return false
 }
 
+// labelNames gives the names of the labels of the issue, or nil if it has none.
+func labelNames(read issue) []string {
+	var names []string
+	for _, each := range read.Labels {
+		names = append(names, each.Name)
+	}
+	return names
+}
+
 // priorityOf gives the highest Priority label of the issue, or NoPriority if it has none.
 func priorityOf(read issue) task.Priority {
 	for _, priority := range []task.Priority{task.High, task.Medium, task.Low} {
@@ -331,6 +345,20 @@ func priorityOf(read issue) task.Priority {
 		}
 	}
 	return task.NoPriority
+}
+
+// modeOf gives the Task Mode from the HITL or AFK label of the issue, or NoMode if it has neither.
+func modeOf(read issue) (task.Mode, error) {
+	hitl, afk := hasLabel(read, string(task.HITL)), hasLabel(read, string(task.AFK))
+	switch {
+	case hitl && afk:
+		return task.NoMode, errors.New("the issue has both the HITL and the AFK label: remove one")
+	case hitl:
+		return task.HITL, nil
+	case afk:
+		return task.AFK, nil
+	}
+	return task.NoMode, nil
 }
 
 // notDoneReason gives the reason from an orka:not done: label, or "not planned".

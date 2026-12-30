@@ -15,8 +15,8 @@ import (
 	"github.com/jasondilworth56/orka/internal/strictyaml"
 )
 
-// Version is the only Run Record format that this orka reads and writes.
-const Version = 1
+// Version is the Run Record format that this orka writes. It also reads version 1, which has no person field.
+const Version = 2
 
 // Style says how Encode writes the fields.
 type Style int
@@ -37,6 +37,7 @@ type fields struct {
 	ID        string           `yaml:"id,omitempty"`
 	Worker    string           `yaml:"worker"`
 	Model     string           `yaml:"model,omitempty"`
+	Person    bool             `yaml:"person,omitempty"`
 	State     string           `yaml:"state"`
 	Outcome   string           `yaml:"outcome,omitempty"`
 	Started   time.Time        `yaml:"started"`
@@ -59,7 +60,7 @@ type questionFields struct {
 // Encode writes the fields of a Run as YAML in the given Style.
 func Encode(written run.Run, style Style) ([]byte, error) {
 	encoded := fields{
-		Version: Version, Worker: written.Worker, Model: written.Model, State: string(written.State), Outcome: string(written.Outcome),
+		Version: Version, Worker: written.Worker, Model: written.Model, Person: written.Person, State: string(written.State), Outcome: string(written.Outcome),
 		Started: written.Started.UTC(), Ended: utcOrZero(written.Ended), Links: written.Links,
 		Failure: written.Failure, Questions: writeQuestions(written.Questions),
 	}
@@ -132,7 +133,7 @@ func Decode(header []byte, body, id string) (run.Run, error) {
 		return run.Run{}, fmt.Errorf("no version: a Run Record starts with version: %d", Version)
 	case versionOnly.Version > Version:
 		return run.Run{}, fmt.Errorf("this Run Record was written by a newer orka (version %d): upgrade orka", versionOnly.Version)
-	case versionOnly.Version != Version:
+	case versionOnly.Version != Version && versionOnly.Version != 1:
 		return run.Run{}, fmt.Errorf("this Run Record has an unknown version %d", versionOnly.Version)
 	}
 
@@ -178,7 +179,7 @@ func check(decoded fields, summary, id string) (run.Run, error) {
 		return run.Run{}, errors.New("a Run Record needs worker and started")
 	}
 	checked := run.Run{
-		ID: id, TaskID: taskID, Step: step, Worker: decoded.Worker, Model: decoded.Model, State: state, Outcome: outcome,
+		ID: id, TaskID: taskID, Step: step, Worker: decoded.Worker, Model: decoded.Model, Person: decoded.Person, State: state, Outcome: outcome,
 		Summary: summary, Links: decoded.Links, Failure: decoded.Failure, Questions: questions,
 		Started: decoded.Started, Ended: decoded.Ended,
 	}

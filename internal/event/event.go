@@ -12,16 +12,21 @@ import (
 type Kind string
 
 const (
-	TaskFound       Kind = "task found"
-	TaskChanged     Kind = "task changed"
-	TaskGone        Kind = "task gone"
-	TaskFileNotRead Kind = "task file not read"
-	SourceNotRead   Kind = "source not read"
+	TaskFound     Kind = "task found"
+	TaskChanged   Kind = "task changed"
+	TaskGone      Kind = "task gone"
+	TaskNotRead   Kind = "task not read"
+	SourceNotRead Kind = "source not read"
 
 	// RunFound is for each open Run that the first pass reads, so a screen can show Runs that an earlier copy started.
-	RunFound         Kind = "run found"
-	RunStarted       Kind = "run started"
-	RunEnded         Kind = "run ended"
+	RunFound   Kind = "run found"
+	RunStarted Kind = "run started"
+	// RunContinued is for a Waiting agent Run that orka gave a new session at start-up, because the earlier copy closed its tab.
+	RunContinued Kind = "run continued"
+	RunEnded     Kind = "run ended"
+	// StepSkipped is for a Step that orka did not run for a Task, because the Task lacks the label that the Step needs.
+	// Its Run is the Done Run with the Outcome skipped.
+	StepSkipped      Kind = "step skipped"
 	RunRecordNotRead Kind = "run record not read"
 	SourceNotWritten Kind = "source not written"
 	// TaskHasNoRun is for an In Progress Task that has no Run, so nothing will move it.
