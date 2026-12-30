@@ -117,3 +117,30 @@ func TestTheModelOfARunComesBackInEachStyle(t *testing.T) {
 		}
 	}
 }
+
+// TestWhetherAPersonJoinsComesBackInEachStyle proves that the Run Record keeps the person value that orka chose at the start.
+func TestWhetherAPersonJoinsComesBackInEachStyle(t *testing.T) {
+	written := sample()
+	written.Person = true
+	for _, style := range []runrecord.Style{runrecord.Plain, runrecord.NoDashes} {
+		encoded, err := runrecord.Encode(written, style)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		read, err := runrecord.Decode(encoded, "", written.ID)
+
+		if err != nil || !read.Person {
+			t.Fatalf("style %d: read = %+v, %v, want a person", style, read, err)
+		}
+	}
+}
+
+// TestAVersionOneRunRecordIsReadWithNoPerson proves that orka still reads the Run Records that it wrote before the person field.
+func TestAVersionOneRunRecordIsReadWithNoPerson(t *testing.T) {
+	read, err := runrecord.Decode([]byte("version: 1\nworker: claude\nstate: running\nstarted: 2026-12-28T10:00:00Z\n"), "", "fix/build-1")
+
+	if err != nil || read.Worker != "claude" || read.Person {
+		t.Fatalf("read = %+v, %v, want the Run with no person", read, err)
+	}
+}
