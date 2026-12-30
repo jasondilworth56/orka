@@ -53,17 +53,17 @@ var errEmpty = fmt.Errorf("the file is empty: add version: %d as the first line"
 type Settings struct {
 	Version int `yaml:"version"`
 	// IntervalText is the interval as written. Load reads it into Interval.
-	IntervalText string        `yaml:"interval"`
+	IntervalText string        `yaml:"interval,omitempty"`
 	Interval     time.Duration `yaml:"-"`
 	// Debug makes orka write a log file of each Run's output.
-	Debug bool `yaml:"debug"`
+	Debug bool `yaml:"debug,omitempty"`
 	// MaxAgentRuns is the maximum of agent Runs at the same time. If it is nil, AgentRunMaximum gives the default.
-	MaxAgentRuns *int `yaml:"max_agent_runs"`
+	MaxAgentRuns *int `yaml:"max_agent_runs,omitempty"`
 	// Routing false turns Routing off for this project. A project cannot turn it on: only the User Settings can.
-	Routing *bool  `yaml:"routing"`
+	Routing *bool  `yaml:"routing,omitempty"`
 	Source  Source `yaml:"source"`
 	// BaseBranch is the Base Branch. If it is empty, orka uses the repo's default branch.
-	BaseBranch string            `yaml:"base_branch"`
+	BaseBranch string            `yaml:"base_branch,omitempty"`
 	Workers    map[string]Worker `yaml:"workers"`
 	Steps      []Step            `yaml:"steps"`
 }
@@ -85,11 +85,11 @@ func (loaded Settings) RoutingOff() bool {
 type Worker struct {
 	Kind string `yaml:"kind"`
 	// Command is for a program Worker only.
-	Command string `yaml:"command"`
+	Command string `yaml:"command,omitempty"`
 	// Harness is for an agent Worker only.
-	Harness string `yaml:"harness"`
+	Harness string `yaml:"harness,omitempty"`
 	// Person says whether a person joins an agent Worker, which makes it a HITL Worker. An agent Worker must give it.
-	Person *bool `yaml:"person"`
+	Person *bool `yaml:"person,omitempty"`
 }
 
 // HasPerson reports whether a person joins the Worker.
@@ -102,12 +102,12 @@ type Step struct {
 	Name string `yaml:"name"`
 	// Kind is the Step Kind, which gives an agent its default prompt. Only a Step whose Worker is an agent has one,
 	// except triage, pull-request, rebase and unblock, which any Step can have.
-	Kind   string `yaml:"kind"`
+	Kind   string `yaml:"kind,omitempty"`
 	Worker string `yaml:"worker"`
 	// Needs names the Steps that must be Done before this Step starts.
-	Needs []string `yaml:"needs"`
+	Needs []string `yaml:"needs,omitempty"`
 	// Outcomes is the list as written. If it is nil, the Step gets the Outcomes of its Step Kind.
-	Outcomes StepOutcomes `yaml:"outcomes"`
+	Outcomes StepOutcomes `yaml:"outcomes,omitempty"`
 }
 
 // Rule says what the loop does after a Run ends with an Outcome.
@@ -326,7 +326,7 @@ func (loaded Settings) HumanStep(stepName string) bool {
 type Source struct {
 	Kind string `yaml:"kind"`
 	// Repo is owner/name, for a GitHub Source only. If it is empty, orka reads git remote origin.
-	Repo string `yaml:"repo"`
+	Repo string `yaml:"repo,omitempty"`
 }
 
 // RepoPattern is the form of a GitHub repo name. orka puts the name into API paths, so nothing else may pass.
