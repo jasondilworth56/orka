@@ -559,6 +559,35 @@ func TestAPriorityLabelGivesItsPriorityInAnyLetterCase(t *testing.T) {
 	}
 }
 
+// TestAHITLOrAFKLabelGivesItsTaskModeInAnyLetterCase proves that GitHub compares a Task Mode label without case.
+func TestAHITLOrAFKLabelGivesItsTaskModeInAnyLetterCase(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"HITL"}})
+	server.AddIssue(fakegithub.Issue{Number: 2, Labels: []string{"afk"}})
+	server.AddIssue(fakegithub.Issue{Number: 3})
+
+	tasks := listTasks(t, opened)
+
+	if tasks["1"].Mode != task.HITL || tasks["2"].Mode != task.AFK || tasks["3"].Mode != task.NoMode {
+		t.Fatalf("modes = %q, %q and %q, want hitl, afk and none", tasks["1"].Mode, tasks["2"].Mode, tasks["3"].Mode)
+	}
+}
+
+// TestAnIssueWithBothTheHITLAndTheAFKLabelIsATaskErrorThatNamesBoth proves that orka does not guess between two Task Modes.
+func TestAnIssueWithBothTheHITLAndTheAFKLabelIsATaskErrorThatNamesBoth(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"HITL", "AFK"}})
+
+	tasks, taskErrors, err := opened.ListTasks()
+
+	if err != nil || len(tasks) != 0 || len(taskErrors) != 1 || taskErrors[0].ID != "1" {
+		t.Fatalf("ListTasks = %v, %v, %v, want one TaskError for Task 1 and no Task", tasks, taskErrors, err)
+	}
+	if !strings.Contains(taskErrors[0].Error(), "issue 1: the issue has both the HITL and the AFK label") {
+		t.Fatalf("TaskError = %v", taskErrors[0])
+	}
+}
+
 // TestTheHighestPriorityLabelOfAnIssueCounts proves that two Priority labels give the higher one.
 func TestTheHighestPriorityLabelOfAnIssueCounts(t *testing.T) {
 	server, opened := openFake(t)
