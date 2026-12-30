@@ -200,11 +200,15 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 	}
 	githubSource.issues = map[int]issue{}
 	current := map[string]task.Task{}
+	parents := map[string]bool{}
 	var taskErrors []source.TaskError
 	for _, raw := range append(open, closed...) {
 		var read issue
 		if err := json.Unmarshal(raw, &read); err != nil {
 			continue
+		}
+		if read.SubIssues.Total > 0 {
+			parents[strconv.Itoa(read.Number)] = true
 		}
 		mapped, isTask := githubSource.mapIssue(read)
 		if !isTask {
@@ -217,7 +221,7 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 		}
 		current[mapped.ID] = mapped
 	}
-	githubSource.keepMissingOnce(current)
+	githubSource.keepMissingOnce(current, parents)
 	githubSource.tidyClosedLabels()
 	tasks := make([]task.Task, 0, len(current))
 	for _, listed := range current {
@@ -228,11 +232,15 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 
 // keepMissingOnce keeps a Task at work that was there last pass but is in neither list now, for one pass.
 // An issue can close between the two reads, or move between pages while orka reads them, and it must not look deleted.
-func (githubSource *Source) keepMissingOnce(current map[string]task.Task) {
+// A parent issue is not missing: orka read it and chose to drop it, so it leaves at once. If it stayed one more pass,
+// the loop could start a build Run on a Task that an agent just split.
+func (githubSource *Source) keepMissingOnce(current map[string]task.Task, parents map[string]bool) {
 	for id, previous := range githubSource.lastTasks {
 		_, listed := current[id]
 		switch {
 		case listed:
+			delete(githubSource.missing, id)
+		case parents[id]:
 			delete(githubSource.missing, id)
 		case !githubSource.missing[id] && previous.State != task.Ready:
 			// A Ready Task that left the lists may have been labelled orka:skip, so only a Task at work is kept.

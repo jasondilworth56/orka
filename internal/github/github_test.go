@@ -376,6 +376,22 @@ func TestAParentIssueIsNotATaskAfterItSplits(t *testing.T) {
 	}
 }
 
+// TestAParentIssueThatOrkaStillReadsIsNotKeptForOnePass proves that a split Task does not come back as In Progress,
+// which would let the loop start a build Run on a Task that holds no work.
+func TestAParentIssueThatOrkaStillReadsIsNotKeptForOnePass(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
+	if _, listed := listTasks(t, opened)["1"]; !listed {
+		t.Fatal("the issue is not a Task before the split")
+	}
+
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}, SubIssues: 1})
+
+	if _, listed := listTasks(t, opened)["1"]; listed {
+		t.Fatal("the parent issue is still a Task after the split")
+	}
+}
+
 // TestCreateTaskNamesTheNewIssueWhenTheParentCallFails proves that the agent can tell which issue to link by hand.
 func TestCreateTaskNamesTheNewIssueWhenTheParentCallFails(t *testing.T) {
 	server, opened := openFake(t)
