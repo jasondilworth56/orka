@@ -144,7 +144,7 @@ func (markdownSource *Source) SetWaiting(string, bool) error {
 }
 
 // CreateTask writes a new Task file, named after the title, in Ready.
-func (markdownSource *Source) CreateTask(title, body string) (task.Task, error) {
+func (markdownSource *Source) CreateTask(title, body, _ string) (task.Task, error) {
 	header, err := yaml.Marshal(struct {
 		Title string `yaml:"title"`
 	}{Title: title})

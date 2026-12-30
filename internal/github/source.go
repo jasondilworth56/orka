@@ -503,7 +503,7 @@ func (githubSource *Source) removeOrkaLabels(read issue, keep string) error {
 }
 
 // CreateTask opens a new issue, which starts as a Ready Task.
-func (githubSource *Source) CreateTask(title, body string) (task.Task, error) {
+func (githubSource *Source) CreateTask(title, body, _ string) (task.Task, error) {
 	reply, err := githubSource.client.Do("POST", "repos/"+githubSource.repo+"/issues", map[string]string{"title": title, "body": body}, "")
 	if err != nil {
 		return task.Task{}, err

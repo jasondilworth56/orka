@@ -342,7 +342,7 @@ func TestALostReplyToTheRunRecordPostFailsTheRunThatGitHubMade(t *testing.T) {
 func TestCreateTaskOpensAReadyIssue(t *testing.T) {
 	server, opened := openFake(t)
 
-	created, err := opened.CreateTask("Add a cache", "Use sqlite.")
+	created, err := opened.CreateTask("Add a cache", "Use sqlite.", "")
 
 	if err != nil || created.State != task.Ready || created.ID != "1" || server.GetIssue(1).Body != "Use sqlite." {
 		t.Fatalf("created = %+v, %v", created, err)

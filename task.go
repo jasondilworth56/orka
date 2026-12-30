@@ -38,7 +38,7 @@ func task(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	created, err := opened.CreateTask(*title, *body)
+	created, err := opened.CreateTask(*title, *body, "")
 	if err != nil {
 		return refuse(stderr, err)
 	}
