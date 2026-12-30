@@ -63,6 +63,7 @@ func (markdownSource *Source) ListTasks() ([]task.Task, []source.TaskError, erro
 	var tasks []task.Task
 	var taskErrors []source.TaskError
 	parents := map[string]bool{}
+	parentOf := map[string]string{}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -71,6 +72,7 @@ func (markdownSource *Source) ListTasks() ([]task.Task, []source.TaskError, erro
 		readTask, parentID, err := markdownSource.readTask(entry.Name(), relativePath)
 		if parentID != "" {
 			parents[parentID] = true
+			parentOf[taskID(entry.Name())] = parentID
 		}
 		if err != nil {
 			taskErrors = append(taskErrors, source.TaskError{Ref: relativePath, ID: taskID(entry.Name()), Err: err})
@@ -78,7 +80,35 @@ func (markdownSource *Source) ListTasks() ([]task.Task, []source.TaskError, erro
 		}
 		tasks = append(tasks, readTask)
 	}
-	return slices.DeleteFunc(tasks, func(listed task.Task) bool { return parents[listed.ID] }), taskErrors, nil
+	inCycle := parentCycleMembers(parentOf)
+	tasks = slices.DeleteFunc(tasks, func(listed task.Task) bool {
+		if inCycle[listed.ID] {
+			taskErrors = append(taskErrors, source.TaskError{
+				Ref: tasksFolder + "/" + listed.ID + ".md", ID: listed.ID,
+				Err: fmt.Errorf("parent %q names this Task as its own parent: remove one of the parent fields", parentOf[listed.ID]),
+			})
+			return true
+		}
+		return parents[listed.ID]
+	})
+	return tasks, taskErrors, nil
+}
+
+// parentCycleMembers gives the Tasks that are in a loop of parent fields. Without this, each of them is the parent of
+// another, so all of them would leave the list and no error would say why.
+func parentCycleMembers(parentOf map[string]string) map[string]bool {
+	members := map[string]bool{}
+	for start := range parentOf {
+		current := start
+		for steps := 0; steps <= len(parentOf); steps++ {
+			current = parentOf[current]
+			if current == start {
+				members[start] = true
+				break
+			}
+		}
+	}
+	return members
 }
 
 // TaskBody reads the body of one Task file, the text after its frontmatter.

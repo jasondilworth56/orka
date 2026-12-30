@@ -373,6 +373,20 @@ func TestATaskThatNamesItselfAsParentIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\ntitle: A\nparent: a\n---\n"}), `parent "a" is not the ID of another Task`)
 }
 
+// TestTwoTasksThatNameEachOtherAsParentAreBothATaskError proves that a loop of parent fields is named and not hidden.
+func TestTwoTasksThatNameEachOtherAsParentAreBothATaskError(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{
+		"first.md":  "---\ntitle: First\nparent: second\n---\n",
+		"second.md": "---\ntitle: Second\nparent: first\n---\n",
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(tasks) != 0 || len(taskErrors) != 2 || !strings.Contains(taskErrors[0].Err.Error(), "names this Task as its own parent") {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
 // TestCreateTaskWithAParentWritesTheParentField proves that the link lives in the file of the child.
 func TestCreateTaskWithAParentWritesTheParentField(t *testing.T) {
 	project := testproject.WithTasks(t, nil)
