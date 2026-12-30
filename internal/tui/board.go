@@ -276,6 +276,18 @@ func (board Board) moveAcrossColumns(step int) string {
 	return current.ID
 }
 
+// nearestInColumn gives the Task that takes the place of the Task with the ID id in the column ids: the one after it, or else the one before it.
+func nearestInColumn(ids []string, id string) string {
+	index := slices.Index(ids, id)
+	switch {
+	case index+1 < len(ids):
+		return ids[index+1]
+	case index > 0:
+		return ids[index-1]
+	}
+	return ""
+}
+
 // apply changes the Tasks and open Runs that an Event names, and adds its line to the recent lines.
 func (board Board) apply(received event.Event) Board {
 	board.tasks = maps.Clone(board.tasks)
@@ -284,6 +296,9 @@ func (board Board) apply(received event.Event) Board {
 	case event.TaskFound, event.TaskChanged:
 		board.tasks[received.Task.ID] = received.Task
 	case event.TaskGone:
+		if gone, listed := board.tasks[received.Task.ID]; listed && board.selected == gone.ID {
+			board.selected = nearestInColumn(board.taskIDsIn(gone.State), gone.ID)
+		}
 		delete(board.tasks, received.Task.ID)
 	case event.DrainStarted:
 		board.draining = true
