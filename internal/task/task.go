@@ -4,6 +4,7 @@ package task
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -49,9 +50,16 @@ type Task struct {
 	NotDoneReason string
 	Priority      Priority
 	Mode          Mode
+	// Labels are the Task Labels that a person put on the Task in the Source.
+	Labels []string
 	// Marker changes each time the Source changes the Task, even when no field above changes.
 	// orka writes a Task only if its Marker is still the one that orka read.
 	Marker string
+}
+
+// HasLabel reports whether the Task has the label, in any letter case, as GitHub compares labels.
+func (task Task) HasLabel(name string) bool {
+	return slices.ContainsFunc(task.Labels, func(have string) bool { return strings.EqualFold(have, name) })
 }
 
 // ParseState reads a Task State from its written name. An empty name is Ready.

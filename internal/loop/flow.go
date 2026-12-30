@@ -214,6 +214,10 @@ func stopReason(ended run.Run) string {
 }
 
 // goesOn reports whether the Run is Done with an Outcome whose rule lets the Steps that need its Step start.
+// A skipped Run always goes on, because no Step lists skipped.
 func goesOn(loaded settings.Settings, checked run.Run) bool {
+	if checked.State == run.Done && checked.Outcome == run.OutcomeSkipped {
+		return true
+	}
 	return checked.State == run.Done && loaded.OutcomeRule(checked.Step, checked.Outcome) == settings.RuleNext
 }
