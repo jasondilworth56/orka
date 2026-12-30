@@ -49,6 +49,22 @@ func TestAnIssueGoesThroughOneStepToDoneOnGitHub(t *testing.T) {
 	testproject.AssertContains(t, comments[0].Body, "**orka Run 7/build-1**", "Done on GitHub.", "<!-- orka-run")
 }
 
+// TestAnIssueWithBothTheHITLAndTheAFKLabelStartsNoRun proves that orka does not guess between two Task Modes, and says why.
+func TestAnIssueWithBothTheHITLAndTheAFKLabelStartsNoRun(t *testing.T) {
+	server := withFakeGitHub(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Both", Labels: []string{"HITL", "AFK"}})
+	server.AddIssue(fakegithub.Issue{Number: 8, Title: "Neither"})
+	folder := project(t, githubSettings(`orka report --outcome done`), nil)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Task file not read: issue 7: the issue has both the HITL and the AFK label: remove one")
+	orka.waitForLine(t, "Run ended: 8/build-1 (Done: done)")
+
+	if comments := server.Comments(7); len(comments) != 0 {
+		t.Fatalf("issue 7 has %d comments, want no Run", len(comments))
+	}
+}
+
 // TestTaskCreateOpensAnIssue proves orka task create on a GitHub Source.
 func TestTaskCreateOpensAnIssue(t *testing.T) {
 	server := withFakeGitHub(t)
