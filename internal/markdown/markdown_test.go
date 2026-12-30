@@ -363,6 +363,41 @@ func TestAParentStaysHiddenWhenItsChildFileHasAnotherProblem(t *testing.T) {
 	}
 }
 
+// TestAParentStaysHiddenWhenItsChildFileHasAYAMLSyntaxError proves that a child the YAML reader cannot read still names its parent.
+func TestAParentStaysHiddenWhenItsChildFileHasAYAMLSyntaxError(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: \"Small\nparent: big\n---\n")
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasNoClosingLine proves that a child with no closing --- line still names its parent.
+func TestAParentStaysHiddenWhenItsChildFileHasNoClosingLine(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: Small\nparent: big\n")
+}
+
+// TestAParentStaysHiddenWhenItsChildFileIndentsWithATab proves that a tab, which YAML refuses, does not hide the parent field.
+func TestAParentStaysHiddenWhenItsChildFileIndentsWithATab(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: Small\n\tparent: big\n---\n")
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasADuplicateKey proves that a key written two times does not hide the parent field.
+func TestAParentStaysHiddenWhenItsChildFileHasADuplicateKey(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: Small\ntitle: Smaller\nparent: big\n---\n")
+}
+
+// assertOnlyChildErrorIsListed checks that an In Progress parent stays hidden when small.md has this bad content.
+func assertOnlyChildErrorIsListed(t *testing.T, childContent string) {
+	t.Helper()
+	project := testproject.WithTasks(t, map[string]string{
+		"big.md":   "---\ntitle: Big\nstate: in progress\n---\n",
+		"small.md": childContent,
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(tasks) != 0 || len(taskErrors) != 1 || taskErrors[0].ID != "small" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
 // TestAParentThatIsNotATaskIDIsATaskError proves that a typo in the parent field is named.
 func TestAParentThatIsNotATaskIDIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\ntitle: A\nparent: ../b\n---\n"}), `parent "../b" is not the ID of another Task`)

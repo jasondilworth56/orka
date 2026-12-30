@@ -26,6 +26,7 @@ const (
 var (
 	taskFileName = regexp.MustCompile(`^(` + task.IDPattern + `)\.md$`)
 	taskIDRule   = regexp.MustCompile(`^` + task.IDPattern + `$`)
+	parentLine   = regexp.MustCompile(`^[ \t]*parent[ \t]*:[ \t]*(.*?)(?:[ \t]+#.*)?[ \t]*$`)
 )
 
 // Source reads the Tasks in the Tasks folder of one project.
@@ -139,11 +140,11 @@ func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task
 	if err != nil {
 		return task.Task{}, "", err
 	}
+	parentID := lenientParent(string(content), id)
 	header, _, err := frontmatter.Split(string(content))
 	if err != nil {
-		return task.Task{}, "", err
+		return task.Task{}, parentID, err
 	}
-	parentID := lenientParent(header, id)
 
 	var fields taskFields
 	// The leading newline stands for the opening --- line, so YAML line numbers match the file.
@@ -174,17 +175,38 @@ func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task
 	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason, Priority: priority, Mode: mode, Labels: fields.Labels, Marker: stamp.Marker()}, parentID, nil
 }
 
-// lenientParent reads only the parent field of a header, and gives empty unless it is the ID of another Task.
-// It ignores every other problem in the header, which the strict read reports.
-func lenientParent(header, id string) string {
-	var fields struct {
-		Parent string `yaml:"parent"`
-	}
-	_ = yaml.Unmarshal([]byte("\n"+header), &fields)
-	if !taskIDRule.MatchString(fields.Parent) || fields.Parent == id {
+// lenientParent finds the first parent line after the opening --- line of a Task file, and gives empty unless it names
+// another Task. It reads lines and not YAML, so a syntax error or a missing closing --- line does not hide the parent.
+func lenientParent(content, id string) string {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r", "\n"), "\n")
+	if strings.TrimSpace(lines[0]) != "---" {
 		return ""
 	}
-	return fields.Parent
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			return ""
+		}
+		match := parentLine.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		parentID := unquote(match[1])
+		if !taskIDRule.MatchString(parentID) || parentID == id {
+			return ""
+		}
+		return parentID
+	}
+	return ""
+}
+
+// unquote removes one pair of matching single or double quotes from value.
+func unquote(value string) string {
+	for _, quote := range []string{`"`, "'"} {
+		if len(value) >= 2 && strings.HasPrefix(value, quote) && strings.HasSuffix(value, quote) {
+			return value[1 : len(value)-1]
+		}
+	}
+	return value
 }
 
 // taskID returns the Task ID in a Task file name, or empty if the name breaks the rule.
