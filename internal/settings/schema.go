@@ -46,6 +46,12 @@ func Schema(project Settings) []byte {
 			"items":       nameFrom("The name of a Step from steps.", stepNames),
 		},
 		"outcomes": outcomesSchema(stepNames),
+		"only_with_label": map[string]any{
+			"description": "A Task Label. The Step runs only for a Task that has this label. For any other Task, orka skips the Step, and the Steps that need it start. Not for a rebase or unblock Step.",
+			"type":        "string",
+			"minLength":   1,
+			"maxLength":   maxLabelLength,
+		},
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
 		"kind": enum("The kind of Source.", SourceKinds),

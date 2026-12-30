@@ -107,3 +107,19 @@ func TestTasksWithTheSamePriorityStartInNumberOrder(t *testing.T) {
 		t.Fatalf("Task 5 does not come before Task 10 with the same Priority")
 	}
 }
+
+// TestATaskHasALabelInAnyLetterCase proves that label names compare as GitHub compares them.
+func TestATaskHasALabelInAnyLetterCase(t *testing.T) {
+	labelled := task.Task{Labels: []string{"Orka:Triage"}}
+
+	if !labelled.HasLabel("orka:triage") {
+		t.Fatal("HasLabel(\"orka:triage\") = false, want true")
+	}
+}
+
+// TestATaskDoesNotHaveALabelThatItLacks proves that HasLabel is false for another label and for no labels.
+func TestATaskDoesNotHaveALabelThatItLacks(t *testing.T) {
+	if (task.Task{Labels: []string{"bug"}}).HasLabel("orka:triage") || (task.Task{}).HasLabel("orka:triage") {
+		t.Fatal("HasLabel(\"orka:triage\") = true, want false")
+	}
+}
