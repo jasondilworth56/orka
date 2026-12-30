@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -409,6 +410,21 @@ func TestTheRKeyDoesNothingForATaskWithNoWaitingHumanRun(t *testing.T) {
 	if len(*reports) != 0 || strings.Contains(shown(model), "with the outcome") {
 		t.Fatalf("reports = %v, board:\n%s", *reports, shown(model))
 	}
+}
+
+// TestTheSelectedTaskBelowTheBottomOfAColumnIsShown proves that the column scrolls to the selected Task.
+func TestTheSelectedTaskBelowTheBottomOfAColumnIsShown(t *testing.T) {
+	events := []event.Event{}
+	for number := 1; number <= 30; number++ {
+		id := strconv.Itoa(number)
+		events = append(events, event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: id, Title: "Task " + id, State: task.Ready}})
+	}
+	model := fed(t, events...)
+	for range 29 {
+		model = pressed(model, keyDown)
+	}
+
+	testproject.AssertContains(t, shown(model), "▶30 Task 30")
 }
 
 // TestEscapeClosesTheOutcomeChoiceWithNoReport proves that a person can change their mind.

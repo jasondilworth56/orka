@@ -331,21 +331,71 @@ func (board Board) View() tea.View {
 	return view
 }
 
-// column draws the Tasks in one Task State, and says how many more there are when they do not fit.
+// column draws the Tasks in one Task State. It scrolls so that the selected Task is shown, and says how many Tasks are above or below.
 func (board Board) column(state task.State, width, height int) string {
 	ids := board.taskIDsIn(state)
 	heading := headingStyle.Foreground(lipgloss.Color(stateColours[state])).Render(fmt.Sprintf("%s (%d)", state, len(ids)))
 	lines := []string{heading}
 	selectedID := board.selectedID()
+	cards := make([][]string, len(ids))
 	for index, id := range ids {
-		card := board.card(board.tasks[id], width-2, id == selectedID)
-		if len(lines)+len(card) > height-1 {
-			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d more", len(ids)-index)))
-			break
+		cards[index] = board.card(board.tasks[id], width-2, id == selectedID)
+	}
+	if len(ids) > 0 {
+		start, end := visibleCards(cards, max(slices.Index(ids, selectedID), 0), height-1)
+		if start > 0 {
+			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d above", start)))
 		}
-		lines = append(lines, card...)
+		for _, card := range cards[start:end] {
+			lines = append(lines, card...)
+		}
+		if end < len(ids) {
+			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d more", len(ids)-end)))
+		}
 	}
 	return lipgloss.NewStyle().Width(width).PaddingRight(1).Render(strings.Join(lines, "\n"))
+}
+
+// visibleCards gives the range of cards that fits in the budget of lines, with the selected card always in it.
+// It keeps room for the "+N above" and "+N more" lines when the cards do not all fit.
+func visibleCards(cards [][]string, selected, budget int) (start, end int) {
+	markers := 0
+	for {
+		start, end = fitAround(cards, selected, budget-markers)
+		needed := 0
+		if start > 0 {
+			needed++
+		}
+		if end < len(cards) {
+			needed++
+		}
+		if needed <= markers {
+			return start, end
+		}
+		markers = needed
+	}
+}
+
+// fitAround gives the range of cards around the selected one that fits in the budget of lines, widening one card at a time.
+func fitAround(cards [][]string, selected, budget int) (start, end int) {
+	start, end = selected, selected+1
+	used := len(cards[selected])
+	for {
+		widened := false
+		if start > 0 && used+len(cards[start-1]) <= budget {
+			start--
+			used += len(cards[start])
+			widened = true
+		}
+		if end < len(cards) && used+len(cards[end]) <= budget {
+			used += len(cards[end])
+			end++
+			widened = true
+		}
+		if !widened {
+			return start, end
+		}
+	}
 }
 
 // card gives the lines for one Task: its ID and title, its Not Done Reason, and each open Run with any open Question.
