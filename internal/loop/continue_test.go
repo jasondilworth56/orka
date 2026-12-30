@@ -193,7 +193,7 @@ func TestAWaitingAgentRunWaitsForItsTaskFileToBeReadableAtStart(t *testing.T) {
 	testproject.WriteTask(t, project, "fix.md", "---\ntitle: Fix\nbogus: [\n---\n")
 
 	markdownSource, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
-	waitFor(t, events, event.TaskFileNotRead, anyEvent)
+	waitFor(t, events, event.TaskNotRead, anyEvent)
 	for _, received := range collectFor(events, 10*testInterval) {
 		if received.Kind == event.RunEnded || received.Kind == event.RunContinued {
 			t.Fatalf("orka acted on the Run before it could read its Task: %s %+v", received.Kind, received.Run)

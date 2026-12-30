@@ -41,6 +41,9 @@ const (
 	OutcomePunted Outcome = "punted"
 	OutcomeFailed Outcome = "failed"
 
+	// OutcomeSkipped is for a Step that orka did not run, because its label condition did not hold. Only orka writes it.
+	OutcomeSkipped Outcome = "skipped"
+
 	OutcomeResolved      Outcome = "resolved"
 	OutcomeCannotResolve Outcome = "cannot-resolve"
 )
@@ -75,7 +78,9 @@ type Run struct {
 	Step   string
 	Worker string
 	// Model is the model that the Model Chooser picked for an agent Run. It is empty when the Harness used its default.
-	Model   string
+	Model string
+	// Person says whether a person joins an agent Run. orka decides it when the Run starts, from the Worker and the Task Mode.
+	Person  bool
 	State   State
 	Outcome Outcome
 	Summary string

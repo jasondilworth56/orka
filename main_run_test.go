@@ -120,7 +120,7 @@ func TestAReadyTaskGoesThroughOneStepToDoneWithAScriptWorker(t *testing.T) {
 	if content := readFile(t, folder, ".tasks/fix.md"); content != "---\ntitle: Fix it\nstate: done\n---\nThe body.\n" {
 		t.Fatalf("Task file = %q", content)
 	}
-	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/build-1.md"), "version: 1\n", "state: done\n", "outcome: done\n", "All good.\n")
+	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/build-1.md"), "version: 2\n", "state: done\n", "outcome: done\n", "All good.\n")
 }
 
 // TestAReadyTaskGoesThroughTwoStepsInOrderToDone proves that a Step that needs another starts after it, from start to end.
@@ -242,6 +242,18 @@ func TestAReportOfAnOutcomeThatTheStepDoesNotHaveIsRefused(t *testing.T) {
 	}
 	if record := readFile(t, folder, ".tasks/.runs/fix/build-1.md"); record != runningRecord {
 		t.Fatalf("the Run Record changed: %q", record)
+	}
+}
+
+// TestAReportOfTheSkippedOutcomeIsRefused proves that no Worker can say that its own Step did not run.
+func TestAReportOfTheSkippedOutcomeIsRefused(t *testing.T) {
+	folder := project(t, settingsWithCommand("sleep 60", ""), map[string]string{"fix.md": "---\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", runningRecord)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-1"}, "--outcome", "skipped")
+
+	if code != 1 || stderr != "orka: the Step build has no outcome skipped: use done or failed\n" {
+		t.Fatalf("report = %q, %d", stderr, code)
 	}
 }
 
@@ -433,12 +445,12 @@ func TestASecondInterruptKillsAWorkerThatIgnoresTheFirst(t *testing.T) {
 // TestAReportOnARunRecordFromANewerOrkaChangesNothing proves that orka never writes a Run Record whose version it does not know.
 func TestAReportOnARunRecordFromANewerOrkaChangesNothing(t *testing.T) {
 	folder := project(t, validSettings, map[string]string{"fix.md": "---\n---\n"})
-	newer := strings.Replace(runningRecord, "version: 1\n", "version: 2\n", 1)
+	newer := strings.Replace(runningRecord, "version: 1\n", "version: 3\n", 1)
 	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", newer)
 
 	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-1"}, "--outcome", "done")
 
-	if code != 1 || !strings.Contains(stderr, "written by a newer orka (version 2): upgrade orka") {
+	if code != 1 || !strings.Contains(stderr, "written by a newer orka (version 3): upgrade orka") {
 		t.Fatalf("report = %q, %d", stderr, code)
 	}
 	if record := readFile(t, folder, ".tasks/.runs/fix/build-1.md"); record != newer {

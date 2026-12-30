@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -89,6 +90,7 @@ type Worker struct {
 	// Harness is for an agent Worker only.
 	Harness string `yaml:"harness"`
 	// Person says whether a person joins an agent Worker, which makes it a HITL Worker. An agent Worker must give it.
+	// A Task Mode wins over it: see PersonJoins.
 	Person *bool `yaml:"person"`
 }
 
@@ -108,6 +110,14 @@ type Step struct {
 	Needs []string `yaml:"needs"`
 	// Outcomes is the list as written. If it is nil, the Step gets the Outcomes of its Step Kind.
 	Outcomes StepOutcomes `yaml:"outcomes"`
+	// OnlyWithLabel is a Task Label. If it is set, the Step runs only for a Task that has the label (ADR 0047).
+	// It is a pointer, so the check can refuse an empty label and not read it as no label.
+	OnlyWithLabel *string `yaml:"only_with_label"`
+}
+
+// SkipsTask reports whether the Step has a label condition that the Task does not meet.
+func (step Step) SkipsTask(candidate task.Task) bool {
+	return step.OnlyWithLabel != nil && !candidate.HasLabel(*step.OnlyWithLabel)
 }
 
 // Rule says what the loop does after a Run ends with an Outcome.
@@ -313,6 +323,22 @@ func (loaded Settings) AgentKinds() []string {
 // IsAgent reports whether the named Worker is an agent.
 func (loaded Settings) IsAgent(workerName string) bool {
 	return loaded.Workers[workerName].Kind == "agent"
+}
+
+// PersonJoins reports whether a person joins a new Run of the named Worker on a Task with the Task Mode.
+// The Task Mode wins over the Worker's person value, and changes only an agent Worker.
+func (loaded Settings) PersonJoins(workerName string, mode task.Mode) bool {
+	worker := loaded.Workers[workerName]
+	if worker.Kind != "agent" {
+		return false
+	}
+	switch mode {
+	case task.HITL:
+		return true
+	case task.AFK:
+		return false
+	}
+	return worker.HasPerson()
 }
 
 // HumanStep reports whether the Worker of the named Step is a Human Worker, for whom orka starts nothing.
@@ -597,6 +623,7 @@ func checkSteps(steps []Step, workers map[string]Worker) []error {
 		}
 		problems = append(problems, checkStepKind(index, step, worker)...)
 		problems = append(problems, checkOutcomes(index, step.Outcomes)...)
+		problems = append(problems, checkOnlyWithLabel(index, step)...)
 	}
 	for index, step := range steps {
 		for _, need := range step.Needs {
@@ -679,6 +706,50 @@ func checkOutcomes(index int, outcomes StepOutcomes) []error {
 		problems = append(problems, fmt.Errorf("steps[%d].outcomes has %d Outcomes with failed: the maximum is %d, one for each key of the board", index, count, maxOutcomes))
 	}
 	return problems
+}
+
+// orkaLabels are the labels that the GitHub Source writes. A person does not put them on a Task, so a Step cannot wait for one.
+var orkaLabels = []string{"orka:in progress", "orka:waiting: human", "orka:skip"}
+
+const (
+	orkaNotDonePrefix = "orka:not done:"
+	// maxLabelLength is the longest name that GitHub gives a label.
+	maxLabelLength = 50
+)
+
+// checkOnlyWithLabel checks the label of a Step that runs only for Tasks with a label. A rebase or unblock Step has no
+// label, because a conflict or a maximum starts it and not the flow. A Step cannot list skipped, which only orka writes.
+func checkOnlyWithLabel(index int, step Step) []error {
+	var problems []error
+	if slices.ContainsFunc(step.Outcomes, func(outcome StepOutcome) bool { return outcome.Name == run.OutcomeSkipped }) {
+		problems = append(problems, fmt.Errorf("steps[%d].outcomes: %s is only for orka to write when a Step does not run", index, run.OutcomeSkipped))
+	}
+	if step.OnlyWithLabel == nil {
+		return problems
+	}
+	path := fmt.Sprintf("steps[%d].only_with_label", index)
+	label := *step.OnlyWithLabel
+	switch {
+	case label == "":
+		problems = append(problems, fmt.Errorf("%s: orka cannot read an empty label: name a label, or leave out the key", path))
+	case step.Kind == prompt.Rebase || step.Kind == prompt.Unblock:
+		problems = append(problems, fmt.Errorf("%s: orka starts a %s Step on its own, so it has no label", path, step.Kind))
+	case label != strings.TrimSpace(label):
+		problems = append(problems, fmt.Errorf("%s %q: remove the space at the start or end", path, label))
+	case len(label) > maxLabelLength:
+		problems = append(problems, fmt.Errorf("%s: a label has at most %d characters", path, maxLabelLength))
+	case strings.ContainsFunc(label, unicode.IsControl):
+		problems = append(problems, fmt.Errorf("%s: a label has no control characters", path))
+	case isOrkaLabel(label):
+		problems = append(problems, fmt.Errorf("%s %q: orka writes this label itself, so use another label", path, label))
+	}
+	return problems
+}
+
+// isOrkaLabel reports whether the GitHub Source writes the label, in any letter case, as GitHub compares labels.
+func isOrkaLabel(label string) bool {
+	lower := strings.ToLower(label)
+	return slices.Contains(orkaLabels, lower) || strings.HasPrefix(lower, orkaNotDonePrefix)
 }
 
 // checkTriage checks that a triage Step is the only Step with no needs, so each other Step needs it.

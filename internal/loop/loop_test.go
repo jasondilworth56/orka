@@ -132,8 +132,8 @@ func TestADeletedTaskFileSendsTaskGone(t *testing.T) {
 	}
 }
 
-// TestABrokenTaskFileKeepsItsTaskAndSendsTaskFileNotRead proves that a half-written file is not a deleted Task.
-func TestABrokenTaskFileKeepsItsTaskAndSendsTaskFileNotRead(t *testing.T) {
+// TestABrokenTaskFileKeepsItsTaskAndSendsTaskNotRead proves that a half-written file is not a deleted Task.
+func TestABrokenTaskFileKeepsItsTaskAndSendsTaskNotRead(t *testing.T) {
 	project := testproject.WithTasks(t, map[string]string{"a.md": "---\ntitle: A\nstate: done\n---\n"})
 	events := running(t, project)
 	next(t, events)
@@ -142,7 +142,7 @@ func TestABrokenTaskFileKeepsItsTaskAndSendsTaskFileNotRead(t *testing.T) {
 	notRead := next(t, events)
 	testproject.WriteTask(t, project, "a.md", "---\ntitle: A\nstate: done\n---\n")
 
-	if notRead.Kind != event.TaskFileNotRead || notRead.Ref != ".tasks/a.md" || notRead.Message == "" {
+	if notRead.Kind != event.TaskNotRead || notRead.Ref != ".tasks/a.md" || notRead.Message == "" {
 		t.Fatalf("Event = %+v", notRead)
 	}
 	assertQuiet(t, events)
@@ -164,7 +164,7 @@ func TestADifferentErrorInTheSameFileIsReportedAgain(t *testing.T) {
 
 	testproject.WriteTask(t, project, "a.md", "---\nstat: done\n---\n")
 
-	if again := next(t, events); again.Kind != event.TaskFileNotRead {
+	if again := next(t, events); again.Kind != event.TaskNotRead {
 		t.Fatalf("Event = %+v", again)
 	}
 }

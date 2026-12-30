@@ -80,6 +80,25 @@ func TestAnUnknownPriorityIsAnErrorThatNamesTheKnownPriorities(t *testing.T) {
 	}
 }
 
+// TestEachModeIsReadFromItsName proves the names that a Task can give for its Task Mode, and that no name is NoMode.
+func TestEachModeIsReadFromItsName(t *testing.T) {
+	want := map[string]task.Mode{"hitl": task.HITL, "afk": task.AFK, "": task.NoMode}
+	for text, wantMode := range want {
+		mode, err := task.ParseMode(text)
+		if err != nil || mode != wantMode {
+			t.Errorf("ParseMode(%q) = %q, %v, want %q", text, mode, err, wantMode)
+		}
+	}
+}
+
+// TestAnUnknownModeIsAnErrorThatNamesTheKnownModes proves that a typo in a Task Mode does not pass.
+func TestAnUnknownModeIsAnErrorThatNamesTheKnownModes(t *testing.T) {
+	_, err := task.ParseMode("alone")
+	if err == nil || err.Error() != `unknown mode "alone": use hitl or afk` {
+		t.Fatalf("ParseMode(\"alone\") error = %v", err)
+	}
+}
+
 // TestAHighPriorityTaskStartsBeforeAHigherNumberWithNoPriority proves that Priority comes before the Task number.
 func TestAHighPriorityTaskStartsBeforeAHigherNumberWithNoPriority(t *testing.T) {
 	high := task.Task{ID: "10", Priority: task.High}
@@ -105,5 +124,21 @@ func TestTasksWithTheSamePriorityStartInNumberOrder(t *testing.T) {
 	ten := task.Task{ID: "10", Priority: task.High}
 	if task.CompareStartOrder(five, ten) >= 0 {
 		t.Fatalf("Task 5 does not come before Task 10 with the same Priority")
+	}
+}
+
+// TestATaskHasALabelInAnyLetterCase proves that label names compare as GitHub compares them.
+func TestATaskHasALabelInAnyLetterCase(t *testing.T) {
+	labelled := task.Task{Labels: []string{"Orka:Triage"}}
+
+	if !labelled.HasLabel("orka:triage") {
+		t.Fatal("HasLabel(\"orka:triage\") = false, want true")
+	}
+}
+
+// TestATaskDoesNotHaveALabelThatItLacks proves that HasLabel is false for another label and for no labels.
+func TestATaskDoesNotHaveALabelThatItLacks(t *testing.T) {
+	if (task.Task{Labels: []string{"bug"}}).HasLabel("orka:triage") || (task.Task{}).HasLabel("orka:triage") {
+		t.Fatal("HasLabel(\"orka:triage\") = true, want false")
 	}
 }

@@ -34,7 +34,7 @@ func Schema(project Settings) []byte {
 		"kind":    enum("program runs a command, agent runs an agent in a Harness, human is a person.", WorkerKinds),
 		"command": text("The shell command that does the Run. Only for kind: program."),
 		"harness": enum("The Harness that runs the agent. Only for kind: agent.", Harnesses),
-		"person":  boolean("true if a person joins the agent. Only for kind: agent, which must give it."),
+		"person":  boolean("true if a person joins the agent. The Task Mode HITL or AFK wins over it. Only for kind: agent, which must give it."),
 	})
 	step := object("A Step, with the Worker that does it.", []string{"name", "worker"}, map[string]any{
 		"name":   pattern("The name of the Step.", nameRule.String()),
@@ -46,6 +46,12 @@ func Schema(project Settings) []byte {
 			"items":       nameFrom("The name of a Step from steps.", stepNames),
 		},
 		"outcomes": outcomesSchema(stepNames),
+		"only_with_label": map[string]any{
+			"description": "A Task Label. The Step runs only for a Task that has this label. For any other Task, orka skips the Step, and the Steps that need it start. Not for a rebase or unblock Step.",
+			"type":        "string",
+			"minLength":   1,
+			"maxLength":   maxLabelLength,
+		},
 	})
 	source := object("The Source that holds the Tasks.", []string{"kind"}, map[string]any{
 		"kind": enum("The kind of Source.", SourceKinds),
