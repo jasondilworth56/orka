@@ -3,6 +3,7 @@ package tui_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -236,15 +237,18 @@ var (
 	keyOne   = tea.KeyPressMsg{Code: '1', Text: "1"}
 	keyTwo   = tea.KeyPressMsg{Code: '2', Text: "2"}
 	keyThree = tea.KeyPressMsg{Code: '3', Text: "3"}
+	keyUp    = tea.KeyPressMsg{Code: tea.KeyUp}
 	keyDown  = tea.KeyPressMsg{Code: tea.KeyDown}
+	keyLeft  = tea.KeyPressMsg{Code: tea.KeyLeft}
+	keyRight = tea.KeyPressMsg{Code: tea.KeyRight}
 	keyEsc   = tea.KeyPressMsg{Code: tea.KeyEscape}
 )
 
-// TestTheRKeyEndsTheFirstHumanRunThatWaitsWithTheChosenOutcome proves that the key is a front for orka report.
-func TestTheRKeyEndsTheFirstHumanRunThatWaitsWithTheChosenOutcome(t *testing.T) {
+// TestTheRKeyEndsTheWaitingHumanRunOfTheSelectedTask proves that the key is a front for orka report.
+func TestTheRKeyEndsTheWaitingHumanRunOfTheSelectedTask(t *testing.T) {
 	model, reports := humanBoard(t, nil)
 
-	model = pressed(model, keyR, keyOne)
+	model = pressed(model, keyDown, keyR, keyOne)
 
 	if len(*reports) != 1 || (*reports)[0] != (report{"b/merge-1", run.OutcomeDone}) {
 		t.Fatalf("reports = %v", *reports)
@@ -256,7 +260,7 @@ func TestTheRKeyEndsTheFirstHumanRunThatWaitsWithTheChosenOutcome(t *testing.T) 
 func TestTheKeyOffersOnlyTheOutcomesThatOrkaReportAccepts(t *testing.T) {
 	model, reports := humanBoard(t, nil)
 
-	model = pressed(model, keyR)
+	model = pressed(model, keyDown, keyR)
 
 	testproject.AssertContains(t, shown(model), "End the Run b/merge-1 with the outcome: 1 done · 2 failed · Esc cancels")
 	pressed(model, keyThree)
@@ -290,8 +294,8 @@ func TestTheKeyOffersSplitAndPuntedForAHumanTriageRun(t *testing.T) {
 	}
 }
 
-// TestTheDownKeyChoosesTheNextHumanRun proves that the person can end any human Run that waits, not only the first.
-func TestTheDownKeyChoosesTheNextHumanRun(t *testing.T) {
+// TestTheDownKeySelectsTheNextTaskInTheColumn proves that down moves the selection one Task down its column.
+func TestTheDownKeySelectsTheNextTaskInTheColumn(t *testing.T) {
 	model, reports := humanBoard(t, nil)
 
 	pressed(model, keyDown, keyDown, keyR, keyTwo)
@@ -301,13 +305,101 @@ func TestTheDownKeyChoosesTheNextHumanRun(t *testing.T) {
 	}
 }
 
+// TestTheUpKeySelectsThePreviousTaskInTheColumn proves that up moves the selection one Task up its column.
+func TestTheUpKeySelectsThePreviousTaskInTheColumn(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	pressed(model, keyDown, keyDown, keyUp, keyR, keyOne)
+
+	if len(*reports) != 1 || (*reports)[0] != (report{"b/merge-1", run.OutcomeDone}) {
+		t.Fatalf("reports = %v", *reports)
+	}
+}
+
+// mergeReporter gives People whose merge Step has a Human Worker, and whose reports go into the list.
+func mergeReporter(reports *[]report) tui.People {
+	return tui.People{
+		HumanStep:    func(step string) bool { return step == "merge" },
+		StepOutcomes: outcomesOfStep,
+		Report: func(runID string, outcome run.Outcome) error {
+			*reports = append(*reports, report{runID, outcome})
+			return nil
+		},
+	}
+}
+
+// TestTheArrowKeysSelectATaskInEachColumn proves that the selection moves across all four columns.
+func TestTheArrowKeysSelectATaskInEachColumn(t *testing.T) {
+	var reports []report
+	model := fedWith(t, mergeReporter(&reports),
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.Ready}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "c", State: task.Done}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "d", State: task.NotDone}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "c/merge-1", TaskID: "c", Step: "merge", Worker: "human", State: run.Waiting}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "d/merge-1", TaskID: "d", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	pressed(model, keyRight, keyR, keyOne, keyRight, keyR, keyOne, keyRight, keyR, keyOne)
+
+	want := []report{{"b/merge-1", run.OutcomeDone}, {"c/merge-1", run.OutcomeDone}, {"d/merge-1", run.OutcomeDone}}
+	if !slices.Equal(reports, want) {
+		t.Fatalf("reports = %v, want %v", reports, want)
+	}
+}
+
+// TestTheRightKeySkipsColumnsWithNoTasks proves that the selection moves to the next column that has Tasks.
+func TestTheRightKeySkipsColumnsWithNoTasks(t *testing.T) {
+	var reports []report
+	model := fedWith(t, mergeReporter(&reports),
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.Ready}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "d", State: task.NotDone}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "d/merge-1", TaskID: "d", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	pressed(model, keyRight, keyR, keyOne)
+
+	if len(reports) != 1 || reports[0] != (report{"d/merge-1", run.OutcomeDone}) {
+		t.Fatalf("reports = %v", reports)
+	}
+}
+
+// TestTheLeftKeySkipsColumnsWithNoTasks proves that the selection moves back to the previous column that has Tasks.
+func TestTheLeftKeySkipsColumnsWithNoTasks(t *testing.T) {
+	var reports []report
+	model := fedWith(t, mergeReporter(&reports),
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.Ready}},
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "d", State: task.NotDone}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/merge-1", TaskID: "a", Step: "merge", Worker: "human", State: run.Waiting}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "d/merge-1", TaskID: "d", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	pressed(model, keyRight, keyLeft, keyR, keyOne)
+
+	if len(reports) != 1 || reports[0] != (report{"a/merge-1", run.OutcomeDone}) {
+		t.Fatalf("reports = %v", reports)
+	}
+}
+
+// TestTheRKeyDoesNothingForATaskWithNoWaitingHumanRun proves that r needs a human Run that waits on the selected Task.
+func TestTheRKeyDoesNothingForATaskWithNoWaitingHumanRun(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	model = pressed(model, keyR, keyOne)
+
+	if len(*reports) != 0 || strings.Contains(shown(model), "with the outcome") {
+		t.Fatalf("reports = %v, board:\n%s", *reports, shown(model))
+	}
+}
+
 // TestEscapeClosesTheOutcomeChoiceWithNoReport proves that a person can change their mind.
 func TestEscapeClosesTheOutcomeChoiceWithNoReport(t *testing.T) {
 	model, reports := humanBoard(t, nil)
 
-	model = pressed(model, keyR, keyEsc, keyOne)
+	model = pressed(model, keyDown, keyR, keyEsc, keyOne)
 
-	if len(*reports) != 0 || !strings.Contains(shown(model), "↑/↓ chooses a human Run") {
+	if len(*reports) != 0 || !strings.Contains(shown(model), "r ends its waiting human Run") {
 		t.Fatalf("reports = %v, board:\n%s", *reports, shown(model))
 	}
 }
@@ -316,7 +408,7 @@ func TestEscapeClosesTheOutcomeChoiceWithNoReport(t *testing.T) {
 func TestTheBoardShowsWhyAReportFailed(t *testing.T) {
 	model, _ := humanBoard(t, errors.New("the Run b/merge-1 has already ended (Done)"))
 
-	model = pressed(model, keyR, keyOne)
+	model = pressed(model, keyDown, keyR, keyOne)
 
 	testproject.AssertContains(t, shown(model), "Cannot end the Run b/merge-1: the Run b/merge-1 has already ended (Done)")
 }
@@ -330,7 +422,7 @@ func TestTheRKeyIgnoresARunWhoseStepHasNoHumanWorker(t *testing.T) {
 
 	model = pressed(model, keyR)
 
-	if board := shown(model); strings.Contains(board, "with the outcome") || strings.Contains(board, "▶") {
+	if board := shown(model); strings.Contains(board, "with the outcome") {
 		t.Fatalf("board:\n%s", board)
 	}
 }
