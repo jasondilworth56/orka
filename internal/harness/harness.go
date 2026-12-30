@@ -2,8 +2,11 @@
 package harness
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -15,6 +18,17 @@ import (
 // ClaudeCode is the name of the Claude Code Harness in the Project Settings.
 const ClaudeCode = "claude-code"
 
+// Pi is the name of the Pi Harness in the Project Settings.
+const Pi = "pi"
+
+// Program gives the name of the program that runs the named Harness.
+func Program(name string) string {
+	if name == ClaudeCode {
+		return "claude"
+	}
+	return name
+}
+
 // CacheMaxAge is how long orka uses a cached list of models before it lists them again.
 const CacheMaxAge = 24 * time.Hour
 
@@ -22,6 +36,8 @@ const (
 	cacheVersion   = 1
 	cacheSubfolder = "models"
 	maxCacheSize   = 64 << 10
+	// listTimeout limits pi --list-models, so a Harness that hangs cannot stop the loop.
+	listTimeout = 30 * time.Second
 )
 
 // cachedList is the file in the cache that holds the models of one Harness.
@@ -60,8 +76,32 @@ func list(name string) ([]string, error) {
 	switch name {
 	case ClaudeCode:
 		return []string{"haiku", "sonnet", "opus"}, nil
+	case Pi:
+		return listPi()
 	}
 	return nil, fmt.Errorf("orka does not know the models of the Harness %q", name)
+}
+
+// listPi gives each model in the table of pi --list-models as provider/model, which its --model takes.
+func listPi() ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "pi", "--list-models").Output()
+	if err != nil {
+		return nil, fmt.Errorf("pi --list-models: %w", err)
+	}
+	var models []string
+	for index, line := range strings.Split(string(output), "\n") {
+		columns := strings.Fields(line)
+		if index == 0 || len(columns) < 2 {
+			continue
+		}
+		models = append(models, columns[0]+"/"+columns[1])
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("pi --list-models gave no models")
+	}
+	return models, nil
 }
 
 // readCache reads a cached list, and reports false if there is none that orka can use.

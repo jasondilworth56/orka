@@ -135,7 +135,13 @@ func killFakeTabs(state string) {
 // FakeClaude writes an executable stand-in for claude that runs script with sh, and returns its path.
 func FakeClaude(t *testing.T, script string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "claude")
+	return FakeHarness(t, "claude", script)
+}
+
+// FakeHarness writes an executable stand-in for the named program that runs script with sh, and returns its path.
+func FakeHarness(t *testing.T, program, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), program)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // The fake must be executable.
 		t.Fatal(err)
 	}
