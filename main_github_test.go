@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/testproject"
 	"github.com/jasondilworth56/orka/internal/testtools/fakegithub"
@@ -191,5 +192,31 @@ func TestAfterTheGitHubAppSignOutOrkaUsesThePersonsToken(t *testing.T) {
 
 	if _, stderr, code := runOrka(t, folder, nil, "task", "create", "--title", "Add a cache"); code != 0 || server.GetIssue(1).Author != server.Login {
 		t.Fatalf("task create = %q, %d; author = %q", stderr, code, server.GetIssue(1).Author)
+	}
+}
+
+// TestATaskThatADesignRunSplitsGetsNoBuildRunAndDoesNotBecomeNotDone proves the goal of the split:
+// the Task becomes a parent, and orka gives it no more Steps.
+func TestATaskThatADesignRunSplitsGetsNoBuildRunAndDoesNotBecomeNotDone(t *testing.T) {
+	server := withFakeGitHub(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Big"})
+	// Only the Run of Task 7 splits it, so the new Task does not split again.
+	splitCommand := `case "$ORKA_RUN" in 7/*) orka task create --title Small;; esac; orka report --outcome done --summary Designed.`
+	settingsText := "version: 1\ninterval: 5s\nsource:\n  kind: github\n  repo: " + fakegithub.Repo + "\nworkers:\n" +
+		"  designer:\n    kind: program\n    command: '" + splitCommand + "'\n" +
+		"  builder:\n    kind: program\n    command: 'orka report --outcome done'\n" +
+		"steps:\n  - name: design\n    worker: designer\n  - name: build\n    worker: builder\n    needs: [design]\n"
+	orka := start(t, project(t, settingsText, nil))
+
+	orka.waitForLine(t, "Run ended: 7/design-1 (Done: done) Designed.")
+	lines := orka.linesFor(12 * time.Second)
+
+	for _, line := range lines {
+		if strings.Contains(line, "7/build-1") || strings.Contains(line, "Task changed: 7 ") {
+			t.Fatalf("orka did more with the parent Task: %q", line)
+		}
+	}
+	if parent := server.GetIssue(7); parent.State != "open" || server.GetIssue(8).Parent != 7 {
+		t.Fatalf("parent = %+v, child parent = %d", parent, server.GetIssue(8).Parent)
 	}
 }
