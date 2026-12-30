@@ -90,6 +90,7 @@ type Worker struct {
 	// Harness is for an agent Worker only.
 	Harness string `yaml:"harness"`
 	// Person says whether a person joins an agent Worker, which makes it a HITL Worker. An agent Worker must give it.
+	// A Task Mode wins over it: see PersonJoins.
 	Person *bool `yaml:"person"`
 }
 
@@ -322,6 +323,22 @@ func (loaded Settings) AgentKinds() []string {
 // IsAgent reports whether the named Worker is an agent.
 func (loaded Settings) IsAgent(workerName string) bool {
 	return loaded.Workers[workerName].Kind == "agent"
+}
+
+// PersonJoins reports whether a person joins a new Run of the named Worker on a Task with the Task Mode.
+// The Task Mode wins over the Worker's person value, and changes only an agent Worker.
+func (loaded Settings) PersonJoins(workerName string, mode task.Mode) bool {
+	worker := loaded.Workers[workerName]
+	if worker.Kind != "agent" {
+		return false
+	}
+	switch mode {
+	case task.HITL:
+		return true
+	case task.AFK:
+		return false
+	}
+	return worker.HasPerson()
 }
 
 // HumanStep reports whether the Worker of the named Step is a Human Worker, for whom orka starts nothing.

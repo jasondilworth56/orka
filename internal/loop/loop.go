@@ -64,6 +64,9 @@ type looper struct {
 	// unwrittenFailures holds each failure that orka could not write, by Run ID, so a later pass tries it again
 	// and the Run does not stay open for ever.
 	unwrittenFailures map[string]string
+	// personJoins holds whether a person joins each agent Run that this copy started, by Run ID. The alone-time limit
+	// reads it, not the Run Record, because the agent can write its own Run Record.
+	personJoins map[string]bool
 }
 
 // Run ends the Runs of an earlier copy, then makes one pass at once and one pass each interval until ctx ends.
@@ -75,10 +78,11 @@ func Run(ctx context.Context, taskSource source.Source, config Config, events ch
 	defer ticker.Stop()
 
 	loop := &looper{
-		taskSource: taskSource,
-		config:     config,
-		processes:  map[string]worker.Handle{},
-		exits:      make(chan worker.Exit, MaxOpenRuns),
+		taskSource:  taskSource,
+		config:      config,
+		processes:   map[string]worker.Handle{},
+		personJoins: map[string]bool{},
+		exits:       make(chan worker.Exit, MaxOpenRuns),
 	}
 	defer loop.killOnPanic()
 

@@ -78,7 +78,9 @@ type Run struct {
 	Step   string
 	Worker string
 	// Model is the model that the Model Chooser picked for an agent Run. It is empty when the Harness used its default.
-	Model   string
+	Model string
+	// Person says whether a person joins an agent Run. orka decides it when the Run starts, from the Worker and the Task Mode.
+	Person  bool
 	State   State
 	Outcome Outcome
 	Summary string

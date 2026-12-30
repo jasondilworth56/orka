@@ -198,6 +198,7 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 	}
 	githubSource.issues = map[int]issue{}
 	current := map[string]task.Task{}
+	var taskErrors []source.TaskError
 	for _, raw := range append(open, closed...) {
 		var read issue
 		if err := json.Unmarshal(raw, &read); err != nil {
@@ -208,6 +209,10 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 			continue
 		}
 		githubSource.issues[read.Number] = read
+		if mapped.Mode, err = modeOf(read); err != nil {
+			taskErrors = append(taskErrors, source.TaskError{Ref: "issue " + mapped.ID, ID: mapped.ID, Err: err})
+			continue
+		}
 		current[mapped.ID] = mapped
 	}
 	githubSource.keepMissingOnce(current)
@@ -216,7 +221,7 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 	for _, listed := range current {
 		tasks = append(tasks, listed)
 	}
-	return tasks, nil, nil
+	return tasks, taskErrors, nil
 }
 
 // keepMissingOnce keeps a Task at work that was there last pass but is in neither list now, for one pass.
@@ -340,6 +345,20 @@ func priorityOf(read issue) task.Priority {
 		}
 	}
 	return task.NoPriority
+}
+
+// modeOf gives the Task Mode from the HITL or AFK label of the issue, or NoMode if it has neither.
+func modeOf(read issue) (task.Mode, error) {
+	hitl, afk := hasLabel(read, string(task.HITL)), hasLabel(read, string(task.AFK))
+	switch {
+	case hitl && afk:
+		return task.NoMode, errors.New("the issue has both the HITL and the AFK label: remove one")
+	case hitl:
+		return task.HITL, nil
+	case afk:
+		return task.AFK, nil
+	}
+	return task.NoMode, nil
 }
 
 // notDoneReason gives the reason from an orka:not done: label, or "not planned".

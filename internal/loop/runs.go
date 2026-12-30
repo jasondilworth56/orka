@@ -288,7 +288,10 @@ func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings
 	}
 	// The pass read the Source after now, so a Run that it needs can have ended after now. readFlow counts a Run only if it
 	// started after its needs ended, and stopStaleRuns stops one that does not count.
-	created, err := loop.taskSource.CreateRun(run.Run{TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, State: state, Started: time.Now()})
+	created, err := loop.taskSource.CreateRun(run.Run{
+		TaskID: ready.ID, Step: step.Name, Worker: step.Worker, Model: model, Person: loop.config.Settings.PersonJoins(step.Worker, ready.Mode),
+		State: state, Started: time.Now(),
+	})
 	if err != nil {
 		loop.rememberStartFailed(ready)
 		return false, append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
@@ -301,6 +304,7 @@ func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings
 	}
 	if handle != nil {
 		loop.processes[created.ID] = handle
+		loop.personJoins[created.ID] = created.Person
 	}
 	if tab, isTab := handle.(*worker.Tab); isTab {
 		if err := tab.NameAfterRun(created.ID); err != nil {
@@ -403,7 +407,7 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		return nil, err
 	}
 	input := prompt.Input{
-		Kind: step.Kind, Task: ready, Body: body, Person: loop.config.Settings.Workers[created.Worker].HasPerson(), Orka: loop.config.Orka,
+		Kind: step.Kind, Task: ready, Body: body, Person: created.Person, Orka: loop.config.Orka,
 		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch,
 		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
 		EarlierRuns: len(run.EarlierRuns(slices.Collect(maps.Values(loop.memory.runs)), created)) > 0,
@@ -500,6 +504,7 @@ func (loop *looper) endTab(id, failure string) string {
 	captured := worker.Capture(tab.Block())
 	tab.Stop()
 	delete(loop.processes, id)
+	delete(loop.personJoins, id)
 	worker.RemovePrompt(loop.config.ProjectFolder, id)
 	if strings.TrimSpace(captured) == "" {
 		return failure
@@ -584,11 +589,10 @@ func (loop *looper) closeEndedTabs(runsByTask map[string][]run.Run, now time.Tim
 			if _, isTab := loop.processes[checked.ID].(*worker.Tab); !isTab {
 				continue
 			}
-			stepWorker, _ := loop.config.Settings.StepWorker(checked.Step)
 			switch {
 			case checked.State.Ended():
 				loop.endTab(checked.ID, "")
-			case !stepWorker.HasPerson() && now.Sub(checked.Started) > MaxAloneTime:
+			case !loop.personJoins[checked.ID] && now.Sub(checked.Started) > MaxAloneTime:
 				failure := loop.endTab(checked.ID, fmt.Sprintf("the agent worked alone for %s and gave no report", MaxAloneTime))
 				changes = append(changes, loop.failOrRemember(checked.ID, failure, now)...)
 			}
