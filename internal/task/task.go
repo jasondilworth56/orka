@@ -32,6 +32,15 @@ const (
 	NoPriority Priority = ""
 )
 
+// Mode is the Task Mode: whether a person joins the agent Runs of a Task, as its Source names it. NoMode is the empty name.
+type Mode string
+
+const (
+	HITL   Mode = "hitl"
+	AFK    Mode = "afk"
+	NoMode Mode = ""
+)
+
 // Task is one piece of work that must go from not done to done.
 type Task struct {
 	ID            string
@@ -39,6 +48,7 @@ type Task struct {
 	State         State
 	NotDoneReason string
 	Priority      Priority
+	Mode          Mode
 	// Marker changes each time the Source changes the Task, even when no field above changes.
 	// orka writes a Task only if its Marker is still the one that orka read.
 	Marker string
@@ -62,6 +72,15 @@ func ParsePriority(text string) (Priority, error) {
 		return priority, nil
 	}
 	return "", fmt.Errorf("unknown priority %q: use high, medium or low", text)
+}
+
+// ParseMode reads a Task Mode from its written name. An empty name is NoMode.
+func ParseMode(text string) (Mode, error) {
+	switch mode := Mode(text); mode {
+	case NoMode, HITL, AFK:
+		return mode, nil
+	}
+	return "", fmt.Errorf("unknown mode %q: use hitl or afk", text)
 }
 
 // String gives the name of the Task State from the glossary.

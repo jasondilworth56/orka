@@ -80,6 +80,25 @@ func TestAnUnknownPriorityIsAnErrorThatNamesTheKnownPriorities(t *testing.T) {
 	}
 }
 
+// TestEachModeIsReadFromItsName proves the names that a Task can give for its Task Mode, and that no name is NoMode.
+func TestEachModeIsReadFromItsName(t *testing.T) {
+	want := map[string]task.Mode{"hitl": task.HITL, "afk": task.AFK, "": task.NoMode}
+	for text, wantMode := range want {
+		mode, err := task.ParseMode(text)
+		if err != nil || mode != wantMode {
+			t.Errorf("ParseMode(%q) = %q, %v, want %q", text, mode, err, wantMode)
+		}
+	}
+}
+
+// TestAnUnknownModeIsAnErrorThatNamesTheKnownModes proves that a typo in a Task Mode does not pass.
+func TestAnUnknownModeIsAnErrorThatNamesTheKnownModes(t *testing.T) {
+	_, err := task.ParseMode("alone")
+	if err == nil || err.Error() != `unknown mode "alone": use hitl or afk` {
+		t.Fatalf("ParseMode(\"alone\") error = %v", err)
+	}
+}
+
 // TestAHighPriorityTaskStartsBeforeAHigherNumberWithNoPriority proves that Priority comes before the Task number.
 func TestAHighPriorityTaskStartsBeforeAHigherNumberWithNoPriority(t *testing.T) {
 	high := task.Task{ID: "10", Priority: task.High}
