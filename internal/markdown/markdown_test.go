@@ -179,6 +179,20 @@ func TestAnUnknownPriorityIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\npriority: urgent\n---\n"}), `unknown priority "urgent": use high, medium or low`)
 }
 
+// TestAModeFieldGivesTheTaskItsTaskMode proves that the mode field gives the Task its Task Mode.
+func TestAModeFieldGivesTheTaskItsTaskMode(t *testing.T) {
+	tasks, taskErrors := listTasks(t, testproject.WithTasks(t, map[string]string{"a.md": "---\nmode: afk\n---\n"}))
+
+	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].Mode != task.AFK {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAnUnknownModeIsATaskError proves that a Task Mode outside hitl and afk is not read.
+func TestAnUnknownModeIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\nmode: alone\n---\n"}), `unknown mode "alone": use hitl or afk`)
+}
+
 // TestNotDoneWithNoReasonIsATaskError proves that a Not Done Task must say why.
 func TestNotDoneWithNoReasonIsATaskError(t *testing.T) {
 	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\nstate: not done\n---\n"}), "reason")

@@ -35,6 +35,7 @@ type taskFields struct {
 	State    string `yaml:"state"`
 	Reason   string `yaml:"reason"`
 	Priority string `yaml:"priority"`
+	Mode     string `yaml:"mode"`
 }
 
 // Open returns the Markdown Source of projectFolder, or an error if its Tasks folder is not a real folder.
@@ -114,13 +115,17 @@ func (markdownSource *Source) readTask(fileName, relativePath string) (task.Task
 	if err != nil {
 		return task.Task{}, err
 	}
+	mode, err := task.ParseMode(fields.Mode)
+	if err != nil {
+		return task.Task{}, err
+	}
 	if state == task.NotDone && fields.Reason == "" {
 		return task.Task{}, errors.New("state is not done, so add a reason, such as punted, split or failed")
 	}
 	if state != task.NotDone && fields.Reason != "" {
 		return task.Task{}, errors.New("a reason is only for state: not done")
 	}
-	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason, Priority: priority, Marker: stamp.Marker()}, nil
+	return task.Task{ID: id, Title: fields.Title, State: state, NotDoneReason: fields.Reason, Priority: priority, Mode: mode, Marker: stamp.Marker()}, nil
 }
 
 // taskID returns the Task ID in a Task file name, or empty if the name breaks the rule.
