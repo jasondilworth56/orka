@@ -358,7 +358,7 @@ func TestEveryWorkerAndStepProblemIsNamedAtOnce(t *testing.T) {
 
 	testproject.AssertContains(t, message,
 		`worker name "Bad_Name"`,
-		`unknown workers.Bad_Name.kind "robot": use program, agent or human`,
+		`unknown workers.Bad_Name.kind "robot": use program, agent, human or merge-queue`,
 		"workers.no-command.command is missing",
 		`steps[0].name "../x"`,
 		"steps[0].worker is missing",
@@ -905,4 +905,37 @@ func TestTheUnblockStepIsNotTheFirstStepEvenWithNoNeeds(t *testing.T) {
 	if first, found := loaded.FirstStep(); !found || first.Name != "build" {
 		t.Fatalf("first = %+v, found = %v", first, found)
 	}
+}
+
+const withMergeQueue = "version: 1\nsource:\n  kind: github\n  repo: owner/project\nworkers:\n  queue:\n    kind: merge-queue\n" +
+	"steps:\n  - name: merge\n    worker: queue\n"
+
+// TestAMergeQueueStepWithNoKindLoads proves the settings of the Merge Queue that the docs show.
+func TestAMergeQueueStepWithNoKindLoads(t *testing.T) {
+	loaded, err := settings.Load(projectWithSettings(t, withMergeQueue))
+
+	if err != nil || !loaded.MergeQueueStep("merge") || !loaded.HasMergeQueue() {
+		t.Fatalf("Load = %v; merge queue Step = %v", err, loaded.MergeQueueStep("merge"))
+	}
+}
+
+// TestAMergeQueueWithAMarkdownSourceIsRefused proves that the Merge Queue needs GitHub pull requests.
+func TestAMergeQueueWithAMarkdownSourceIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withMergeQueue, "  kind: github\n  repo: owner/project\n", "  kind: markdown\n", 1)))
+
+	testproject.AssertContains(t, message, "workers.queue: the merge queue merges GitHub pull requests, so it needs source kind: github")
+}
+
+// TestAMergeQueueStepWithAKindIsRefused proves that the Merge Queue Step has no Step Kind.
+func TestAMergeQueueStepWithAKindIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withMergeQueue, "    worker: queue\n", "    worker: queue\n    kind: merge\n", 1)))
+
+	testproject.AssertContains(t, message, "steps[0].kind is not for a Step whose Worker is the merge queue")
+}
+
+// TestAMergeQueueWithACommandIsRefused proves that orka runs the Merge Queue itself.
+func TestAMergeQueueWithACommandIsRefused(t *testing.T) {
+	message := loadError(t, projectWithSettings(t, strings.Replace(withMergeQueue, "    kind: merge-queue\n", "    kind: merge-queue\n    command: x\n", 1)))
+
+	testproject.AssertContains(t, message, "workers.queue: the merge queue takes no command, harness or person")
 }

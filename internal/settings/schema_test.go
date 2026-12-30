@@ -168,9 +168,10 @@ func TestEachSourceKindInTheSchemaPassesTheStartUpCheck(t *testing.T) {
 // TestEachWorkerKindInTheSchemaPassesTheStartUpCheck proves that the schema lists no Worker kind that orka refuses.
 func TestEachWorkerKindInTheSchemaPassesTheStartUpCheck(t *testing.T) {
 	fieldsOfKind := map[string]string{
-		"program": "    command: ./do.sh\n",
-		"agent":   "    harness: claude-code\n    person: false\n",
-		"human":   "",
+		"program":     "    command: ./do.sh\n",
+		"agent":       "    harness: claude-code\n    person: false\n",
+		"human":       "",
+		"merge-queue": "",
 	}
 	for _, kind := range enumValues(t, "workers", "*", "kind") {
 		fields, known := fieldsOfKind[kind]
@@ -178,7 +179,11 @@ func TestEachWorkerKindInTheSchemaPassesTheStartUpCheck(t *testing.T) {
 			t.Errorf("the schema lists Worker kind %q, which this test does not know", kind)
 			continue
 		}
-		assertLoads(t, "version: 1\nsource:\n  kind: markdown\nworkers:\n  someone:\n    kind: "+kind+"\n"+fields)
+		sourceKind := "markdown"
+		if kind == settings.MergeQueue {
+			sourceKind = "github"
+		}
+		assertLoads(t, "version: 1\nsource:\n  kind: "+sourceKind+"\nworkers:\n  someone:\n    kind: "+kind+"\n"+fields)
 	}
 }
 
