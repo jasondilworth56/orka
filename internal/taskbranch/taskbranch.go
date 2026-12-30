@@ -144,6 +144,15 @@ func rebaseApart(projectFolder, commit, onto string) (string, error) {
 	return gittrack.Run(folder, "rev-parse", "--verify", "HEAD")
 }
 
+// Find gives the name of the branch that already belongs to a Task, local or on origin, or "" if there is none.
+func Find(projectFolder string, source settings.Source, id string) (string, error) {
+	ref, err := find(projectFolder, source, id)
+	if err != nil || ref == "" {
+		return "", err
+	}
+	return checked(strings.TrimPrefix(strings.TrimPrefix(ref, localRefs), originRefs))
+}
+
 // find gives the full ref of the branch that already belongs to a Task, local before origin, or "" if there is none.
 // A Task keeps its first name, so a new title does not give it a second branch.
 func find(projectFolder string, source settings.Source, id string) (string, error) {
@@ -226,6 +235,11 @@ func push(projectFolder, name string, extra ...string) error {
 // The loop waits for the fetch, so it has the same limits as a push.
 func FetchBase(projectFolder, base string) error {
 	return withOrigin(projectFolder, "fetch", "--quiet", "origin", "+"+localRefs+base+":"+originRefs+base)
+}
+
+// Fetch gets a branch from origin, if the repo has origin, such as a Task Branch that the code host changed.
+func Fetch(projectFolder, name string) error {
+	return withOrigin(projectFolder, "fetch", "--quiet", "origin", "+"+localRefs+name+":"+originRefs+name)
 }
 
 // withOrigin runs a git command that talks to origin, if the repo has origin. It never asks for a password and gives up
