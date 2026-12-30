@@ -72,8 +72,12 @@ type Board struct {
 	draining bool
 	// confirmingDrain is true after the first d, until the next key.
 	confirmingDrain bool
-	// selected is the ID of the human Run that the r key ends. If that Run is not waiting, the first one that waits is selected.
+	// selected is the ID of the Task that the arrow keys move and the r key acts on. If it is empty or not on the board, the first Task on the board is selected.
 	selected string
+	// askingRuns holds the waiting human Runs of the selected Task while the person picks one of them.
+	askingRuns []run.Run
+	// chosen is the Run that the Outcome choice ends, while choosing is true.
+	chosen   run.Run
 	choosing bool
 	notice   string
 	width    int
@@ -118,22 +122,26 @@ func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return board, nil
 }
 
-// press applies one key. While the person chooses an Outcome, only Ctrl-C, Esc and the Outcome numbers do something.
+// press applies one key. While the person picks a Run or an Outcome, only Ctrl-C, Esc and the number keys do something.
 func (board Board) press(key string) (Board, tea.Cmd) {
 	if key == "ctrl+c" {
 		board.stopping = true
 		board.stop()
 		return board, nil
 	}
-	selected, found := board.selectedRun()
+	if len(board.askingRuns) > 0 {
+		board.chosen, board.choosing = choiceForKey(board.askingRuns, key)
+		board.askingRuns = nil
+		return board, nil
+	}
 	if board.choosing {
 		board.choosing = false
-		outcome, chosen := outcomeForKey(board.people.StepOutcomes(selected.Step), key)
-		if !chosen || !found {
+		outcome, chosen := choiceForKey(board.people.StepOutcomes(board.chosen.Step), key)
+		if !chosen {
 			return board, nil
 		}
-		board.notice = "Ending the Run " + safetext.Escape(selected.ID) + "…"
-		return board, board.reportCmd(selected.ID, outcome)
+		board.notice = "Ending the Run " + safetext.Escape(board.chosen.ID) + "…"
+		return board, board.reportCmd(board.chosen.ID, outcome)
 	}
 	if board.confirmingDrain {
 		board.confirmingDrain = false
@@ -144,13 +152,41 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 	}
 	switch key {
 	case "up", "down":
-		board.selected = board.moveSelection(key == "down")
+		board.selected = board.moveInColumn(keyStep(key))
+	case "left", "right":
+		board.selected = board.moveAcrossColumns(keyStep(key))
 	case "r":
-		board.choosing = found
+		board = board.startEnding()
 	case "d":
 		board.confirmingDrain = !board.draining
 	}
 	return board, nil
+}
+
+// keyStep gives 1 for a key that moves forward, down or right, and -1 for one that moves back.
+func keyStep(key string) int {
+	if key == "down" || key == "right" {
+		return 1
+	}
+	return -1
+}
+
+// startEnding starts the r key for the selected Task. With one waiting human Run it asks for the Outcome, and with
+// more it asks which Run first. With none it does nothing.
+func (board Board) startEnding() Board {
+	current, found := board.selectedTask()
+	if !found {
+		return board
+	}
+	waits := board.humanWaitsOf(current.ID)
+	switch len(waits) {
+	case 0:
+	case 1:
+		board.chosen, board.choosing = waits[0], true
+	default:
+		board.askingRuns = waits
+	}
+	return board
 }
 
 // reportCmd ends the Run away from Update, because a Source such as GitHub can take a while to answer.
@@ -169,56 +205,87 @@ func reportNotice(reported reportedMsg) string {
 	return "Run " + safetext.Escape(reported.runID) + " ended with the outcome " + string(reported.outcome)
 }
 
-// outcomeForKey gives the Outcome that a number key chooses: 1 for the first of outcomes, and so on.
-func outcomeForKey(outcomes []run.Outcome, key string) (run.Outcome, bool) {
-	for index, outcome := range outcomes {
+// choiceForKey gives the item that a number key chooses: 1 for the first of items, and so on.
+func choiceForKey[Item any](items []Item, key string) (Item, bool) {
+	for index, item := range items {
 		if key == strconv.Itoa(index+1) {
-			return outcome, true
+			return item, true
 		}
 	}
-	return "", false
+	var none Item
+	return none, false
 }
 
-// humanWaits gives the open human Runs that wait for a person, in the order of the board.
-func (board Board) humanWaits() []run.Run {
+// humanWaitsOf gives the open human Runs of a Task that wait for a person, in order of their IDs.
+func (board Board) humanWaitsOf(taskID string) []run.Run {
 	var waits []run.Run
-	for _, open := range board.openRuns {
+	for _, open := range board.runsOf(taskID) {
 		if open.State == run.Waiting && board.people.HumanStep(open.Step) {
 			waits = append(waits, open)
 		}
 	}
-	slices.SortFunc(waits, compareRuns)
 	return waits
 }
 
-// selectedRun gives the human Run that the r key ends, if a human Run waits.
-func (board Board) selectedRun() (run.Run, bool) {
-	waits := board.humanWaits()
-	if len(waits) == 0 {
-		return run.Run{}, false
+// selectedTask gives the Task that the arrow keys move from. With no selection on the board, it is the first Task on the board.
+func (board Board) selectedTask() (task.Task, bool) {
+	if current, listed := board.tasks[board.selected]; listed {
+		return current, true
 	}
-	for _, wait := range waits {
-		if wait.ID == board.selected {
-			return wait, true
+	for _, state := range columns {
+		if ids := board.taskIDsIn(state); len(ids) > 0 {
+			return board.tasks[ids[0]], true
 		}
 	}
-	return waits[0], true
+	return task.Task{}, false
 }
 
-// moveSelection gives the ID of the human Run after or before the selected one, and stays at the ends of the list.
-func (board Board) moveSelection(forward bool) string {
-	waits := board.humanWaits()
-	current, found := board.selectedRun()
+// selectedID gives the ID of the selected Task, or an empty text when no Task is on the board.
+func (board Board) selectedID() string {
+	current, found := board.selectedTask()
 	if !found {
 		return ""
 	}
-	index := slices.IndexFunc(waits, func(wait run.Run) bool { return wait.ID == current.ID })
-	if forward {
-		index = min(index+1, len(waits)-1)
-	} else {
-		index = max(index-1, 0)
+	return current.ID
+}
+
+// moveInColumn gives the ID of the Task that is step places away in the column of the selected Task, and stops at the ends.
+func (board Board) moveInColumn(step int) string {
+	current, found := board.selectedTask()
+	if !found {
+		return ""
 	}
-	return waits[index].ID
+	ids := board.taskIDsIn(current.State)
+	index := slices.Index(ids, current.ID)
+	return ids[min(max(index+step, 0), len(ids)-1)]
+}
+
+// moveAcrossColumns gives the ID of the Task in the next column with Tasks, in the direction of step.
+// It keeps the row of the selected Task, and stays on the selected Task when no column lies that way.
+func (board Board) moveAcrossColumns(step int) string {
+	current, found := board.selectedTask()
+	if !found {
+		return ""
+	}
+	row := slices.Index(board.taskIDsIn(current.State), current.ID)
+	for next := slices.Index(columns, current.State) + step; next >= 0 && next < len(columns); next += step {
+		if ids := board.taskIDsIn(columns[next]); len(ids) > 0 {
+			return ids[min(row, len(ids)-1)]
+		}
+	}
+	return current.ID
+}
+
+// nearestInColumn gives the Task that takes the place of the Task with the ID id in the column ids: the one after it, or else the one before it.
+func nearestInColumn(ids []string, id string) string {
+	index := slices.Index(ids, id)
+	switch {
+	case index+1 < len(ids):
+		return ids[index+1]
+	case index > 0:
+		return ids[index-1]
+	}
+	return ""
 }
 
 // apply changes the Tasks and open Runs that an Event names, and adds its line to the recent lines.
@@ -229,6 +296,9 @@ func (board Board) apply(received event.Event) Board {
 	case event.TaskFound, event.TaskChanged:
 		board.tasks[received.Task.ID] = received.Task
 	case event.TaskGone:
+		if gone, listed := board.tasks[received.Task.ID]; listed && board.selected == gone.ID {
+			board.selected = nearestInColumn(board.taskIDsIn(gone.State), gone.ID)
+		}
 		delete(board.tasks, received.Task.ID)
 	case event.DrainStarted:
 		board.draining = true
@@ -276,40 +346,90 @@ func (board Board) View() tea.View {
 	return view
 }
 
-// column draws the Tasks in one Task State, and says how many more there are when they do not fit.
+// column draws the Tasks in one Task State. It scrolls so that the selected Task is shown, and says how many Tasks are above or below.
 func (board Board) column(state task.State, width, height int) string {
 	ids := board.taskIDsIn(state)
 	heading := headingStyle.Foreground(lipgloss.Color(stateColours[state])).Render(fmt.Sprintf("%s (%d)", state, len(ids)))
 	lines := []string{heading}
+	selectedID := board.selectedID()
+	cards := make([][]string, len(ids))
 	for index, id := range ids {
-		card := board.card(board.tasks[id], width-2)
-		if len(lines)+len(card) > height-1 {
-			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d more", len(ids)-index)))
-			break
+		cards[index] = board.card(board.tasks[id], width-2, id == selectedID)
+	}
+	if len(ids) > 0 {
+		start, end := visibleCards(cards, max(slices.Index(ids, selectedID), 0), height-1)
+		if start > 0 {
+			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d above", start)))
 		}
-		lines = append(lines, card...)
+		for _, card := range cards[start:end] {
+			lines = append(lines, card...)
+		}
+		if end < len(ids) {
+			lines = append(lines, faintStyle.Render(fmt.Sprintf("+%d more", len(ids)-end)))
+		}
 	}
 	return lipgloss.NewStyle().Width(width).PaddingRight(1).Render(strings.Join(lines, "\n"))
 }
 
+// visibleCards gives the range of cards that fits in the budget of lines, with the selected card always in it.
+// It keeps room for the "+N above" and "+N more" lines when the cards do not all fit.
+func visibleCards(cards [][]string, selected, budget int) (start, end int) {
+	markers := 0
+	for {
+		start, end = fitAround(cards, selected, budget-markers)
+		needed := 0
+		if start > 0 {
+			needed++
+		}
+		if end < len(cards) {
+			needed++
+		}
+		if needed <= markers {
+			return start, end
+		}
+		markers = needed
+	}
+}
+
+// fitAround gives the range of cards around the selected one that fits in the budget of lines, widening one card at a time.
+func fitAround(cards [][]string, selected, budget int) (start, end int) {
+	start, end = selected, selected+1
+	used := len(cards[selected])
+	for {
+		widened := false
+		if start > 0 && used+len(cards[start-1]) <= budget {
+			start--
+			used += len(cards[start])
+			widened = true
+		}
+		if end < len(cards) && used+len(cards[end]) <= budget {
+			used += len(cards[end])
+			end++
+			widened = true
+		}
+		if !widened {
+			return start, end
+		}
+	}
+}
+
 // card gives the lines for one Task: its ID and title, its Not Done Reason, and each open Run with any open Question.
-func (board Board) card(shown task.Task, width int) []string {
-	bar := lipgloss.NewStyle().Foreground(lipgloss.Color(stateColours[shown.State])).Render("▌")
-	line := func(text string) string { return bar + ansi.Truncate(text, width, "…") }
+// A selected Task has a pointer in place of its bar.
+func (board Board) card(shown task.Task, width int, selected bool) []string {
+	marker := lipgloss.NewStyle().Foreground(lipgloss.Color(stateColours[shown.State])).Render("▌")
+	if selected {
+		marker = warnStyle.Render("▶")
+	}
+	line := func(text string) string { return marker + ansi.Truncate(text, width, "…") }
 
 	lines := []string{line(lipgloss.NewStyle().Bold(true).Render(safetext.Escape(shown.ID)) + " " + safetext.Escape(shown.Title))}
 	if shown.NotDoneReason != "" {
 		lines = append(lines, line(faintStyle.Render(safetext.Escape(shown.NotDoneReason))))
 	}
-	selected, found := board.selectedRun()
 	for _, open := range board.runsOf(shown.ID) {
 		dot := lipgloss.NewStyle().Foreground(lipgloss.Color(runColours[open.State])).Render("●")
 		name := strings.TrimPrefix(open.ID, open.TaskID+"/")
-		pointer := " "
-		if found && open.ID == selected.ID {
-			pointer = warnStyle.Render("▶")
-		}
-		lines = append(lines, line(fmt.Sprintf("%s%s %s %s", pointer, dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
+		lines = append(lines, line(fmt.Sprintf(" %s %s %s", dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
 		if open.HasOpenQuestion() {
 			asked := open.Questions[len(open.Questions)-1].Text
 			lines = append(lines, line(warnStyle.Render("   ? "+oneLine(asked))))
@@ -343,25 +463,42 @@ func (board Board) openWorkRuns() int {
 
 // help gives the keys that the person can use now.
 func (board Board) help() string {
-	selected, found := board.selectedRun()
 	switch {
-	case board.choosing && found:
-		outcomes := board.people.StepOutcomes(selected.Step)
-		choices := make([]string, 0, len(outcomes)+1)
-		for index, outcome := range outcomes {
-			choices = append(choices, fmt.Sprintf("%d %s", index+1, outcome))
+	case len(board.askingRuns) > 0:
+		return "End which Run: " + numberedChoices(runIDs(board.askingRuns)) + " · Esc cancels"
+	case board.choosing:
+		outcomes := board.people.StepOutcomes(board.chosen.Step)
+		outcomeNames := make([]string, 0, len(outcomes))
+		for _, outcome := range outcomes {
+			outcomeNames = append(outcomeNames, string(outcome))
 		}
-		return "End the Run " + safetext.Escape(selected.ID) + " with the outcome: " + strings.Join(append(choices, "Esc cancels"), " · ")
+		return "End the Run " + safetext.Escape(board.chosen.ID) + " with the outcome: " + numberedChoices(outcomeNames) + " · Esc cancels"
 	case board.stopping:
 		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
 		return "Draining: orka starts no new Runs · Ctrl-C stops orka"
-	case found:
-		return "↑/↓ chooses a human Run · r ends it · d drains · Ctrl-C stops orka"
 	}
-	return "d drains · Ctrl-C stops orka"
+	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · d drains · Ctrl-C stops orka"
+}
+
+// numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".
+func numberedChoices(choices []string) string {
+	numbered := make([]string, 0, len(choices))
+	for index, choice := range choices {
+		numbered = append(numbered, fmt.Sprintf("%d %s", index+1, safetext.Escape(choice)))
+	}
+	return strings.Join(numbered, " · ")
+}
+
+// runIDs gives the IDs of Runs, to show them as choices.
+func runIDs(runs []run.Run) []string {
+	ids := make([]string, 0, len(runs))
+	for _, each := range runs {
+		ids = append(ids, each.ID)
+	}
+	return ids
 }
 
 // taskIDsIn gives the IDs of the Tasks in a Task State, in the loop's order.
@@ -386,14 +523,6 @@ func (board Board) runsOf(taskID string) []run.Run {
 	}
 	slices.SortFunc(runs, func(first, second run.Run) int { return strings.Compare(first.ID, second.ID) })
 	return runs
-}
-
-// compareRuns orders Runs as the board shows them: by Task ID, as the loop orders Tasks, then by Run ID.
-func compareRuns(first, second run.Run) int {
-	if byTask := task.CompareIDs(first.TaskID, second.TaskID); byTask != 0 {
-		return byTask
-	}
-	return strings.Compare(first.ID, second.ID)
 }
 
 // oneLine escapes each line of a text and joins them, so a Question with many lines stays on one line.
