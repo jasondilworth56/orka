@@ -98,7 +98,7 @@ func runNumber(numbered run.Run) int {
 }
 
 // startRuns starts a Run for each Step that a Task can start now, up to the maximum of agent Runs in the settings for
-// agents and MaxOpenRuns for programs. Human Runs have no maximum. In Progress Tasks come before Ready Tasks.
+// agents and MaxOpenRuns for programs. Human Runs and Merge Queue Runs have no maximum. In Progress Tasks come before Ready Tasks.
 func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
 	openAgents, openPrograms := loop.openRuns(runsByTask, true), loop.openRuns(runsByTask, false)
 	maxAgents := loop.config.Settings.AgentRunMaximum()
@@ -118,7 +118,8 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 		changes = append(changes, rebaseChanges...)
 		for _, step := range steps {
 			human, agent := loop.config.Settings.HumanStep(step.Name), loop.config.Settings.IsAgent(step.Worker)
-			if (agent && openAgents >= maxAgents) || (!agent && !human && openPrograms >= MaxOpenRuns) {
+			program := !agent && !human && !loop.config.Settings.MergeQueueStep(step.Name)
+			if (agent && openAgents >= maxAgents) || (program && openPrograms >= MaxOpenRuns) {
 				continue
 			}
 			started, startChanges := loop.startRun(ctx, candidate, step, now)
@@ -129,7 +130,7 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 			candidate.State = task.InProgress
 			if agent {
 				openAgents++
-			} else if !human {
+			} else if program {
 				openPrograms++
 			}
 		}
@@ -138,12 +139,14 @@ func (loop *looper) startRuns(ctx context.Context, current map[string]task.Task,
 }
 
 // openRuns counts the open Runs of agents, or of programs. A Worker can report and then go on working,
-// so a live process or tab counts even when its Run has ended. A human Run has no process, so it does not count.
+// so a live process or tab counts even when its Run has ended. A human Run or a Merge Queue Run has no process, so it
+// does not count.
 func (loop *looper) openRuns(runsByTask map[string][]run.Run, agents bool) int {
 	records := 0
 	for _, runs := range runsByTask {
 		for _, counted := range runs {
-			if !counted.State.Ended() && !loop.config.Settings.HumanStep(counted.Step) && loop.config.Settings.IsAgent(counted.Worker) == agents {
+			noProcess := loop.config.Settings.HumanStep(counted.Step) || loop.config.Settings.MergeQueueStep(counted.Step)
+			if !counted.State.Ended() && !noProcess && loop.config.Settings.IsAgent(counted.Worker) == agents {
 				records++
 			}
 		}
@@ -277,14 +280,14 @@ func (loop *looper) saveHandles(now time.Time) []event.Event {
 }
 
 // startWorker moves the Task to In Progress and starts its Worker: an agent in a tab, or a program.
-// For a Human Worker it starts nothing and returns no Handle.
+// For a Human Worker or the Merge Queue it starts nothing and returns no Handle.
 func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
 	if ready.State != task.InProgress {
 		if err := loop.taskSource.SetTaskState(ready, task.InProgress, ""); err != nil {
 			return nil, err
 		}
 	}
-	if loop.config.Settings.HumanStep(step.Name) {
+	if loop.config.Settings.HumanStep(step.Name) || loop.config.Settings.MergeQueueStep(step.Name) {
 		return nil, nil
 	}
 	if loop.config.Settings.IsAgent(created.Worker) {
@@ -440,14 +443,14 @@ func (loop *looper) writeUnwrittenFailures(now time.Time) []event.Event {
 
 // failRunsWithNoWorker fails each open Run whose process or tab this copy does not hold, such as a Run whose Run Record
 // GitHub made although orka got no reply. Only one copy runs for a Source (ADR 0006), so no other copy holds it.
-// A human Run never has a process or tab, so it stays open.
+// A human Run or a Merge Queue Run never has a process or tab, so it stays open.
 func (loop *looper) failRunsWithNoWorker(runsByTask map[string][]run.Run, now time.Time) []event.Event {
 	var changes []event.Event
 	for _, id := range sortedRunIDs(runsByTask) {
 		checked := findRun(runsByTask, id)
 		_, held := loop.processes[id]
 		_, retried := loop.unwrittenFailures[id]
-		if held || retried || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) {
+		if held || retried || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) || loop.config.Settings.MergeQueueStep(checked.Step) {
 			continue
 		}
 		changes = append(changes, loop.failOrRemember(id, "orka has no process or tab for this Run", now)...)
@@ -587,6 +590,7 @@ func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, e
 // endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left open, once it can read what it needs.
 // A Run with no PID in the local PID file and no tab never started, so its Task goes back to Ready.
 // Any other Run's process group or tab is ended, and the Run is Failed. A human Run goes on without orka, so it stays open.
+// A Merge Queue Run stays open too, so the Merge Queue takes it again.
 func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 	runs, _, runsErr := loop.taskSource.ListRuns()
 	tasks, _, tasksErr := loop.taskSource.ListTasks()
@@ -615,7 +619,7 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		if hasTab || left.State.Ended() {
 			worker.RemovePrompt(loop.config.ProjectFolder, left.ID)
 		}
-		if left.State.Ended() || loop.config.Settings.HumanStep(left.Step) {
+		if left.State.Ended() || loop.config.Settings.HumanStep(left.Step) || loop.config.Settings.MergeQueueStep(left.Step) {
 			continue
 		}
 		pid := pids[left.ID]
