@@ -217,6 +217,18 @@ func TestAProjectWithOnlyOpenCodeAgentsStartsWithoutClaude(t *testing.T) {
 	orka.waitForLine(t, "Run started: fix/build-1")
 }
 
+// TestAnOpenCodeAgentStepTakesATaskToDone proves that the Harness OpenCode takes a Task from Ready to Done.
+func TestAnOpenCodeAgentStepTakesATaskToDone(t *testing.T) {
+	withFakeOpenCode(t, `orka report --outcome done --summary "OpenCode done." && sleep 30`)
+	settingsText := strings.Replace(agentSettings("false"), "harness: claude-code", "harness: opencode", 1)
+	folder := project(t, settingsText, map[string]string{"fix.md": "---\ntitle: Fix it\n---\nUse a cache.\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run ended: fix/build-1 (Done: done) OpenCode done.")
+	orka.waitForLine(t, "Task changed: fix (Done) Fix it")
+}
+
 // TestAnAgentStepIsRefusedWhenClaudeIsNotInstalled proves the start-up check for the Harness program.
 func TestAnAgentStepIsRefusedWhenClaudeIsNotInstalled(t *testing.T) {
 	testproject.FakeRex(t)
