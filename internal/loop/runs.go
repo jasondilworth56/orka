@@ -28,6 +28,9 @@ import (
 // errAlreadyEnded stops UpdateRun from writing a Run that a report or another writer already ended.
 var errAlreadyEnded = errors.New("the Run has already ended")
 
+// errLeftOpen stops UpdateRun from failing a Waiting agent Run when orka stops, so the next start can continue it.
+var errLeftOpen = errors.New("the Run stays open for the next start")
+
 const noRunMessage = "is In Progress, but has no Run: set its state to ready to start one"
 
 // settle gives an In Progress Task its result, once all of its Runs have ended.
@@ -307,9 +310,7 @@ func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings
 		loop.personJoins[created.ID] = created.Person
 	}
 	if tab, isTab := handle.(*worker.Tab); isTab {
-		if err := tab.NameAfterRun(created.ID); err != nil {
-			changes = append(changes, event.Event{Time: now, Kind: event.TabNotNamed, Ref: created.ID, Message: err.Error() + ": the tab keeps its default name"})
-		}
+		changes = append(changes, nameTab(tab, created.ID, now)...)
 	}
 	loop.memory.runs[created.ID] = created
 
@@ -318,6 +319,14 @@ func (loop *looper) startRun(ctx context.Context, ready task.Task, step settings
 	}
 	changes = append(changes, event.Event{Time: now, Kind: event.RunStarted, Run: created})
 	return true, append(changes, loop.saveHandles(now)...)
+}
+
+// nameTab names the tab after its Run. If Rex cannot name it, an Event says so and the Run goes on.
+func nameTab(tab *worker.Tab, runID string, now time.Time) []event.Event {
+	if err := tab.NameAfterRun(runID); err != nil {
+		return []event.Event{{Time: now, Kind: event.TabNotNamed, Ref: runID, Message: err.Error() + ": the tab keeps its default name"}}
+	}
+	return nil
 }
 
 // chooseModel asks the Model Chooser for the model of an agent Run, when Routing is on.
@@ -397,32 +406,15 @@ func (loop *looper) startWorker(ready task.Task, created run.Run, step settings.
 // startAgent finds or makes the Task Branch, builds the prompt, makes the Run Branch, and opens the agent's tab in a new
 // Worktree of the Run Branch. A rebase Run has no Run Branch: its Worktree checks out the Task Branch, which it rebases.
 func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.Step) (worker.Handle, error) {
-	body, err := loop.taskSource.TaskBody(ready.ID)
+	input, err := loop.agentInput(ready, created, step)
 	if err != nil {
-		return nil, err
-	}
-	project := loop.config.ProjectFolder
-	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, loop.config.Settings.Source, ready)
-	if err != nil {
-		return nil, err
-	}
-	input := prompt.Input{
-		Kind: step.Kind, Task: ready, Body: body, Person: created.Person, Orka: loop.config.Orka,
-		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch,
-		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
-		EarlierRuns: len(run.EarlierRuns(slices.Collect(maps.Values(loop.memory.runs)), created)) > 0,
-	}
-	_, input.SentBack = loop.sentBackBy(ready.ID, step.Name)
-	checkout := taskBranch
-	if step.Kind == prompt.Rebase {
-		input.RebaseOnto = shortRef(taskbranch.BaseRef(project, loop.config.BaseBranch))
-	} else if input.RunBranch, err = runbranch.Name(created.ID); err != nil {
 		return nil, err
 	}
 	text, err := loop.config.Prompts.Build(input)
 	if err != nil {
 		return nil, err
 	}
+	project, taskBranch, checkout := loop.config.ProjectFolder, input.TaskBranch, input.TaskBranch
 	if input.RunBranch != "" {
 		if _, err := runbranch.Make(project, created.ID, taskBranch); err != nil {
 			return nil, err
@@ -434,14 +426,129 @@ func (loop *looper) startAgent(ready task.Task, created run.Run, step settings.S
 		_ = runbranch.Delete(project, created.ID, taskBranch)
 		return nil, err
 	}
-	agent := worker.Agent{ProjectFolder: project, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka, Model: created.Model}
-	tab, err := agent.Start(created.ID, text, loop.exits)
+	tab, err := loop.openAgentTab(created, folder, text)
 	if err != nil {
 		_ = worktree.Remove(project, created.ID)
 		_ = runbranch.Delete(project, created.ID, taskBranch)
 		return nil, err
 	}
 	return tab, nil
+}
+
+// agentInput finds or makes the Task Branch, and gives what the prompt of an agent Run needs.
+func (loop *looper) agentInput(ready task.Task, created run.Run, step settings.Step) (prompt.Input, error) {
+	body, err := loop.taskSource.TaskBody(ready.ID)
+	if err != nil {
+		return prompt.Input{}, err
+	}
+	project := loop.config.ProjectFolder
+	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, loop.config.Settings.Source, ready)
+	if err != nil {
+		return prompt.Input{}, err
+	}
+	input := prompt.Input{
+		Kind: step.Kind, Task: ready, Body: body, Person: created.Person, Orka: loop.config.Orka,
+		BaseBranch: loop.config.BaseBranch, TaskBranch: taskBranch,
+		Outcomes: outcomeNames(loop.config.Settings.StepOutcomes(step.Name)), PullRequestStep: loop.config.Settings.HasStepKind(prompt.PullRequest),
+		EarlierRuns: len(run.EarlierRuns(slices.Collect(maps.Values(loop.memory.runs)), created)) > 0,
+	}
+	_, input.SentBack = loop.sentBackBy(ready.ID, step.Name)
+	if step.Kind == prompt.Rebase {
+		input.RebaseOnto = shortRef(taskbranch.BaseRef(project, loop.config.BaseBranch))
+	} else if input.RunBranch, err = runbranch.Name(created.ID); err != nil {
+		return prompt.Input{}, err
+	}
+	return input, nil
+}
+
+// openAgentTab writes the prompt and opens the agent's tab in the folder.
+func (loop *looper) openAgentTab(opened run.Run, folder, text string) (*worker.Tab, error) {
+	agent := worker.Agent{ProjectFolder: loop.config.ProjectFolder, Folder: folder, Claude: loop.config.Claude, Orka: loop.config.Orka, Model: opened.Model}
+	return agent.Start(opened.ID, text, loop.exits)
+}
+
+// continueWaitingRuns gives each Waiting agent Run that this copy holds no tab for a new session in its Worktree, with
+// its Questions in the prompt. It finds those Runs once for each copy, so a Run whose new tab closes fails and gets no
+// third session. A Run whose Task is blocked waits for a pass that can read the Task.
+func (loop *looper) continueWaitingRuns(current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+	if !loop.waitingRunsFound {
+		loop.waitingRunsFound = true
+		loop.runsToContinue = map[string]bool{}
+		for _, id := range sortedRunIDs(runsByTask) {
+			waiting := findRun(runsByTask, id)
+			if _, held := loop.processes[id]; !held && waiting.State == run.Waiting && loop.agentStep(waiting.Step) {
+				loop.runsToContinue[id] = true
+			}
+		}
+	}
+	var changes []event.Event
+	for _, id := range slices.Sorted(maps.Keys(loop.runsToContinue)) {
+		if taskID, _, _, _ := run.ParseID(id); blocked[taskID] {
+			continue
+		}
+		waiting := findRun(runsByTask, id)
+		delete(loop.runsToContinue, id)
+		if waiting.State == run.Waiting {
+			changes = append(changes, loop.continueRun(current, waiting, now)...)
+		}
+	}
+	return changes
+}
+
+// continueRun opens a new session for a Waiting agent Run, or fails the Run if the session cannot start.
+// A person stops the Run on purpose when they close its Task in the Source.
+func (loop *looper) continueRun(current map[string]task.Task, waiting run.Run, now time.Time) []event.Event {
+	owner, known := current[waiting.TaskID]
+	switch {
+	case !known:
+		return loop.failOrRemember(waiting.ID, "the Task is not in the Source, so orka starts no new session", now)
+	case owner.State != task.InProgress:
+		return loop.failOrRemember(waiting.ID, "the Task is "+owner.State.String()+" in the Source, so orka starts no new session", now)
+	case !worktree.Exists(loop.config.ProjectFolder, waiting.ID):
+		return loop.failOrRemember(waiting.ID, "the Worktree of the Run is gone, so orka cannot start a new session", now)
+	}
+	tab, err := loop.startAgentAgain(owner, waiting)
+	if err != nil {
+		worker.RemovePrompt(loop.config.ProjectFolder, waiting.ID)
+		return loop.failOrRemember(waiting.ID, "orka could not start a new session: "+err.Error(), now)
+	}
+	loop.processes[waiting.ID] = tab
+	changes := nameTab(tab, waiting.ID, now)
+	return append(changes, event.Event{Time: now, Kind: event.RunContinued, Run: waiting})
+}
+
+// startAgentAgain opens the tab of a new session for a Waiting agent Run, in the Worktree that the Run already has.
+func (loop *looper) startAgentAgain(owner task.Task, waiting run.Run) (*worker.Tab, error) {
+	step := loop.config.Settings.Steps[slices.IndexFunc(loop.config.Settings.Steps, func(step settings.Step) bool { return step.Name == waiting.Step })]
+	input, err := loop.agentInput(owner, waiting, step)
+	if err != nil {
+		return nil, err
+	}
+	input.Questions = pastQuestions(waiting.Questions)
+	text, err := loop.config.Prompts.Build(input)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := worktree.Path(loop.config.ProjectFolder, waiting.ID)
+	if err != nil {
+		return nil, err
+	}
+	return loop.openAgentTab(waiting, folder, text)
+}
+
+// pastQuestions copies the Questions of a Run for the prompt, because prompt cannot import run.
+func pastQuestions(questions []run.Question) []prompt.PastQuestion {
+	past := make([]prompt.PastQuestion, len(questions))
+	for index, question := range questions {
+		past[index] = prompt.PastQuestion{Text: question.Text, Options: question.Options, Answer: question.Answer}
+	}
+	return past
+}
+
+// agentStep reports whether the Worker of the named Step is an agent. It reads the settings, not a Run Record.
+func (loop *looper) agentStep(stepName string) bool {
+	stepWorker, _ := loop.config.Settings.StepWorker(stepName)
+	return stepWorker.Kind == "agent"
 }
 
 // shortRef gives a branch ref as git shows it to a person, such as origin/main for refs/remotes/origin/main.
@@ -549,7 +656,7 @@ func (loop *looper) failRunsWithNoWorker(runsByTask map[string][]run.Run, now ti
 		checked := findRun(runsByTask, id)
 		_, held := loop.processes[id]
 		_, retried := loop.unwrittenFailures[id]
-		if held || retried || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) {
+		if held || retried || loop.runsToContinue[id] || checked.State.Ended() || loop.config.Settings.HumanStep(checked.Step) {
 			continue
 		}
 		changes = append(changes, loop.failOrRemember(id, "orka has no process or tab for this Run", now)...)
@@ -663,17 +770,47 @@ func (loop *looper) stopRun(id, failure string, now time.Time) []event.Event {
 // failRun marks an open Run with no Outcome as Failed, and returns its RunEnded Event.
 // It writes nothing if a report or another writer ended the Run first.
 func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, error) {
+	return loop.failRunWith(id, func(run.Run) (string, error) { return failure, nil }, now)
+}
+
+// failUnlessWaiting marks the Run Failed when orka stops, unless it is a Waiting agent Run, which the next start continues.
+// The check is inside UpdateRun, so a Run that an answer makes Running as orka stops is failed.
+func (loop *looper) failUnlessWaiting(id string, now time.Time) []event.Event {
+	changes, _ := loop.failRunWith(id, func(stopped run.Run) (string, error) {
+		if stopped.State == run.Waiting && loop.agentStep(stopped.Step) {
+			return "", errLeftOpen
+		}
+		return stopFailure(stopped.State), nil
+	}, now)
+	return changes
+}
+
+// stopFailure gives the failure of a Run that orka stopped and cannot start again, by the state of the Run.
+func stopFailure(state run.State) string {
+	if state == run.Waiting {
+		return "orka stopped while the Run waited for an answer, and only an agent Run can start again"
+	}
+	return "orka stopped while the Run was running"
+}
+
+// failRunWith marks an open Run with no Outcome as Failed, with the failure that failureOf gives for the Run as it is
+// in the Source. It writes nothing if failureOf gives errLeftOpen, or if a report or another writer ended the Run first.
+func (loop *looper) failRunWith(id string, failureOf func(run.Run) (string, error), now time.Time) ([]event.Event, error) {
 	var failed run.Run
 	err := loop.taskSource.UpdateRun(id, func(changed *run.Run) error {
 		if changed.State.Ended() || changed.Outcome != "" {
 			return errAlreadyEnded
+		}
+		failure, err := failureOf(*changed)
+		if err != nil {
+			return err
 		}
 		changed.State, changed.Failure, changed.Ended = run.Failed, failure, now
 		failed = *changed
 		return nil
 	})
 	switch {
-	case errors.Is(err, errAlreadyEnded):
+	case errors.Is(err, errAlreadyEnded), errors.Is(err, errLeftOpen):
 		return nil, nil
 	case err != nil:
 		return []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: fmt.Sprintf("cannot mark Run %s Failed: %v", id, err)}}, err
@@ -688,6 +825,7 @@ func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, e
 // endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left open, once it can read what it needs.
 // A Run with no PID in the local PID file and no tab never started, so its Task goes back to Ready.
 // Any other Run's process group or tab is ended, and the Run is Failed. A human Run goes on without orka, so it stays open.
+// A Waiting agent Run loses its tab, but stays open for continueWaitingRuns.
 func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 	runs, _, runsErr := loop.taskSource.ListRuns()
 	tasks, _, tasksErr := loop.taskSource.ListTasks()
@@ -716,7 +854,7 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		if hasTab || left.State.Ended() {
 			worker.RemovePrompt(loop.config.ProjectFolder, left.ID)
 		}
-		if left.State.Ended() || loop.config.Settings.HumanStep(left.Step) {
+		if left.State.Ended() || loop.config.Settings.HumanStep(left.Step) || (left.State == run.Waiting && loop.agentStep(left.Step)) {
 			continue
 		}
 		pid := pids[left.ID]
@@ -731,7 +869,7 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		if pid != 0 {
 			worker.KillGroup(pid)
 		}
-		changes = append(changes, loop.failOrRemember(left.ID, "orka stopped while the Run was running", now)...)
+		changes = append(changes, loop.failOrRemember(left.ID, stopFailure(left.State), now)...)
 	}
 	return append(changes, loop.saveHandles(now)...)
 }

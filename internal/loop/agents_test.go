@@ -316,8 +316,8 @@ func TestAnAgentThatWritesAPersonInItsRunRecordIsStillStoppedAfterTheMaximumTime
 	}
 }
 
-// TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails proves that a restart ends an agent Run that waited on a Question.
-func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails(t *testing.T) {
+// TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunWithNoWorktreeFails proves that a restart cannot continue an agent Run whose Worktree is gone.
+func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunWithNoWorktreeFails(t *testing.T) {
 	testproject.FakeRex(t)
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
 	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: waiting\nstarted: 2026-12-28T10:00:00Z\n"+
@@ -330,7 +330,7 @@ func TestTheTabOfAnEarlierCopyIsClosedAndAWaitingRunFails(t *testing.T) {
 
 	ended := waitFor(t, events, event.RunEnded, anyEvent)
 
-	if ended.Run.Failure != "orka stopped while the Run was running" {
+	if ended.Run.Failure != "the Worktree of the Run is gone, so orka cannot start a new session" {
 		t.Fatalf("ended = %+v", ended.Run)
 	}
 	if tabs, _ := worker.FindTabs(project); len(tabs) != 0 {

@@ -54,7 +54,11 @@ func main() {
 }
 
 // openTab reads the flags of rex run, starts a supervisor for the program after --, and prints the tab as JSON.
+// It fails as a rex that cannot open a tab does when the folder holds run-fails.
 func openTab(folder string, args []string) {
+	if _, err := os.Stat(filepath.Join(folder, "run-fails")); err == nil {
+		fail(1, "Error: run failed")
+	}
 	var directory, label string
 	var environment []string
 	index := 0
