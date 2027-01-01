@@ -91,10 +91,22 @@ func TestTheStateMappingGivesEachIssueItsTaskState(t *testing.T) {
 	}
 	for id, wanted := range want {
 		got := tasks[id]
-		got.Marker = ""
+		got.Marker, got.URL = "", ""
 		if !reflect.DeepEqual(got, wanted) {
 			t.Errorf("Task %s = %+v, want %+v", id, got, wanted)
 		}
+	}
+}
+
+// TestAGitHubTaskHasTheAddressOfItsIssue proves that the board can open a GitHub Task in its Source.
+func TestAGitHubTaskHasTheAddressOfItsIssue(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Open me"})
+
+	got := listTasks(t, opened)["7"].URL
+
+	if want := server.URL + "/" + fakegithub.Repo + "/issues/7"; got != want {
+		t.Errorf("URL = %q, want %q", got, want)
 	}
 }
 
@@ -342,10 +354,65 @@ func TestALostReplyToTheRunRecordPostFailsTheRunThatGitHubMade(t *testing.T) {
 func TestCreateTaskOpensAReadyIssue(t *testing.T) {
 	server, opened := openFake(t)
 
-	created, err := opened.CreateTask("Add a cache", "Use sqlite.")
+	created, err := opened.CreateTask("Add a cache", "Use sqlite.", "")
 
 	if err != nil || created.State != task.Ready || created.ID != "1" || server.GetIssue(1).Body != "Use sqlite." {
 		t.Fatalf("created = %+v, %v", created, err)
+	}
+}
+
+// TestCreateTaskWithAParentMakesTheIssueASubIssue proves that a split Task becomes the parent of the new Task.
+func TestCreateTaskWithAParentMakesTheIssueASubIssue(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
+
+	created, err := opened.CreateTask("Add a cache", "Use sqlite.", "1")
+
+	if err != nil || server.GetIssue(2).Parent != 1 || server.GetIssue(1).SubIssues != 1 {
+		t.Fatalf("created = %+v, %v, parent = %d", created, err, server.GetIssue(2).Parent)
+	}
+}
+
+// TestAParentIssueIsNotATaskAfterItSplits proves that the Task that an agent splits leaves the Tasks, and its child stays.
+func TestAParentIssueIsNotATaskAfterItSplits(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
+
+	if _, err := opened.CreateTask("Add a cache", "", "1"); err != nil {
+		t.Fatal(err)
+	}
+
+	tasks := listTasks(t, opened)
+	if _, listed := tasks["1"]; listed || tasks["2"].State != task.Ready {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+}
+
+// TestAParentIssueThatOrkaStillReadsIsNotKeptForOnePass proves that a split Task does not come back as In Progress,
+// which would let the loop start a build Run on a Task that holds no work.
+func TestAParentIssueThatOrkaStillReadsIsNotKeptForOnePass(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
+	if _, listed := listTasks(t, opened)["1"]; !listed {
+		t.Fatal("the issue is not a Task before the split")
+	}
+
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}, SubIssues: 1})
+
+	if _, listed := listTasks(t, opened)["1"]; listed {
+		t.Fatal("the parent issue is still a Task after the split")
+	}
+}
+
+// TestCreateTaskNamesTheNewIssueWhenTheParentCallFails proves that the agent can tell which issue to link by hand.
+func TestCreateTaskNamesTheNewIssueWhenTheParentCallFails(t *testing.T) {
+	server, opened := openFake(t)
+
+	_, err := opened.CreateTask("Add a cache", "", "99")
+
+	want := "orka created Task 1, but cannot make it a child of Task 99"
+	if err == nil || !strings.Contains(err.Error(), want) || server.GetIssue(1).State != "open" {
+		t.Fatalf("error = %v", err)
 	}
 }
 

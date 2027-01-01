@@ -39,19 +39,21 @@ const (
 
 // Issue is one issue on the server.
 type Issue struct {
-	Number            int       `json:"number"`
-	Title             string    `json:"title"`
-	Body              string    `json:"body"`
-	State             string    `json:"state"`
-	StateReason       string    `json:"state_reason,omitempty"`
-	Labels            []string  `json:"-"`
-	AuthorAssociation string    `json:"author_association"`
-	Author            string    `json:"-"`
-	PullRequest       bool      `json:"-"`
-	BlockedBy         int       `json:"-"`
-	SubIssues         int       `json:"-"`
-	SubIssuesDone     int       `json:"-"`
-	UpdatedAt         time.Time `json:"-"`
+	Number            int      `json:"number"`
+	Title             string   `json:"title"`
+	Body              string   `json:"body"`
+	State             string   `json:"state"`
+	StateReason       string   `json:"state_reason,omitempty"`
+	Labels            []string `json:"-"`
+	AuthorAssociation string   `json:"author_association"`
+	Author            string   `json:"-"`
+	PullRequest       bool     `json:"-"`
+	BlockedBy         int      `json:"-"`
+	SubIssues         int      `json:"-"`
+	SubIssuesDone     int      `json:"-"`
+	// Parent is the number of the issue that this issue is a sub-issue of, or zero.
+	Parent    int       `json:"-"`
+	UpdatedAt time.Time `json:"-"`
 }
 
 // Comment is one issue comment on the server.
@@ -93,6 +95,11 @@ type Server struct {
 	nextComment  int64
 	loseNextPost bool
 	requests     []string
+}
+
+// databaseID gives the id of an issue, which GitHub keeps apart from its number. The sub-issues call takes this id.
+func databaseID(number int) int64 {
+	return int64(number) + 5000
 }
 
 var labelPath = regexp.MustCompile(`^/repos/` + regexp.QuoteMeta(Repo) + `/issues/(\d+)/labels/(.+)$`)
@@ -321,6 +328,8 @@ func (server *Server) serveIssue(writer http.ResponseWriter, request *http.Reque
 		http.Error(writer, `{"message":"Not Found"}`, http.StatusNotFound)
 	case len(parts) == 1 && request.Method == "PATCH":
 		server.editIssue(writer, request, atoi(parts[0]))
+	case len(parts) == 2 && parts[1] == "sub_issues" && request.Method == "POST":
+		server.addSubIssue(writer, request, atoi(parts[0]))
 	case len(parts) == 2 && parts[1] == "labels" && request.Method == "POST":
 		server.addLabels(writer, request, atoi(parts[0]))
 	case len(parts) == 2 && parts[1] == "comments" && request.Method == "GET":
@@ -338,7 +347,7 @@ func (server *Server) issueJSON(issue *Issue) map[string]any {
 		labels = append(labels, map[string]string{"name": name})
 	}
 	encoded := map[string]any{
-		"number": issue.Number, "title": issue.Title, "body": issue.Body, "state": issue.State, "labels": labels,
+		"id": databaseID(issue.Number), "number": issue.Number, "html_url": fmt.Sprintf("%s/%s/issues/%d", server.URL, Repo, issue.Number), "title": issue.Title, "body": issue.Body, "state": issue.State, "labels": labels,
 		"author_association": issue.AuthorAssociation, "updated_at": issue.UpdatedAt.UTC().Format(time.RFC3339),
 		"user":                       map[string]string{"login": issue.Author},
 		"issue_dependencies_summary": map[string]int{"blocked_by": issue.BlockedBy},
@@ -489,6 +498,28 @@ func (server *Server) createIssue(writer http.ResponseWriter, request *http.Requ
 	server.issues[number] = issue
 	writer.WriteHeader(http.StatusCreated)
 	server.writeJSON(writer, request, server.issueJSON(issue))
+}
+
+// addSubIssue makes the issue with the given id a sub-issue of a parent, as GitHub does for a sub-issue that has no parent yet.
+func (server *Server) addSubIssue(writer http.ResponseWriter, request *http.Request, parentNumber int) {
+	var added struct {
+		SubIssueID int64 `json:"sub_issue_id"`
+	}
+	parent := server.issues[parentNumber]
+	if parent == nil || json.NewDecoder(request.Body).Decode(&added) != nil {
+		http.Error(writer, `{"message":"Not Found"}`, http.StatusNotFound)
+		return
+	}
+	child := server.issues[int(added.SubIssueID-databaseID(0))]
+	if child == nil || child.Parent != 0 {
+		http.Error(writer, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
+		return
+	}
+	child.Parent = parentNumber
+	parent.SubIssues++
+	parent.UpdatedAt = time.Now()
+	writer.WriteHeader(http.StatusCreated)
+	server.writeJSON(writer, request, server.issueJSON(parent))
 }
 
 func (server *Server) createComment(writer http.ResponseWriter, request *http.Request, number int, login string) {

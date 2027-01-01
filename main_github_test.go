@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasondilworth56/orka/internal/testproject"
 	"github.com/jasondilworth56/orka/internal/testtools/fakegithub"
@@ -28,6 +29,18 @@ func githubSettings(command string) string {
 	return "version: 1\ninterval: 5s\nsource:\n  kind: github\n  repo: " + fakegithub.Repo +
 		"\nworkers:\n  script:\n    kind: program\n    command: '" + command + "'\nsteps:\n  - name: build\n    worker: script\n"
 }
+
+// designSettings gives settings with a design Step and a build Step, for a Source of the given kind.
+// The design Step has an agent Worker, because only an agent Step can have the design Step Kind.
+func designSettings(sourceText string) string {
+	return "version: 1\ninterval: 5s\nsource:\n" + sourceText + "workers:\n  claude:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+		"  script:\n    kind: program\n    command: 'true'\nsteps:\n  - name: design\n    kind: design\n    worker: claude\n" +
+		"  - name: build\n    worker: script\n    needs: [design]\n"
+}
+
+// githubSource and markdownSource give the source part of designSettings.
+func githubSource() string   { return "  kind: github\n  repo: " + fakegithub.Repo + "\n" }
+func markdownSource() string { return "  kind: markdown\n" }
 
 // TestAnIssueGoesThroughOneStepToDoneOnGitHub proves the goal of slice 4 with a fake GitHub.
 func TestAnIssueGoesThroughOneStepToDoneOnGitHub(t *testing.T) {
@@ -86,6 +99,55 @@ func TestTaskCreateWritesATaskFileOnAMarkdownSource(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(folder, ".tasks", "add-a-cache.md"))
 	if code != 0 || stdout != "orka: created Task add-a-cache\n" || err != nil || string(content) != "---\ntitle: Add a cache!\n---\nUse sqlite.\n" {
 		t.Fatalf("task create = %q, %d, file = %q, %v", stdout, code, content, err)
+	}
+}
+
+// TestTaskCreateInARunMakesASubIssueOfTheRunsTask proves that a Task that an agent makes is a child of the Task of its Run.
+func TestTaskCreateInARunMakesASubIssueOfTheRunsTask(t *testing.T) {
+	server := withFakeGitHub(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Big", Labels: []string{"orka:in progress"}})
+	folder := project(t, designSettings(githubSource()), nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=7/design-1"}, "task", "create", "--title", "Add a cache")
+
+	if code != 0 {
+		t.Fatalf("task create = %q, %d", stderr, code)
+	}
+	if parent := server.GetIssue(8).Parent; parent != 7 {
+		t.Fatalf("parent = %d, want 7", parent)
+	}
+}
+
+// TestTaskCreateInARunWritesTheParentOnAMarkdownSource proves that a Markdown Source keeps the same link.
+func TestTaskCreateInARunWritesTheParentOnAMarkdownSource(t *testing.T) {
+	folder := project(t, designSettings(markdownSource()), nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=big/design-1"}, "task", "create", "--title", "Add a cache")
+
+	if content := readFile(t, folder, ".tasks/add-a-cache.md"); code != 0 || content != "---\ntitle: Add a cache\nparent: big\n---\n" {
+		t.Fatalf("task create = %q, %d, file = %q", stderr, code, content)
+	}
+}
+
+// TestTaskCreateInARunOfAnotherStepMakesATaskWithNoParent proves that a triage or build agent that files a Task does not hide its own Task.
+func TestTaskCreateInARunOfAnotherStepMakesATaskWithNoParent(t *testing.T) {
+	folder := project(t, designSettings(markdownSource()), nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=big/build-1"}, "task", "create", "--title", "Add a cache")
+
+	if content := readFile(t, folder, ".tasks/add-a-cache.md"); code != 0 || content != "---\ntitle: Add a cache\n---\n" {
+		t.Fatalf("task create = %q, %d, file = %q", stderr, code, content)
+	}
+}
+
+// TestTaskCreateRefusesAnOrkaRunThatIsNotARunID proves that an agent cannot name any Task as the parent.
+func TestTaskCreateRefusesAnOrkaRunThatIsNotARunID(t *testing.T) {
+	folder := project(t, validSettings, nil)
+
+	_, stderr, code := runOrka(t, folder, []string{"ORKA_RUN=../big"}, "task", "create", "--title", "Add a cache")
+
+	if _, err := os.Stat(filepath.Join(folder, ".tasks", "add-a-cache.md")); code != 1 || !strings.Contains(stderr, "is not a Run ID") || err == nil {
+		t.Fatalf("task create = %q, %d, stat = %v", stderr, code, err)
 	}
 }
 
@@ -156,5 +218,30 @@ func TestAfterTheGitHubAppSignOutOrkaUsesThePersonsToken(t *testing.T) {
 
 	if _, stderr, code := runOrka(t, folder, nil, "task", "create", "--title", "Add a cache"); code != 0 || server.GetIssue(1).Author != server.Login {
 		t.Fatalf("task create = %q, %d; author = %q", stderr, code, server.GetIssue(1).Author)
+	}
+}
+
+// TestATaskThatADesignRunSplitsGetsNoBuildRunAndDoesNotBecomeNotDone proves the goal of the split:
+// the Task becomes a parent, and orka gives it no more Steps.
+func TestATaskThatADesignRunSplitsGetsNoBuildRunAndDoesNotBecomeNotDone(t *testing.T) {
+	server := withFakeGitHub(t)
+	server.AddIssue(fakegithub.Issue{Number: 7, Title: "Big"})
+	// Only the Run of Task 7 splits it, so the new Task does not split again.
+	withFakeAgent(t, `case "$ORKA_RUN" in 7/*) orka task create --title Small;; esac; orka report --outcome done --summary Designed.
+sleep 30`)
+	folder := project(t, designSettings(githubSource()), nil)
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run ended: 7/design-1 (Done: done) Designed.")
+	lines := orka.linesFor(12 * time.Second)
+
+	for _, line := range lines {
+		if strings.Contains(line, "7/build-1") || strings.Contains(line, "Task changed: 7 ") {
+			t.Fatalf("orka did more with the parent Task: %q", line)
+		}
+	}
+	if parent := server.GetIssue(7); parent.State != "open" || server.GetIssue(8).Parent != 7 {
+		t.Fatalf("parent = %+v, child parent = %d", parent, server.GetIssue(8).Parent)
 	}
 }

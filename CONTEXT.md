@@ -10,6 +10,10 @@ orka reads Tasks from a Source and gives each Step of each Task to a Worker. A W
 One piece of work that must go from not done to done. A Task lives in a Source.
 _Avoid_: issue, ticket, item
 
+**Parent Task**:
+A Task that a person or an agent split into smaller Tasks. It holds no work of its own, so orka gives it no Steps. The smaller Tasks are its children.
+_Avoid_: epic, sub-issue parent
+
 **Source**:
 The place where the Tasks of a project live, such as OneDev issues, GitHub issues or the Markdown files in a Tasks folder.
 _Avoid_: tracker, backend, provider

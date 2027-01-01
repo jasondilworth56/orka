@@ -75,7 +75,7 @@ func TestWithTheAppARunRecordByThePersonsAccountIsNotRead(t *testing.T) {
 func TestAnIssueThatTheAppOpenedIsATask(t *testing.T) {
 	server, opened := openAsApp(t)
 
-	created, err := opened.CreateTask("Add a cache", "Use sqlite.")
+	created, err := opened.CreateTask("Add a cache", "Use sqlite.", "")
 	if err != nil {
 		t.Fatal(err)
 	}

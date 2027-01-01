@@ -123,6 +123,9 @@ func (prompts Prompts) Build(input Input) (string, error) {
 	if input.SentBack {
 		built.WriteString(sentBackText(input.Orka))
 	}
+	if input.Kind == Design {
+		built.WriteString(splitText(input.Orka))
+	}
 	switch {
 	case input.RebaseOnto != "":
 		built.WriteString(rebaseStartText(input))
@@ -147,6 +150,13 @@ func (prompts Prompts) Build(input Input) (string, error) {
 func earlierRunsText(orka string) string {
 	return "\n## Earlier Runs\n\nEarlier Runs on this Task left output in their Run Records, such as a design or review findings. To read it, run:\n\n    " +
 		orka + " runs\n\nThe command prints each earlier Run with its Outcome, summary and links.\n"
+}
+
+// splitText tells a design agent what to do with a Task that is too large. The text is here, and not in the default
+// prompt, because it holds the real orka command, and a prompt override keeps it.
+func splitText(orka string) string {
+	return "\n## If the Task is too large\n\nIf the Task is too large for one pull request, split it. Make each smaller Task with `" + orka +
+		" task create --title <title> --body <body>`. Then report done. orka makes them children of this Task and gives this Task no more Steps.\n"
 }
 
 // sentBackText tells the agent that a Run sent the Task back to this Step. A Run with no change and no reason would

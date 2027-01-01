@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,8 +31,8 @@ var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
 
 // Run shows the board until the events channel closes. On Ctrl-C it calls stop and goes on drawing while orka stops.
 // When the person confirms a drain, it calls startDrain.
-func Run(events <-chan event.Event, stop, startDrain func(), people People, output io.Writer) error {
-	program := tea.NewProgram(New(events, stop, startDrain, people), tea.WithOutput(output), tea.WithoutSignalHandler())
+func Run(events <-chan event.Event, stop, startDrain func(), actions Actions, output io.Writer) error {
+	program := tea.NewProgram(New(events, stop, startDrain, actions), tea.WithOutput(output), tea.WithoutSignalHandler())
 	_, err := program.Run()
 	return err
 }
@@ -48,14 +50,22 @@ type reportedMsg struct {
 	err     error
 }
 
-// People is what the board needs to let a person end a human Run.
-type People struct {
+// openedMsg says how the system opener ended.
+type openedMsg struct {
+	address string
+	err     error
+}
+
+// Actions is what the board needs to act for a person.
+type Actions struct {
 	// HumanStep reports whether a Step has a Human Worker. It comes from the Project Settings, not from the Run Record.
 	HumanStep func(step string) bool
 	// StepOutcomes gives the Outcomes of a Step, from the Project Settings.
 	StepOutcomes func(step string) []run.Outcome
 	// Report ends a human Run with an Outcome, as orka report does.
 	Report func(runID string, outcome run.Outcome) error
+	// Open gives an address of a Task to the system opener, such as a browser. The board checks the address first.
+	Open func(address string) error
 }
 
 // keyHelp is one line of the help view: the keys that press handles, how the view names them, and what they do.
@@ -70,6 +80,7 @@ type keyHelp struct {
 var boardKeys = []keyHelp{
 	{keys: []string{"up", "down", "left", "right"}, label: "↑/↓/←/→", does: "chooses a Task"},
 	{keys: []string{"r"}, label: "r", does: "ends a waiting human Run of the chosen Task: then press its number, if asked"},
+	{keys: []string{"o"}, label: "o", does: "opens the chosen Task in its Source"},
 	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
 	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
 	{keys: []string{"s"}, label: "s", does: "shows the User Settings, or closes them"},
@@ -83,7 +94,7 @@ type Board struct {
 	events     <-chan event.Event
 	stop       func()
 	startDrain func()
-	people     People
+	actions    Actions
 	tasks      map[string]task.Task
 	openRuns   map[string]run.Run
 	recent     []string
@@ -111,8 +122,8 @@ type Board struct {
 
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
 // confirms a drain, and lets the person end human Runs.
-func New(events <-chan event.Event, stop, startDrain func(), people People) Board {
-	return Board{events: events, stop: stop, startDrain: startDrain, people: people, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+func New(events <-chan event.Event, stop, startDrain func(), actions Actions) Board {
+	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -143,6 +154,8 @@ func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return board.press(typed.String())
 	case reportedMsg:
 		board.notice = reportNotice(typed)
+	case openedMsg:
+		board.notice = openedNotice(typed)
 	}
 	return board, nil
 }
@@ -166,7 +179,7 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 	}
 	if board.choosing {
 		board.choosing = false
-		outcome, chosen := choiceForKey(board.people.StepOutcomes(board.chosen.Step), key)
+		outcome, chosen := choiceForKey(board.actions.StepOutcomes(board.chosen.Step), key)
 		if !chosen {
 			return board, nil
 		}
@@ -193,6 +206,8 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		board.selected = board.moveAcrossColumns(keyStep(key))
 	case "r":
 		board = board.startEnding()
+	case "o":
+		return board.openSelected()
 	case "d":
 		board.confirmingDrain = !board.draining
 	case "s":
@@ -229,9 +244,58 @@ func (board Board) startEnding() Board {
 	return board
 }
 
+// openSelected gives the address of the selected Task to the system opener, if the address is safe to give.
+// The notice shows the address, so a person on a machine with no desktop can copy it.
+func (board Board) openSelected() (Board, tea.Cmd) {
+	current, found := board.selectedTask()
+	if !found {
+		return board, nil
+	}
+	if reason := refusalOf(current.URL); reason != "" {
+		board.notice = "Cannot open the Task " + safetext.Escape(current.ID) + ": " + reason + ": " + oneLine(current.URL)
+		return board, nil
+	}
+	board.notice = "Opening " + oneLine(current.URL) + "…"
+	return board, board.openCmd(current.URL)
+}
+
+// refusalOf says why the board does not give an address to the opener, or gives an empty text for an address that is safe.
+// An address that starts with a hyphen could pass for an option of the opener, and a URL that is not https could reach a program other than a browser.
+func refusalOf(address string) string {
+	if address == "" {
+		return "the Task has no address"
+	}
+	if strings.HasPrefix(address, "-") {
+		return "the address starts with a hyphen"
+	}
+	if filepath.IsAbs(address) {
+		return ""
+	}
+	if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return "the address is not an https address or an absolute path"
+	}
+	return ""
+}
+
+// openCmd calls the opener away from Update, because it can take a while to start a program.
+func (board Board) openCmd(address string) tea.Cmd {
+	open := board.actions.Open
+	return func() tea.Msg {
+		return openedMsg{address: address, err: open(address)}
+	}
+}
+
+// openedNotice gives the line that tells the person how the opener ended, with the address in both cases.
+func openedNotice(opened openedMsg) string {
+	if opened.err != nil {
+		return "Cannot open " + oneLine(opened.address) + ": " + oneLine(opened.err.Error())
+	}
+	return "Opened " + oneLine(opened.address)
+}
+
 // reportCmd ends the Run away from Update, because a Source such as GitHub can take a while to answer.
 func (board Board) reportCmd(runID string, outcome run.Outcome) tea.Cmd {
-	report := board.people.Report
+	report := board.actions.Report
 	return func() tea.Msg {
 		return reportedMsg{runID: runID, outcome: outcome, err: report(runID, outcome)}
 	}
@@ -260,7 +324,7 @@ func choiceForKey[Item any](items []Item, key string) (Item, bool) {
 func (board Board) humanWaitsOf(taskID string) []run.Run {
 	var waits []run.Run
 	for _, open := range board.runsOf(taskID) {
-		if open.State == run.Waiting && board.people.HumanStep(open.Step) {
+		if open.State == run.Waiting && board.actions.HumanStep(open.Step) {
 			waits = append(waits, open)
 		}
 	}
@@ -528,7 +592,7 @@ func (board Board) footer() string {
 func (board Board) openWorkRuns() int {
 	count := 0
 	for _, open := range board.openRuns {
-		if !board.people.HumanStep(open.Step) {
+		if !board.actions.HumanStep(open.Step) {
 			count++
 		}
 	}
@@ -541,7 +605,7 @@ func (board Board) help() string {
 	case len(board.askingRuns) > 0:
 		return "End which Run: " + numberedChoices(runIDs(board.askingRuns)) + " · Esc cancels"
 	case board.choosing:
-		outcomes := board.people.StepOutcomes(board.chosen.Step)
+		outcomes := board.actions.StepOutcomes(board.chosen.Step)
 		outcomeNames := make([]string, 0, len(outcomes))
 		for _, outcome := range outcomes {
 			outcomeNames = append(outcomeNames, string(outcome))
@@ -558,7 +622,7 @@ func (board Board) help() string {
 	case board.draining:
 		return "Draining: orka starts no new Runs · s settings · Ctrl-C stops orka · ? keys"
 	}
-	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · s settings · d drains · Ctrl-C stops orka · ? keys"
+	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · o opens it in its Source · s settings · d drains · Ctrl-C stops orka · ? keys"
 }
 
 // numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".
