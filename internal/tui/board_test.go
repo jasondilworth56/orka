@@ -273,6 +273,7 @@ var (
 	keyOne   = tea.KeyPressMsg{Code: '1', Text: "1"}
 	keyTwo   = tea.KeyPressMsg{Code: '2', Text: "2"}
 	keyThree = tea.KeyPressMsg{Code: '3', Text: "3"}
+	keyNine  = tea.KeyPressMsg{Code: '9', Text: "9"}
 	keyUp    = tea.KeyPressMsg{Code: tea.KeyUp}
 	keyDown  = tea.KeyPressMsg{Code: tea.KeyDown}
 	keyLeft  = tea.KeyPressMsg{Code: tea.KeyLeft}

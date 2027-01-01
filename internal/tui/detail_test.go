@@ -49,7 +49,7 @@ func TestTheDetailViewShowsARunThatEndedBeforeOrkaStarted(t *testing.T) {
 	model = pressed(model, keyEnter)
 
 	testproject.AssertContains(t, shown(model), "Runs (1)", "fix/build-1  build by claude · Failed: failed", "Failure: the agent stopped",
-		"Summary:", "Tried a cache.", "It did not fit.", "Link: https://example.com/pull/7")
+		"Summary:", "Tried a cache.", "It did not fit.", "Link 1: https://example.com/pull/7")
 }
 
 // TestTheLinksOfTheNewestRunTakeTheLowestNumbers proves that the numbers count down the view, from the newest Run.
@@ -59,7 +59,7 @@ func TestTheLinksOfTheNewestRunTakeTheLowestNumbers(t *testing.T) {
 		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Links: []string{"https://example.com/c"}, Started: noon.Add(time.Hour)}),
 	)
 
-	testproject.AssertContains(t, shown(pressed(model, keyEnter)), "1 Link: https://example.com/c", "2 Link: https://example.com/a", "3 Link: https://example.com/b")
+	testproject.AssertContains(t, shown(pressed(model, keyEnter)), "Link 1: https://example.com/c", "Link 2: https://example.com/a", "Link 3: https://example.com/b")
 }
 
 // TestTheDetailViewGivesNoNumberToALinkPastTheNinth proves that a tenth link has no number key.
@@ -73,8 +73,8 @@ func TestTheDetailViewGivesNoNumberToALinkPastTheNinth(t *testing.T) {
 
 	board := shown(pressed(model, keyEnter))
 
-	testproject.AssertContains(t, board, "9 Link: https://example.com/9", "Link: https://example.com/10")
-	if strings.Contains(board, "10 Link:") {
+	testproject.AssertContains(t, board, "Link 9: https://example.com/9", "Link: https://example.com/10")
+	if strings.Contains(board, "Link 10:") {
 		t.Fatalf("board:\n%s", board)
 	}
 }
@@ -200,16 +200,36 @@ func TestTheNumberKeyOpensTheLinkWithThatNumber(t *testing.T) {
 	}
 }
 
-// TestTheBoardShowsButDoesNotOpenARunLinkThatIsNotHTTPS proves that a link other than https stays on the screen, with no opener call.
-func TestTheBoardShowsButDoesNotOpenARunLinkThatIsNotHTTPS(t *testing.T) {
+// TestTheNineKeyOpensTheNinthLinkWhenATaskHasTen proves that 9 still opens the ninth link when a tenth link has no number.
+func TestTheNineKeyOpensTheNinthLinkWhenATaskHasTen(t *testing.T) {
+	var links []string
+	for index := range 10 {
+		links = append(links, "https://example.com/"+strconv.Itoa(index+1))
+	}
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: links, Started: noon})
+
+	pressed(model, keyEnter, keyNine)
+
+	if want := []string{"https://example.com/9"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestALinkThatIsNotHTTPSShowsWithNoNumberAndNeverReachesTheOpener proves that a Worker cannot make the board open a path or another scheme.
+func TestALinkThatIsNotHTTPSShowsWithNoNumberAndNeverReachesTheOpener(t *testing.T) {
+	unsafe := []string{"http://example.com/pull/7", "file:///etc/passwd", "/usr/bin/true", "-x", "javascript:alert(1)", "https:///no-host"}
 	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done,
-		Links: []string{"http://example.com/pull/7"}, Started: noon})
+		Links: append(slices.Clone(unsafe), "https://example.com/pull/8"), Started: noon})
 
-	model = pressed(model, keyEnter, keyOne)
+	model = pressed(model, keyEnter, keyTwo, keyOne)
 
-	testproject.AssertContains(t, shown(model), "Link: http://example.com/pull/7", "Cannot open the link http://example.com/pull/7: the link is not an https address")
-	if len(*opened) != 0 {
-		t.Fatalf("opened = %q, want nothing", *opened)
+	board := shown(model)
+	for _, link := range unsafe {
+		testproject.AssertContains(t, board, "Link: "+link+" (not https: the board does not open it)")
+	}
+	testproject.AssertContains(t, board, "Link 1: https://example.com/pull/8")
+	if want := []string{"https://example.com/pull/8"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
 	}
 }
 
@@ -217,10 +237,10 @@ func TestTheBoardShowsButDoesNotOpenARunLinkThatIsNotHTTPS(t *testing.T) {
 func TestANumberWithNoRunLinkInTheDetailViewDoesNothing(t *testing.T) {
 	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Started: noon})
 
-	pressed(model, keyEnter, keyOne)
+	board := shown(pressed(model, keyEnter, keyOne))
 
-	if len(*opened) != 0 {
-		t.Fatalf("opened = %q, want nothing", *opened)
+	if len(*opened) != 0 || strings.Contains(board, "Opening") {
+		t.Fatalf("opened = %q, board:\n%s", *opened, board)
 	}
 }
 

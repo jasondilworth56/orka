@@ -67,7 +67,7 @@ type Actions struct {
 	StepOutcomes func(step string) []run.Outcome
 	// Report ends a human Run with an Outcome, as orka report does.
 	Report func(runID string, outcome run.Outcome) error
-	// Open gives an address of a Task to the system opener, such as a browser. The board checks the address first.
+	// Open gives an address of a Task or a Run link to the system opener, such as a browser. The board checks the address first.
 	Open func(address string) error
 }
 
@@ -253,7 +253,7 @@ func (board Board) pressInDetail(key string) (Board, tea.Cmd) {
 	return board, nil
 }
 
-// openRunLink gives the Run link with the number key to the system opener, if the link is https.
+// openRunLink gives the Run link with the number key to the system opener.
 // A number with no link does nothing. The notice shows the link, so a person can copy it.
 func (board Board) openRunLink(key string) (Board, tea.Cmd) {
 	current, found := board.selectedTask()
@@ -262,10 +262,6 @@ func (board Board) openRunLink(key string) (Board, tea.Cmd) {
 	}
 	link, chosen := choiceForKey(board.detailLinks(current.ID), key)
 	if !chosen {
-		return board, nil
-	}
-	if !isHTTPSLink(link) {
-		board.notice = "Cannot open the link " + oneLine(link) + ": the link is not an https address"
 		return board, nil
 	}
 	board.notice = "Opening " + oneLine(link) + "…"
@@ -632,7 +628,9 @@ func (board Board) detailLines(shown task.Task) []string {
 			lines = append(lines, wrapped("    ", known.Summary)...)
 		}
 		for _, link := range known.Links {
-			linkNumber++
+			if isHTTPSLink(link) {
+				linkNumber++
+			}
 			lines = append(lines, wrapped("  ", linkLine(linkNumber, link))...)
 		}
 		for _, asked := range known.Questions {
@@ -650,12 +648,15 @@ func (board Board) detailLines(shown task.Task) []string {
 	return lines
 }
 
-// linkLine gives the line of a Run link with its number key. Links past the ninth have no number, because no key reaches them.
+// linkLine gives the line of a Run link with its number key. Only https links have a number, and links past the ninth have none, because no key reaches them.
 func linkLine(number int, link string) string {
-	if number > maxLinkNumber {
+	switch {
+	case !isHTTPSLink(link):
+		return "Link: " + link + " (not https: the board does not open it)"
+	case number > maxLinkNumber:
 		return "Link: " + link
 	}
-	return strconv.Itoa(number) + " Link: " + link
+	return "Link " + strconv.Itoa(number) + ": " + link
 }
 
 // helpView lists each key of the board with what it does.
@@ -867,11 +868,16 @@ func (board Board) openRunsOf(taskID string) []run.Run {
 	return runs
 }
 
-// detailLinks gives the links of the Runs of a Task, in the order that the detail view numbers them.
+// detailLinks gives the https links of the Runs of a Task, in the order that the detail view numbers them.
+// A Worker writes the links, so the board opens no other kind: a path or another scheme could start a program.
 func (board Board) detailLinks(taskID string) []string {
 	var links []string
 	for _, known := range board.runHistory(taskID) {
-		links = append(links, known.Links...)
+		for _, link := range known.Links {
+			if isHTTPSLink(link) {
+				links = append(links, link)
+			}
+		}
 	}
 	return links
 }
