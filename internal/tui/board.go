@@ -96,9 +96,10 @@ type Board struct {
 	startDrain func()
 	actions    Actions
 	tasks      map[string]task.Task
-	openRuns   map[string]run.Run
-	recent     []string
-	stopping   bool
+	// runs holds each Run that an Event named, also the ended Runs, so the detail view can show the history of a Task.
+	runs     map[string]run.Run
+	recent   []string
+	stopping bool
 	// draining is true once the loop says that a drain started.
 	draining bool
 	// confirmingDrain is true after the first d, until the next key.
@@ -123,7 +124,7 @@ type Board struct {
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
 // confirms a drain, and lets the person end human Runs.
 func New(events <-chan event.Event, stop, startDrain func(), actions Actions) Board {
-	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, runs: map[string]run.Run{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -323,7 +324,7 @@ func choiceForKey[Item any](items []Item, key string) (Item, bool) {
 // humanWaitsOf gives the open human Runs of a Task that wait for a person, in order of their IDs.
 func (board Board) humanWaitsOf(taskID string) []run.Run {
 	var waits []run.Run
-	for _, open := range board.runsOf(taskID) {
+	for _, open := range board.openRunsOf(taskID) {
 		if open.State == run.Waiting && board.actions.HumanStep(open.Step) {
 			waits = append(waits, open)
 		}
@@ -392,10 +393,11 @@ func nearestInColumn(ids []string, id string) string {
 	return ""
 }
 
-// apply changes the Tasks and open Runs that an Event names, and adds its line to the recent lines.
+// apply changes the Tasks and Runs that an Event names, and adds its line to the recent lines.
+// A RunKnown Event adds no line, so the history of the project does not fill the recent lines at start.
 func (board Board) apply(received event.Event) Board {
 	board.tasks = maps.Clone(board.tasks)
-	board.openRuns = maps.Clone(board.openRuns)
+	board.runs = maps.Clone(board.runs)
 	switch received.Kind {
 	case event.TaskFound, event.TaskChanged:
 		board.tasks[received.Task.ID] = received.Task
@@ -404,16 +406,17 @@ func (board Board) apply(received event.Event) Board {
 			board.selected = nearestInColumn(board.taskIDsIn(gone.State), gone.ID)
 		}
 		delete(board.tasks, received.Task.ID)
+		maps.DeleteFunc(board.runs, func(_ string, known run.Run) bool { return known.TaskID == received.Task.ID })
 	case event.DrainStarted:
 		board.draining = true
 	case event.Routing:
 		board.routing = received.Message
-	case event.RunFound, event.RunStarted, event.RunContinued, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
-		if received.Run.State.Ended() {
-			delete(board.openRuns, received.Run.ID)
-		} else {
-			board.openRuns[received.Run.ID] = received.Run
-		}
+	case event.RunFound, event.RunKnown, event.RunStarted, event.RunContinued, event.RunEnded, event.StepSkipped,
+		event.QuestionAsked, event.QuestionAnswered:
+		board.runs[received.Run.ID] = received.Run
+	}
+	if received.Kind == event.RunKnown {
+		return board
 	}
 	board.recent = append(board.recent, printer.Line(received))
 	if len(board.recent) > recentLines {
@@ -441,7 +444,7 @@ func (board Board) View() tea.View {
 	for _, state := range columns {
 		drawn = append(drawn, board.column(state, columnWidth, columnHeight))
 	}
-	heading := titleStyle.Render("orka") + faintStyle.Render(fmt.Sprintf("  %d Tasks, %d open Runs", len(board.tasks), len(board.openRuns)))
+	heading := titleStyle.Render("orka") + faintStyle.Render(fmt.Sprintf("  %d Tasks, %d open Runs", len(board.tasks), board.openRunCount()))
 	if board.draining {
 		heading += warnStyle.Render(fmt.Sprintf("  draining: %d agent and program Runs still open", board.openWorkRuns()))
 	}
@@ -564,7 +567,7 @@ func (board Board) card(shown task.Task, width int, selected bool) []string {
 	if shown.NotDoneReason != "" {
 		lines = append(lines, line(faintStyle.Render(safetext.Escape(shown.NotDoneReason))))
 	}
-	for _, open := range board.runsOf(shown.ID) {
+	for _, open := range board.openRunsOf(shown.ID) {
 		dot := lipgloss.NewStyle().Foreground(lipgloss.Color(runColours[open.State])).Render("●")
 		name := strings.TrimPrefix(open.ID, open.TaskID+"/")
 		lines = append(lines, line(fmt.Sprintf(" %s %s %s", dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
@@ -591,8 +594,19 @@ func (board Board) footer() string {
 // openWorkRuns counts the open Runs of agents and programs. A human Run goes on without orka, so it does not count.
 func (board Board) openWorkRuns() int {
 	count := 0
-	for _, open := range board.openRuns {
-		if !board.actions.HumanStep(open.Step) {
+	for _, open := range board.runs {
+		if !open.State.Ended() && !board.actions.HumanStep(open.Step) {
+			count++
+		}
+	}
+	return count
+}
+
+// openRunCount counts the Runs that have not ended.
+func (board Board) openRunCount() int {
+	count := 0
+	for _, known := range board.runs {
+		if !known.State.Ended() {
 			count++
 		}
 	}
@@ -655,11 +669,11 @@ func (board Board) taskIDsIn(state task.State) []string {
 	return ids
 }
 
-// runsOf gives the open Runs of a Task, in order of their IDs.
-func (board Board) runsOf(taskID string) []run.Run {
+// openRunsOf gives the open Runs of a Task, in order of their IDs.
+func (board Board) openRunsOf(taskID string) []run.Run {
 	var runs []run.Run
-	for _, open := range board.openRuns {
-		if open.TaskID == taskID {
+	for _, open := range board.runs {
+		if open.TaskID == taskID && !open.State.Ended() {
 			runs = append(runs, open)
 		}
 	}

@@ -123,6 +123,31 @@ func TestAnEndedRunLeavesTheBoardAndTheTaskMovesColumn(t *testing.T) {
 	}
 }
 
+// TestTheColumnsShowNoRunThatEndedBeforeOrkaStarted proves that the board keeps a known Run for the detail view only.
+func TestTheColumnsShowNoRunThatEndedBeforeOrkaStarted(t *testing.T) {
+	ended := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Done, Outcome: run.OutcomeDone}
+	model := fed(t,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "fix", Title: "Fix", State: task.Done}},
+		event.Event{Time: noon, Kind: event.RunKnown, Run: ended},
+	)
+
+	board := shown(model)
+
+	if strings.Contains(board, "build-1") || !strings.Contains(board, "0 open Runs") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// TestARunKnownEventAddsNoRecentLine proves that the history of the project does not fill the recent lines at start.
+func TestARunKnownEventAddsNoRecentLine(t *testing.T) {
+	ended := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Done, Outcome: run.OutcomeDone}
+	model := fed(t, event.Event{Time: noon, Kind: event.RunKnown, Run: ended})
+
+	if board := shown(model); strings.Contains(board, "Run known") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
 // TestAWaitingRunShowsItsOpenQuestion proves that a person sees what a Run waits for.
 func TestAWaitingRunShowsItsOpenQuestion(t *testing.T) {
 	waiting := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Waiting,
