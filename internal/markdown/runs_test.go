@@ -164,14 +164,14 @@ func TestARunIDThatLeavesTheRunsFolderIsRefused(t *testing.T) {
 // TestARunRecordFromANewerOrkaSaysToUpgrade proves the format version rule of ADR 0041.
 func TestARunRecordFromANewerOrkaSaysToUpgrade(t *testing.T) {
 	markdownSource, project := openSource(t)
-	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 3\nnew_field: x\n---\n")
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 4\nnew_field: x\n---\n")
 
 	_, taskErrors := listRuns(t, markdownSource)
 
 	if len(taskErrors) != 1 || taskErrors[0].ID != "fix" {
 		t.Fatalf("taskErrors = %v", taskErrors)
 	}
-	testproject.AssertContains(t, taskErrors[0].Error(), ".tasks/.runs/fix/build-1.md", "this Run Record was written by a newer orka (version 3): upgrade orka")
+	testproject.AssertContains(t, taskErrors[0].Error(), ".tasks/.runs/fix/build-1.md", "this Run Record was written by a newer orka (version 4): upgrade orka")
 }
 
 // TestARunRecordInAStateThatThisOrkaCannotMoveIsNotRead proves that queued Runs cannot sit open for ever.

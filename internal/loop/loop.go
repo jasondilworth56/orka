@@ -72,7 +72,7 @@ type looper struct {
 	drained bool
 	// unwrittenFailures holds each failure that orka could not write, by Run ID, so a later pass tries it again
 	// and the Run does not stay open for ever.
-	unwrittenFailures map[string]string
+	unwrittenFailures map[string]failureEnding
 	// merging is the Run whose pull request the Merge Queue works on, or "" when it works on none.
 	merging      string
 	stopMerge    context.CancelFunc

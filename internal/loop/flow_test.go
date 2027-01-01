@@ -603,19 +603,37 @@ func doneRunRecord(outcome, started, ended string) string {
 	return "---\nversion: 1\nworker: script\nstate: done\noutcome: " + outcome + "\nstarted: 2026-12-28T" + started + "Z\nended: 2026-12-28T" + ended + "Z\n---\n"
 }
 
-// TestAfterARestartDuringTheUnblockRunTheNextRoundStartsItsReviewAgain proves that a send past the maximum from before the
-// restart does not hold the Task, once the Task runs build again.
-func TestAfterARestartDuringTheUnblockRunTheNextRoundStartsItsReviewAgain(t *testing.T) {
-	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
-	for name, content := range map[string]string{
+// unblockRunRecords gives the Run Records of a Task that sent build back past its maximum, and whose unblock Run has the given record.
+func unblockRunRecords(unblock string) map[string]string {
+	return map[string]string{
 		"build-1.md":   doneRunRecord("done", "10:00:00", "10:01:00"),
 		"review-1.md":  doneRunRecord("changes-needed", "10:02:00", "10:03:00"),
 		"docs-1.md":    doneRunRecord("done", "10:02:00", "10:03:00"),
 		"build-2.md":   doneRunRecord("done", "10:04:00", "10:05:00"),
 		"review-2.md":  doneRunRecord("changes-needed", "10:06:00", "10:07:00"),
 		"docs-2.md":    doneRunRecord("done", "10:06:00", "10:07:00"),
-		"unblock-1.md": "---\nversion: 1\nworker: script\nstate: running\nstarted: 2026-12-28T10:08:00Z\n---\n",
-	} {
+		"unblock-1.md": unblock,
+	}
+}
+
+// TestAStoppedUnblockRunGetsANewUnblockRun proves that a stop of orka during the unblock Run does not leave the Task
+// In Progress with no Run.
+func TestAStoppedUnblockRunGetsANewUnblockRun(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	for name, content := range unblockRunRecords("---\nversion: 3\nworker: script\nstate: failed\norka_stopped: true\nfailure: orka stopped while the Run was running\n" +
+		"started: 2026-12-28T10:08:00Z\nended: 2026-12-28T10:09:00Z\n---\n") {
+		testproject.WriteRunRecord(t, project, "fix", name, content)
+	}
+	_, events, _ := runningWith(t, project, withABackToRuleAtMaximum(1))
+
+	waitFor(t, events, event.RunStarted, runIs("fix/unblock-2"))
+}
+
+// TestAfterAPersonReopensATaskWithAFailedUnblockRunTheNextRoundStartsItsReviewAgain proves that a send past the maximum
+// from before the reopen does not hold the Task, once the Task runs build again.
+func TestAfterAPersonReopensATaskWithAFailedUnblockRunTheNextRoundStartsItsReviewAgain(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: ready\n---\n"})
+	for name, content := range unblockRunRecords("---\nversion: 1\nworker: script\nstate: failed\nstarted: 2026-12-28T10:08:00Z\nended: 2026-12-28T10:09:00Z\n---\n") {
 		testproject.WriteRunRecord(t, project, "fix", name, content)
 	}
 	markdownSource, events, _ := runningWith(t, project, withABackToRuleAtMaximum(1))

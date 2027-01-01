@@ -109,7 +109,7 @@ func TestARunningAgentRunFailsWhenOrkaStops(t *testing.T) {
 
 	stop()
 
-	if stopped := onlyRun(t, markdownSource); stopped.State != run.Failed || stopped.Failure != "orka stopped while the Run was running" {
+	if stopped := onlyRun(t, markdownSource); stopped.State != run.Failed || stopped.Failure != "orka stopped while the Run was running" || !stopped.OrkaStopped {
 		t.Fatalf("run = %+v", stopped)
 	}
 }
@@ -182,7 +182,7 @@ func TestAWaitingProgramRunFailsWhenOrkaStopsAndSaysWhy(t *testing.T) {
 	stop()
 
 	stopped := onlyRun(t, markdownSource)
-	if stopped.State != run.Failed || stopped.Failure != "orka stopped while the Run waited for an answer, and only an agent Run can start again" {
+	if stopped.State != run.Failed || stopped.Failure != "orka stopped while the Run waited for an answer" || !stopped.OrkaStopped {
 		t.Fatalf("run = %+v", stopped)
 	}
 }
@@ -316,7 +316,7 @@ func TestAWaitingProgramRunThatAnEarlierCopyLeftFailsAndSaysWhy(t *testing.T) {
 
 	ended := waitFor(t, events, event.RunEnded, anyEvent)
 
-	if ended.Run.Failure != "orka stopped while the Run waited for an answer, and only an agent Run can start again" {
+	if ended.Run.Failure != "orka stopped while the Run waited for an answer" || !ended.Run.OrkaStopped {
 		t.Fatalf("ended = %+v", ended.Run)
 	}
 }

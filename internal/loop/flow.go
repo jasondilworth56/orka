@@ -51,14 +51,20 @@ type flow struct {
 
 // readFlow finds the Run that counts for each Step. That is the latest Run of the Step, if it started after the Runs of
 // its needs ended, not before the latest Run of the first Step, and not before a Run sent the Task back to the Step.
-// Older Runs belong to an earlier time through the Steps.
+// Older Runs belong to an earlier time through the Steps. A Run that orka stopped is never the latest Run of its Step
+// (ADR 0050), so the Step gets a new Run.
 func readFlow(loaded settings.Settings, runs []run.Run) flow {
 	latest := map[string]run.Run{}
+	// latestAny is latest with the Runs that orka stopped too. Only the first Step uses it, for since.
+	latestAny := map[string]run.Run{}
 	backAt := map[string]time.Time{}
 	refused := map[string]bool{}
 	var refusedSenders []run.Run
 	for _, candidate := range runs {
-		if known, seen := latest[candidate.Step]; !seen || isLater(candidate, known) {
+		if known, seen := latestAny[candidate.Step]; !seen || isLater(candidate, known) {
+			latestAny[candidate.Step] = candidate
+		}
+		if known, seen := latest[candidate.Step]; !candidate.OrkaStopped && (!seen || isLater(candidate, known)) {
 			latest[candidate.Step] = candidate
 		}
 		target, isBack := loaded.BackToTarget(candidate.Step, candidate.Outcome)
@@ -73,7 +79,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		}
 	}
 	first, _ := loaded.FirstStep()
-	since := latest[first.Name].Started
+	since := latestAny[first.Name].Started
 	needsOf := make(map[string][]string, len(loaded.Steps))
 	for _, step := range loaded.Steps {
 		needsOf[step.Name] = step.Needs
@@ -93,7 +99,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		}
 		checked[name] = true
 		stepRun, ran := latest[name]
-		counts := ran && !stepRun.Started.Before(since) && !stepRun.Started.Before(backAt[name]) && !stoppedByOrka(loaded, stepRun)
+		counts := ran && !stepRun.Started.Before(since) && !stepRun.Started.Before(backAt[name])
 		for _, need := range needsOf[name] {
 			check(need)
 			counts = counts && progress.done[need] && !stepRun.Started.Before(latest[need].Ended)
@@ -170,7 +176,8 @@ func firstSendThatCounts(senders []run.Run, since time.Time) (time.Time, bool) {
 }
 
 // sentBackBy gives the latest Done Run whose "back to" Outcome sends the Task to the named Step, if no Run of that Step
-// has started since it ended. The next Run of the Step then comes after it.
+// has started since it ended. The next Run of the Step then comes after it. A Run that orka stopped does not count,
+// so the new Run of the Step still gets the Run that sent the Task back.
 func sentBackBy(loaded settings.Settings, runs []run.Run, stepName string) (run.Run, bool) {
 	var sender run.Run
 	found := false
@@ -184,7 +191,7 @@ func sentBackBy(loaded settings.Settings, runs []run.Run, stepName string) (run.
 		return run.Run{}, false
 	}
 	for _, candidate := range runs {
-		if candidate.Step == stepName && candidate.Started.After(sender.Ended) {
+		if candidate.Step == stepName && !candidate.OrkaStopped && candidate.Started.After(sender.Ended) {
 			return run.Run{}, false
 		}
 	}
@@ -192,13 +199,14 @@ func sentBackBy(loaded settings.Settings, runs []run.Run, stepName string) (run.
 }
 
 // unblockStepDue gives the unblock Step as the only Step to start, unless a Run of it started after the sentAt time.
+// A Run that orka stopped does not count, so the unblock Step starts again.
 func unblockStepDue(loaded settings.Settings, runs []run.Run, sentAt time.Time) []settings.Step {
 	unblock, found := loaded.UnblockStep()
 	if !found {
 		return nil
 	}
 	for _, candidate := range runs {
-		if candidate.Step == unblock.Name && candidate.Started.After(sentAt) {
+		if candidate.Step == unblock.Name && !candidate.OrkaStopped && candidate.Started.After(sentAt) {
 			return nil
 		}
 	}
@@ -211,12 +219,6 @@ func stopReason(ended run.Run) string {
 		return string(ended.Outcome)
 	}
 	return "failed"
-}
-
-// stoppedByOrka reports whether the Run is an agent Run that failed only because orka stopped while it ran. Such a Run
-// counts for nothing, so the next start gives its Step a new Run (ADR 0050).
-func stoppedByOrka(loaded settings.Settings, checked run.Run) bool {
-	return checked.State == run.Failed && checked.Failure == runningStopFailure && loaded.IsAgent(checked.Worker)
 }
 
 // goesOn reports whether the Run is Done with an Outcome whose rule lets the Steps that need its Step start.

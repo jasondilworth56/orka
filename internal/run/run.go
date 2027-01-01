@@ -87,6 +87,9 @@ type Run struct {
 	Links   []string
 	// Failure says why the Run is Failed. Only orka writes it, never a Worker.
 	Failure string
+	// OrkaStopped says that orka stopped the Run, so the Run does not count and a new Run of its Step starts.
+	// Only orka writes it, and only on a Failed Run. It is not "Stopped", because a stale Run also has the failure "orka stopped the Run".
+	OrkaStopped bool
 	// Questions are the Questions that the Worker asked a person, in order. Only the last one can be open.
 	Questions []Question
 	Started   time.Time

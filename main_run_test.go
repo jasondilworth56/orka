@@ -120,7 +120,7 @@ func TestAReadyTaskGoesThroughOneStepToDoneWithAScriptWorker(t *testing.T) {
 	if content := readFile(t, folder, ".tasks/fix.md"); content != "---\ntitle: Fix it\nstate: done\n---\nThe body.\n" {
 		t.Fatalf("Task file = %q", content)
 	}
-	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/build-1.md"), "version: 2\n", "state: done\n", "outcome: done\n", "All good.\n")
+	testproject.AssertContains(t, readFile(t, folder, ".tasks/.runs/fix/build-1.md"), "version: 3\n", "state: done\n", "outcome: done\n", "All good.\n")
 }
 
 // TestAReadyTaskGoesThroughTwoStepsInOrderToDone proves that a Step that needs another starts after it, from start to end.
@@ -158,8 +158,9 @@ func TestAReportFromAnotherFolderFindsItsProject(t *testing.T) {
 	orka.waitForLine(t, "Task changed: fix (Done)")
 }
 
-// TestACrashedCopyLeavesNoWorkerAndNoSecondRun proves acceptance criterion 8, and that a restart ends the old Worker.
-func TestACrashedCopyLeavesNoWorkerAndNoSecondRun(t *testing.T) {
+// TestACrashedCopyLeavesNoWorkerAndTheNextStartBeginsANewRun proves that a restart ends the old Worker, keeps the Task
+// In Progress, and starts a new Run of the same Step in place of the stopped one (ADR 0050).
+func TestACrashedCopyLeavesNoWorkerAndTheNextStartBeginsANewRun(t *testing.T) {
 	folder := project(t, settingsWithCommand("sleep 60", ""), map[string]string{"fix.md": "---\ntitle: Fix it\n---\n"})
 	first := start(t, folder)
 	first.waitForLine(t, "Run started: fix/build-1")
@@ -176,11 +177,11 @@ func TestACrashedCopyLeavesNoWorkerAndNoSecondRun(t *testing.T) {
 
 	second := start(t, folder)
 	second.waitForLine(t, "Run ended: fix/build-1 (Failed) orka stopped while the Run was running")
-	second.waitForLine(t, "Task changed: fix (Not Done: failed)")
+	second.waitForLine(t, "Run started: fix/build-2")
 
 	for _, line := range second.linesFor(time.Second) {
-		if strings.Contains(line, "Run started") {
-			t.Fatalf("a second Run started: %q", line)
+		if strings.Contains(line, "Not Done") {
+			t.Fatalf("the Task went Not Done: %q", line)
 		}
 	}
 	if syscall.Kill(-pid, 0) == nil {
@@ -445,12 +446,12 @@ func TestASecondInterruptKillsAWorkerThatIgnoresTheFirst(t *testing.T) {
 // TestAReportOnARunRecordFromANewerOrkaChangesNothing proves that orka never writes a Run Record whose version it does not know.
 func TestAReportOnARunRecordFromANewerOrkaChangesNothing(t *testing.T) {
 	folder := project(t, validSettings, map[string]string{"fix.md": "---\n---\n"})
-	newer := strings.Replace(runningRecord, "version: 1\n", "version: 3\n", 1)
+	newer := strings.Replace(runningRecord, "version: 1\n", "version: 4\n", 1)
 	testproject.WriteRunRecord(t, folder, "fix", "build-1.md", newer)
 
 	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-1"}, "--outcome", "done")
 
-	if code != 1 || !strings.Contains(stderr, "written by a newer orka (version 3): upgrade orka") {
+	if code != 1 || !strings.Contains(stderr, "written by a newer orka (version 4): upgrade orka") {
 		t.Fatalf("report = %q, %d", stderr, code)
 	}
 	if record := readFile(t, folder, ".tasks/.runs/fix/build-1.md"); record != newer {
