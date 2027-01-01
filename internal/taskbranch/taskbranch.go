@@ -2,6 +2,7 @@
 package taskbranch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -163,12 +164,14 @@ func isRebaseOfOrigin(projectFolder, name, onto string) (bool, error) {
 // patchIDs gives the patch ID of each commit in the revisions, by commit ID. git gives no patch ID to a commit with no
 // change, such as a merge, so that commit is missing from the result.
 func patchIDs(projectFolder string, revisions ...string) (map[string]string, error) {
-	log, err := gittrack.Run(projectFolder, append([]string{"log", "--patch", "--no-color"}, revisions...)...)
+	// gittrack.Run trims the output, and --verbatim would then give the last commit a different patch ID.
+	log, err := gittrack.Command(projectFolder, append([]string{"log", "--patch", "--no-color"}, revisions...)...).Output()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("git log: %w", err)
 	}
-	command := gittrack.Command(projectFolder, "patch-id", "--stable")
-	command.Stdin = strings.NewReader(log)
+	// --verbatim counts whitespace, so an origin change that differs from local only in indentation is not dropped.
+	command := gittrack.Command(projectFolder, "patch-id", "--verbatim")
+	command.Stdin = bytes.NewReader(log)
 	output, err := command.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git patch-id: %w", err)

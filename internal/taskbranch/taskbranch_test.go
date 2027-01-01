@@ -526,6 +526,30 @@ func TestRebaseRefusesATaskBranchWhenOriginHasACommitThatNeitherBranchHas(t *tes
 	}
 }
 
+// TestRebaseRefusesATaskBranchWhenOriginHasACommitThatDiffersOnlyInWhitespace proves that whitespace counts when orka compares changes.
+func TestRebaseRefusesATaskBranchWhenOriginHasACommitThatDiffersOnlyInWhitespace(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "a\nb\n")
+	commitFile(t, project, name, "task.txt", "a\n    b\n")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "branch", "--force", name, name+"~1")
+	commitFile(t, project, name, "task.txt", "a\n\tb\n")
+	commitFile(t, project, "main", "base.txt", "base")
+
+	_, _, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+
+	want := "origin/" + name + " has commits that the local Task Branch does not have"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Rebase err = %v, want %q", err, want)
+	}
+}
+
 // gitList runs git in the project and gives its output with no space at the ends.
 func gitList(t *testing.T, project string, args ...string) string {
 	t.Helper()
