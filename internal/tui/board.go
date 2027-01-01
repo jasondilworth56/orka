@@ -83,7 +83,8 @@ var boardKeys = []keyHelp{
 	{keys: []string{"o"}, label: "o", does: "opens the chosen Task in its Source"},
 	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
 	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
-	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, or closes this view"},
+	{keys: []string{"s"}, label: "s", does: "shows the User Settings, or closes them"},
+	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, or closes this view or the User Settings"},
 	{keys: []string{"?"}, label: "?", does: "shows this view, or closes it"},
 	{keys: []string{"ctrl+c"}, label: "Ctrl-C", does: "stops orka: press it again to kill the Runs"},
 }
@@ -112,8 +113,11 @@ type Board struct {
 	// showingHelp is true while the help view of the keys takes the place of the columns.
 	showingHelp bool
 	notice      string
-	width       int
-	height      int
+	// routing is the Message of the last Routing Event, such as "on".
+	routing         string
+	showingSettings bool
+	width           int
+	height          int
 }
 
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
@@ -189,6 +193,12 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		}
 		return board, nil
 	}
+	if board.showingSettings {
+		if key == "s" || key == "esc" {
+			board.showingSettings = false
+		}
+		return board, nil
+	}
 	switch key {
 	case "up", "down":
 		board.selected = board.moveInColumn(keyStep(key))
@@ -200,6 +210,8 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		return board.openSelected()
 	case "d":
 		board.confirmingDrain = !board.draining
+	case "s":
+		board.showingSettings = true
 	case "?":
 		board.showingHelp = true
 	}
@@ -394,6 +406,8 @@ func (board Board) apply(received event.Event) Board {
 		delete(board.tasks, received.Task.ID)
 	case event.DrainStarted:
 		board.draining = true
+	case event.Routing:
+		board.routing = received.Message
 	case event.RunFound, event.RunStarted, event.RunContinued, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
 		if received.Run.State.Ended() {
 			delete(board.openRuns, received.Run.ID)
@@ -432,6 +446,9 @@ func (board Board) View() tea.View {
 		heading += warnStyle.Render(fmt.Sprintf("  draining: %d agent and program Runs still open", board.openWorkRuns()))
 	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, drawn...)
+	if board.showingSettings {
+		body = board.settingsMenu()
+	}
 	if board.showingHelp {
 		body = helpView()
 	}
@@ -439,6 +456,19 @@ func (board Board) View() tea.View {
 	view.AltScreen = true
 	view.WindowTitle = "orka"
 	return view
+}
+
+// settingsMenu draws the User Settings, which for now is only Routing.
+func (board Board) settingsMenu() string {
+	return headingStyle.Render("User Settings") + "\n\n" + "Routing: " + board.routingState()
+}
+
+// routingState gives the Routing state from the start-up Event, or says that orka does not know it yet.
+func (board Board) routingState() string {
+	if board.routing == "" {
+		return "not known yet"
+	}
+	return board.routing
 }
 
 // helpView lists each key of the board with what it does.
@@ -585,12 +615,14 @@ func (board Board) help() string {
 		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
 	case board.showingHelp:
 		return "Esc or ? closes the keys · Ctrl-C stops orka"
+	case board.showingSettings:
+		return "Esc closes the settings · Ctrl-C stops orka"
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
-		return "Draining: orka starts no new Runs · Ctrl-C stops orka · ? keys"
+		return "Draining: orka starts no new Runs · s settings · Ctrl-C stops orka · ? keys"
 	}
-	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · o opens it in its Source · d drains · Ctrl-C stops orka · ? keys"
+	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · o opens it in its Source · s settings · d drains · Ctrl-C stops orka · ? keys"
 }
 
 // numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".
