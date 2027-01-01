@@ -61,16 +61,25 @@ func baseBranch(projectFolder string, loaded settings.Settings, opened source.So
 		name = fromGitHub.DefaultBranch()
 	}
 	if name == "" {
-		// The full ref, because --short gives remotes/origin/x when a local branch is also named origin/x.
-		output, err := gittrack.Command(projectFolder, "symbolic-ref", "refs/remotes/origin/HEAD").Output()
-		name = strings.TrimPrefix(strings.TrimSpace(string(output)), "refs/remotes/origin/")
-		if err != nil || name == "" {
+		var err error
+		if name, err = originHead(projectFolder); err != nil {
 			return "", errors.New("cannot find the Base Branch: set base_branch in .orka/settings.yaml, or run git remote set-head origin -a")
 		}
 	}
 	// The name goes into the agent's prompt as a branch to fetch, so a name from GitHub or git gets the same check as the settings.
 	if err := settings.CheckBranchName(name); err != nil {
 		return "", fmt.Errorf("the Base Branch: %w", err)
+	}
+	return name, nil
+}
+
+// originHead gives the default branch of git remote origin, as git last saw it.
+func originHead(projectFolder string) (string, error) {
+	// The full ref, because --short gives remotes/origin/x when a local branch is also named origin/x.
+	output, err := gittrack.Command(projectFolder, "symbolic-ref", "refs/remotes/origin/HEAD").Output()
+	name := strings.TrimPrefix(strings.TrimSpace(string(output)), "refs/remotes/origin/")
+	if err != nil || name == "" {
+		return "", errors.New("git remote origin has no HEAD")
 	}
 	return name, nil
 }
