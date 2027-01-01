@@ -53,7 +53,38 @@ func visit(address string) int {
 // signInWith runs orka sign-in openrouter, gives the address that it prints to browse, and gives orka's output and exit code.
 func signInWith(t *testing.T, server *fakeopenrouter.Server, browse func(address string)) (string, string, int) {
 	t.Helper()
-	command := exec.Command(orkaBinary, "sign-in", "openrouter")
+	return runSignIn(t, server, []string{"openrouter"}, func(address string, _ io.Writer) { browse(address) })
+}
+
+// signInWithoutBrowser runs orka sign-in openrouter --no-browser, opens the address on the page, and types typeCode of the page body.
+// It gives orka's output and exit code.
+func signInWithoutBrowser(t *testing.T, server *fakeopenrouter.Server, typeCode func(page string) string) (string, string, int) {
+	t.Helper()
+	return runSignIn(t, server, []string{"openrouter", "--no-browser"}, func(address string, stdin io.Writer) {
+		_, _ = io.WriteString(stdin, typeCode(page(address))+"\n")
+	})
+}
+
+// page gives the body of the page at address, or "" if the request failed.
+func page(address string) string {
+	response, err := http.Get(address) //nolint:gosec // Only tests call it, with the address that orka printed.
+	if err != nil {
+		return ""
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	return string(body)
+}
+
+// runSignIn runs orka sign-in with args, gives each address that it prints and its stdin to onAddress, and gives orka's output and exit code.
+func runSignIn(t *testing.T, server *fakeopenrouter.Server, args []string, onAddress func(address string, stdin io.Writer)) (string, string, int) {
+	t.Helper()
+	command := exec.Command(orkaBinary, append([]string{"sign-in"}, args...)...)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +100,7 @@ func signInWith(t *testing.T, server *fakeopenrouter.Server, browse func(address
 		line := scanner.Text()
 		printed.WriteString(line + "\n")
 		if strings.HasPrefix(line, server.URL+"/auth?") {
-			browse(line)
+			onAddress(line, stdin)
 		}
 	}
 	err = command.Wait()
@@ -269,5 +300,96 @@ func TestOrkaWarnsWhenSecretsYamlIsInsideAGitRepo(t *testing.T) {
 	orka.stop(t)
 	if code != 0 || !strings.Contains(stderr, "orka: warning: secrets.yaml is inside a git repo") || !strings.Contains(line, "set ORKA_HOME to a folder outside the repo") {
 		t.Fatalf("sign-in stderr = %q, %d; start-up line = %q", stderr, code, line)
+	}
+}
+
+// shownCode types the code that the sign-in page shows, as a person does.
+func shownCode(page string) string { return page }
+
+// TestTheSignInWithNoBrowserWritesTheKeyToSecretsYamlAtMode0600 proves that a person in an SSH session can sign in with a browser on another machine.
+func TestTheSignInWithNoBrowserWritesTheKeyToSecretsYamlAtMode0600(t *testing.T) {
+	server, home := withFakeOpenRouter(t)
+
+	stdout, stderr, code := signInWithoutBrowser(t, server, shownCode)
+
+	info, err := os.Stat(filepath.Join(home, "secrets.yaml"))
+	if code != 0 || err != nil || info.Mode().Perm() != 0o600 || !strings.Contains(stdout, "Routing is on.") {
+		t.Fatalf("sign-in = %q, %q, %d; secrets.yaml = %v, %v", stdout, stderr, code, info, err)
+	}
+	content, _ := os.ReadFile(filepath.Join(home, "secrets.yaml"))
+	if string(content) != "version: 1\nopenrouter:\n    key: "+fakeopenrouter.Key+"\n" {
+		t.Fatalf("secrets.yaml = %q", content)
+	}
+}
+
+// TestTheSignInWithNoBrowserSendsNoCallbackURLAndNoState proves that OpenRouter shows the code in place of a redirect to this machine.
+func TestTheSignInWithNoBrowserSendsNoCallbackURLAndNoState(t *testing.T) {
+	server, _ := withFakeOpenRouter(t)
+
+	signInWithoutBrowser(t, server, shownCode)
+
+	queries := server.AuthQueries()
+	if len(queries) != 1 || queries[0].Has("callback_url") || queries[0].Has("state") || queries[0].Get("code_challenge") == "" {
+		t.Fatalf("auth queries = %v", queries)
+	}
+}
+
+// TestTheSignInWithNoBrowserNeverPrintsTheKey proves that the key does not go to the terminal in the sign-in with a code.
+func TestTheSignInWithNoBrowserNeverPrintsTheKey(t *testing.T) {
+	server, _ := withFakeOpenRouter(t)
+
+	stdout, stderr, _ := signInWithoutBrowser(t, server, shownCode)
+
+	if strings.Contains(stdout+stderr, fakeopenrouter.Key) {
+		t.Fatalf("sign-in printed the key: %q, %q", stdout, stderr)
+	}
+}
+
+// TestAnEmptyCodeStopsTheSignInWithNoBrowserAndWritesNoSecretsYaml proves that Enter with no code does not wait or write a file.
+func TestAnEmptyCodeStopsTheSignInWithNoBrowserAndWritesNoSecretsYaml(t *testing.T) {
+	server, home := withFakeOpenRouter(t)
+
+	_, stderr, code := signInWithoutBrowser(t, server, func(string) string { return "  " })
+
+	_, err := os.Stat(filepath.Join(home, "secrets.yaml"))
+	if code != 1 || !strings.Contains(stderr, "no code was typed: start the sign-in again") || !os.IsNotExist(err) {
+		t.Fatalf("sign-in = %q, %d; secrets.yaml stat = %v", stderr, code, err)
+	}
+}
+
+// TestAWrongCodeGivesAnErrorWithoutTheAnswerBody proves that a refused code in the sign-in with no browser cannot put a key in the terminal.
+func TestAWrongCodeGivesAnErrorWithoutTheAnswerBody(t *testing.T) {
+	server, home := withFakeOpenRouter(t)
+	server.RefuseKeys()
+
+	stdout, stderr, code := signInWithoutBrowser(t, server, shownCode)
+
+	_, err := os.Stat(filepath.Join(home, "secrets.yaml"))
+	if code != 1 || !strings.Contains(stderr, "HTTP 403") || !os.IsNotExist(err) {
+		t.Fatalf("sign-in = %q, %d; secrets.yaml stat = %v", stderr, code, err)
+	}
+	if strings.Contains(stdout+stderr, "forbidden") || strings.Contains(stdout+stderr, fakeopenrouter.Key) {
+		t.Fatalf("sign-in printed the answer body: %q, %q", stdout, stderr)
+	}
+}
+
+// TestTheBrowserSignInPrintsTheHintAboutNoBrowser proves that a person with the browser on another machine learns about --no-browser.
+func TestTheBrowserSignInPrintsTheHintAboutNoBrowser(t *testing.T) {
+	server, _ := withFakeOpenRouter(t)
+
+	stdout, _, _ := signIn(t, server)
+
+	testproject.AssertContains(t, stdout, "orka: if your browser is on another machine, stop and run orka sign-in openrouter --no-browser")
+}
+
+// TestOrkaRefusesAnUnknownArgumentToSignInOpenRouter proves that a mistyped flag does not start a sign-in.
+func TestOrkaRefusesAnUnknownArgumentToSignInOpenRouter(t *testing.T) {
+	_, home := withFakeOpenRouter(t)
+
+	_, stderr, code := runOrka(t, t.TempDir(), nil, "sign-in", "openrouter", "--no-brower")
+
+	_, err := os.Stat(filepath.Join(home, "secrets.yaml"))
+	if code != 1 || !strings.Contains(stderr, "use orka sign-in openrouter [--no-browser]") || !os.IsNotExist(err) {
+		t.Fatalf("sign-in = %q, %d; secrets.yaml stat = %v", stderr, code, err)
 	}
 }
