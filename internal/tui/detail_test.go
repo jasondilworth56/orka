@@ -158,6 +158,94 @@ func TestTheOKeyInTheDetailViewOpensTheShownTask(t *testing.T) {
 	}
 }
 
+// linkedBoard gives a Board with one Task and the Runs, and the list of addresses that the board gives to the opener.
+func linkedBoard(t *testing.T, runs ...run.Run) (tea.Model, *[]string) {
+	t.Helper()
+	var opened []string
+	actions := nobody
+	actions.Open = func(given string) error {
+		opened = append(opened, given)
+		return nil
+	}
+	events := []event.Event{taskFound(task.Task{ID: "fix", Title: "Fix", State: task.Done})}
+	for _, each := range runs {
+		events = append(events, runKnown(each))
+	}
+	return fedWith(t, actions, events...), &opened
+}
+
+// TestTheNumberKeyInTheDetailViewOpensTheRunLink proves that 1 opens the first link of the Runs.
+func TestTheNumberKeyInTheDetailViewOpensTheRunLink(t *testing.T) {
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done,
+		Links: []string{"https://example.com/pull/7"}, Started: noon})
+
+	pressed(model, keyEnter, keyOne)
+
+	if want := []string{"https://example.com/pull/7"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheNumberKeyOpensTheLinkWithThatNumber proves that 2 opens the second link, even when it belongs to a later Run.
+func TestTheNumberKeyOpensTheLinkWithThatNumber(t *testing.T) {
+	model, opened := linkedBoard(t,
+		run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: []string{"https://example.com/a"}, Started: noon},
+		run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Links: []string{"https://example.com/b"}, Started: noon.Add(time.Hour)},
+	)
+
+	pressed(model, keyEnter, keyTwo)
+
+	if want := []string{"https://example.com/b"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheBoardShowsButDoesNotOpenARunLinkThatIsNotHTTPS proves that a link other than https stays on the screen, with no opener call.
+func TestTheBoardShowsButDoesNotOpenARunLinkThatIsNotHTTPS(t *testing.T) {
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done,
+		Links: []string{"http://example.com/pull/7"}, Started: noon})
+
+	model = pressed(model, keyEnter, keyOne)
+
+	testproject.AssertContains(t, shown(model), "Link: http://example.com/pull/7", "Cannot open the link http://example.com/pull/7: the link is not an https address")
+	if len(*opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", *opened)
+	}
+}
+
+// TestANumberWithNoRunLinkInTheDetailViewDoesNothing proves that a number key with no link to choose opens nothing.
+func TestANumberWithNoRunLinkInTheDetailViewDoesNothing(t *testing.T) {
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Started: noon})
+
+	pressed(model, keyEnter, keyOne)
+
+	if len(*opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", *opened)
+	}
+}
+
+// TestTheNumberKeysChooseTheOutcomeNotARunLink proves that while the person picks an Outcome, a number ends the Run and opens nothing.
+func TestTheNumberKeysChooseTheOutcomeNotARunLink(t *testing.T) {
+	var reports []report
+	var opened []string
+	actions := mergeReporter(&reports)
+	actions.Open = func(given string) error {
+		opened = append(opened, given)
+		return nil
+	}
+	model := fedWith(t, actions,
+		taskFound(task.Task{ID: "b", State: task.InProgress}),
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting,
+			Links: []string{"https://example.com/pull/7"}}},
+	)
+
+	pressed(model, keyEnter, keyR, keyOne)
+
+	if want := []report{{"b/merge-1", run.OutcomeDone}}; !slices.Equal(reports, want) || len(opened) != 0 {
+		t.Fatalf("reports = %v, opened = %q", reports, opened)
+	}
+}
+
 // TestTheRKeyInTheDetailViewEndsTheWaitingHumanRun proves that r works from the detail view.
 func TestTheRKeyInTheDetailViewEndsTheWaitingHumanRun(t *testing.T) {
 	model, reports := humanBoard(t, nil)

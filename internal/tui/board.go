@@ -85,7 +85,7 @@ var boardKeys = []keyHelp{
 	{keys: []string{"enter"}, label: "Enter", does: "shows the detail of the chosen Task"},
 	{keys: []string{"r"}, label: "r", does: "ends a waiting human Run of the chosen Task: then press its number, if asked"},
 	{keys: []string{"o"}, label: "o", does: "opens the chosen Task in its Source"},
-	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
+	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r, or opens the Run link with that number in the detail view"},
 	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
 	{keys: []string{"s"}, label: "s", does: "shows the User Settings, or closes them"},
 	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, closes this view or the User Settings, or goes back from the detail view"},
@@ -247,8 +247,35 @@ func (board Board) pressInDetail(key string) (Board, tea.Cmd) {
 		board = board.startEnding()
 	case "o":
 		return board.openSelected()
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		return board.openRunLink(key)
 	}
 	return board, nil
+}
+
+// openRunLink gives the Run link with the number key to the system opener, if the link is https.
+// A number with no link does nothing. The notice shows the link, so a person can copy it.
+func (board Board) openRunLink(key string) (Board, tea.Cmd) {
+	current, found := board.selectedTask()
+	if !found {
+		return board, nil
+	}
+	link, chosen := choiceForKey(board.detailLinks(current.ID), key)
+	if !chosen {
+		return board, nil
+	}
+	if !isHTTPSLink(link) {
+		board.notice = "Cannot open the link " + oneLine(link) + ": the link is not an https address"
+		return board, nil
+	}
+	board.notice = "Opening " + oneLine(link) + "…"
+	return board, board.openCmd(link)
+}
+
+// isHTTPSLink says whether an address is an https address with a host, the only kind of link that the board opens.
+func isHTTPSLink(address string) bool {
+	parsed, err := url.Parse(address)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != ""
 }
 
 // keyStep gives 1 for a key that moves forward, down or right, and -1 for one that moves back.
@@ -304,7 +331,7 @@ func refusalOf(address string) string {
 	if filepath.IsAbs(address) {
 		return ""
 	}
-	if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+	if !isHTTPSLink(address) {
 		return "the address is not an https address or an absolute path"
 	}
 	return ""
@@ -789,7 +816,7 @@ func (board Board) help() string {
 	case board.showingSettings:
 		return "Esc closes the settings · Ctrl-C stops orka"
 	case board.showingDetail:
-		return "↑/↓ scrolls · r ends its waiting human Run · o opens it in its Source · Esc goes back · Ctrl-C stops orka"
+		return "↑/↓ scrolls · r ends its waiting human Run · o opens it in its Source · 1–9 opens a Run link · Esc goes back · Ctrl-C stops orka"
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
@@ -838,6 +865,15 @@ func (board Board) openRunsOf(taskID string) []run.Run {
 	}
 	slices.SortFunc(runs, func(first, second run.Run) int { return strings.Compare(first.ID, second.ID) })
 	return runs
+}
+
+// detailLinks gives the links of the Runs of a Task, in the order that the detail view numbers them.
+func (board Board) detailLinks(taskID string) []string {
+	var links []string
+	for _, known := range board.runHistory(taskID) {
+		links = append(links, known.Links...)
+	}
+	return links
 }
 
 // runHistory gives every Run of a Task that the board knows, oldest first: by Started, and then by ID.
