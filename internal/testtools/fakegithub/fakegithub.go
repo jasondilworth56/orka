@@ -347,7 +347,7 @@ func (server *Server) issueJSON(issue *Issue) map[string]any {
 		labels = append(labels, map[string]string{"name": name})
 	}
 	encoded := map[string]any{
-		"id": databaseID(issue.Number), "number": issue.Number, "title": issue.Title, "body": issue.Body, "state": issue.State, "labels": labels,
+		"id": databaseID(issue.Number), "number": issue.Number, "html_url": fmt.Sprintf("%s/%s/issues/%d", server.URL, Repo, issue.Number), "title": issue.Title, "body": issue.Body, "state": issue.State, "labels": labels,
 		"author_association": issue.AuthorAssociation, "updated_at": issue.UpdatedAt.UTC().Format(time.RFC3339),
 		"user":                       map[string]string{"login": issue.Author},
 		"issue_dependencies_summary": map[string]int{"blocked_by": issue.BlockedBy},

@@ -55,6 +55,7 @@ type issue struct {
 	State             string  `json:"state"`
 	StateReason       string  `json:"state_reason"`
 	Labels            []label `json:"labels"`
+	HTMLURL           string  `json:"html_url"`
 	AuthorAssociation string  `json:"author_association"`
 	User              struct {
 		Login string `json:"login"`
@@ -259,7 +260,7 @@ func (githubSource *Source) mapIssue(read issue) (task.Task, bool) {
 	if read.PullRequest != nil || read.SubIssues.Total > 0 || hasLabel(read, labelSkip) || !githubSource.trusted(read) {
 		return task.Task{}, false
 	}
-	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read), Labels: labelNames(read)}
+	mapped := task.Task{ID: strconv.Itoa(read.Number), Title: read.Title, Marker: marker(read), Priority: priorityOf(read), Labels: labelNames(read), URL: read.HTMLURL}
 	switch {
 	case read.State == "closed" && read.StateReason == "not_planned":
 		mapped.State, mapped.NotDoneReason = task.NotDone, notDoneReason(read)
@@ -523,7 +524,7 @@ func (githubSource *Source) CreateTask(title, body, parentID string) (task.Task,
 	if err := json.Unmarshal(reply.Body, &created); err != nil || created.Number == 0 {
 		return task.Task{}, errors.New("GitHub gave no issue number")
 	}
-	createdTask := task.Task{ID: strconv.Itoa(created.Number), Title: created.Title, State: task.Ready}
+	createdTask := task.Task{ID: strconv.Itoa(created.Number), Title: created.Title, State: task.Ready, URL: created.HTMLURL}
 	if parentID == "" {
 		return createdTask, nil
 	}

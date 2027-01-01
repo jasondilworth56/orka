@@ -21,8 +21,8 @@ import (
 
 var noon = time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)
 
-// nobody is People for a project with no human Step.
-var nobody = tui.People{HumanStep: func(string) bool { return false }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+// nobody is Actions for a project with no human Step.
+var nobody = tui.Actions{HumanStep: func(string) bool { return false }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
 
 // outcomesOfStep gives the Outcomes of a Step whose name is its Step Kind, as the Project Settings would.
 func outcomesOfStep(step string) []run.Outcome {
@@ -35,21 +35,21 @@ func fed(t *testing.T, events ...event.Event) tea.Model {
 	return fedWith(t, nobody, events...)
 }
 
-// fedWith is fed for a project whose human Steps and reports people gives.
-func fedWith(t *testing.T, people tui.People, events ...event.Event) tea.Model {
+// fedWith is fed for a project whose human Steps and reports actions gives.
+func fedWith(t *testing.T, actions tui.Actions, events ...event.Event) tea.Model {
 	t.Helper()
-	return fedWithCalls(t, people, func() {}, func() {}, events...)
+	return fedWithCalls(t, actions, func() {}, func() {}, events...)
 }
 
 // fedWithCalls is fedWith for a Board that calls stop on Ctrl-C and startDrain on a confirmed drain.
-func fedWithCalls(t *testing.T, people tui.People, stop, startDrain func(), events ...event.Event) tea.Model {
+func fedWithCalls(t *testing.T, actions tui.Actions, stop, startDrain func(), events ...event.Event) tea.Model {
 	t.Helper()
 	queue := make(chan event.Event, len(events))
 	for _, each := range events {
 		queue <- each
 	}
 	close(queue)
-	var model tea.Model = tui.New(queue, stop, startDrain, people)
+	var model tea.Model = tui.New(queue, stop, startDrain, actions)
 	model, _ = model.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	command := model.Init()
 	for command != nil {
@@ -207,7 +207,7 @@ type report struct {
 func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
 	t.Helper()
 	var reports []report
-	people := tui.People{
+	actions := tui.Actions{
 		HumanStep:    func(step string) bool { return step == "merge" },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -215,7 +215,7 @@ func humanBoard(t *testing.T, err error) (tea.Model, *[]report) {
 			return err
 		},
 	}
-	return fedWith(t, people, humanBoardEvents()...), &reports
+	return fedWith(t, actions, humanBoardEvents()...), &reports
 }
 
 // humanBoardEvents gives the Events of humanBoard: three Tasks, two human Runs that wait and one agent Run with a Question.
@@ -283,7 +283,7 @@ func TestTheKeyOffersOnlyTheOutcomesThatOrkaReportAccepts(t *testing.T) {
 // TestTheKeyOffersSplitAndPuntedForAHumanTriageRun proves that a person can triage from the board.
 func TestTheKeyOffersSplitAndPuntedForAHumanTriageRun(t *testing.T) {
 	var reports []report
-	people := tui.People{
+	actions := tui.Actions{
 		HumanStep:    func(string) bool { return true },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -291,7 +291,7 @@ func TestTheKeyOffersSplitAndPuntedForAHumanTriageRun(t *testing.T) {
 			return nil
 		},
 	}
-	model := fedWith(t, people,
+	model := fedWith(t, actions,
 		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.InProgress}},
 		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/triage-1", TaskID: "a", Step: "triage", Worker: "human", State: run.Waiting}},
 	)
@@ -327,9 +327,9 @@ func TestTheUpKeySelectsThePreviousTaskInTheColumn(t *testing.T) {
 	}
 }
 
-// mergeReporter gives People whose merge Step has a Human Worker, and whose reports go into the list.
-func mergeReporter(reports *[]report) tui.People {
-	return tui.People{
+// mergeReporter gives Actions whose merge Step has a Human Worker, and whose reports go into the list.
+func mergeReporter(reports *[]report) tui.Actions {
+	return tui.Actions{
 		HumanStep:    func(step string) bool { return step == "merge" },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -492,9 +492,9 @@ func TestTheRKeyIgnoresARunWhoseStepHasNoHumanWorker(t *testing.T) {
 // keyD is the d key, which asks for a drain.
 var keyD = tea.KeyPressMsg{Code: 'd', Text: "d"}
 
-// mergeSteps is People for a project whose merge Step has a Human Worker.
-func mergeSteps() tui.People {
-	return tui.People{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+// mergeSteps is Actions for a project whose merge Step has a Human Worker.
+func mergeSteps() tui.Actions {
+	return tui.Actions{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
 }
 
 // drainCounter gives a Board whose drain counts each call, and the counter.
@@ -548,7 +548,7 @@ func TestTheBoardSaysThatOrkaDrainsAndCountsItsAgentAndProgramRuns(t *testing.T)
 // TestReportsStillWorkWhileOrkaDrains proves that a waiting human Run can end during a drain.
 func TestReportsStillWorkWhileOrkaDrains(t *testing.T) {
 	var reports []report
-	people := tui.People{
+	actions := tui.Actions{
 		HumanStep:    func(step string) bool { return step == "merge" },
 		StepOutcomes: outcomesOfStep,
 		Report: func(runID string, outcome run.Outcome) error {
@@ -556,7 +556,7 @@ func TestReportsStillWorkWhileOrkaDrains(t *testing.T) {
 			return nil
 		},
 	}
-	model := fedWith(t, people,
+	model := fedWith(t, actions,
 		event.Event{Time: noon, Kind: event.DrainStarted, Message: "orka starts no new Runs"},
 		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "b", State: task.InProgress}},
 		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting}},
@@ -700,8 +700,8 @@ type sweepMode struct {
 // sweptBoard gives a Board in the mode, and the view that a key that press does not handle leaves.
 func sweptBoard(t *testing.T, mode sweepMode, stop, startDrain func()) (tea.Model, string) {
 	t.Helper()
-	people := tui.People{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
-	model := pressed(fedWithCalls(t, people, stop, startDrain, sweepBoardEvents()...), mode.selecting...)
+	actions := tui.Actions{HumanStep: func(step string) bool { return step == "merge" }, StepOutcomes: outcomesOfStep, Report: func(string, run.Outcome) error { return nil }}
+	model := pressed(fedWithCalls(t, actions, stop, startDrain, sweepBoardEvents()...), mode.selecting...)
 	unhandled := shown(model)
 	model = pressed(model, mode.opening...)
 	if !mode.anyKeyCloses {
@@ -747,5 +747,119 @@ func TestEachKeyThatPressHandlesIsInTheHelpView(t *testing.T) {
 				t.Errorf("in %s, press handles %q, and the help view does not list it", mode.name, candidate.String())
 			}
 		}
+	}
+}
+
+var keyO = tea.KeyPressMsg{Code: 'o', Text: "o"}
+
+// openBoard gives a Board with one Task at the address, and the list of addresses that the board gives to the opener.
+// The opener fails with err.
+func openBoard(t *testing.T, address string, err error) (tea.Model, *[]string) {
+	t.Helper()
+	var opened []string
+	actions := nobody
+	actions.Open = func(given string) error {
+		opened = append(opened, given)
+		return err
+	}
+	model := fedWith(t, actions, event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", Title: "First", State: task.Ready, URL: address}})
+	return model, &opened
+}
+
+// TestTheOKeyOpensTheAddressOfTheSelectedTask proves that the board gives the opener the address of the Task that the arrow keys chose.
+func TestTheOKeyOpensTheAddressOfTheSelectedTask(t *testing.T) {
+	model, opened := openBoard(t, "https://github.com/owner/project/issues/7", nil)
+
+	pressed(model, keyO)
+
+	if want := []string{"https://github.com/owner/project/issues/7"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheOKeyOpensTheFilePathOfAMarkdownTask proves that an absolute path is an address that the board accepts.
+func TestTheOKeyOpensTheFilePathOfAMarkdownTask(t *testing.T) {
+	model, opened := openBoard(t, "/home/me/project/.tasks/a.md", nil)
+
+	pressed(model, keyO)
+
+	if want := []string{"/home/me/project/.tasks/a.md"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheOKeyRefusesAnAddressThatStartsWithAHyphen proves that the opener cannot take an address for one of its options.
+func TestTheOKeyRefusesAnAddressThatStartsWithAHyphen(t *testing.T) {
+	model, opened := openBoard(t, "--help", nil)
+
+	model = pressed(model, keyO)
+
+	if len(*opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", *opened)
+	}
+	testproject.AssertContains(t, shown(model), "Cannot open the Task a: the address starts with a hyphen: --help")
+}
+
+// TestTheOKeyRefusesAnAddressThatIsNotHTTPS proves that the board gives the opener no other kind of URL.
+func TestTheOKeyRefusesAnAddressThatIsNotHTTPS(t *testing.T) {
+	for _, address := range []string{"http://example.com/issues/7", "file:///etc/passwd", "ssh://host/path", "https:///no-host", "issues/7"} {
+		model, opened := openBoard(t, address, nil)
+
+		model = pressed(model, keyO)
+
+		if len(*opened) != 0 {
+			t.Errorf("%q: opened = %q, want nothing", address, *opened)
+		}
+		testproject.AssertContains(t, shown(model), "the address is not an https address or an absolute path: "+address)
+	}
+}
+
+// TestTheOKeyRefusesATaskWithNoAddress proves that the board says why nothing opens.
+func TestTheOKeyRefusesATaskWithNoAddress(t *testing.T) {
+	model, opened := openBoard(t, "", nil)
+
+	model = pressed(model, keyO)
+
+	if len(*opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", *opened)
+	}
+	testproject.AssertContains(t, shown(model), "Cannot open the Task a: the Task has no address")
+}
+
+// TestTheNoticeGivesTheErrorAndTheAddressWhenTheOpenerFails proves that a person with no desktop can still copy the address.
+func TestTheNoticeGivesTheErrorAndTheAddressWhenTheOpenerFails(t *testing.T) {
+	model, _ := openBoard(t, "https://github.com/owner/project/issues/7", errors.New("no display"))
+
+	model = pressed(model, keyO)
+
+	testproject.AssertContains(t, shown(model), "Cannot open https://github.com/owner/project/issues/7: no display")
+}
+
+// TestTheNoticeShowsTheAddressWhenTheOpenerSucceeds proves that the address shows even when a desktop opens it.
+func TestTheNoticeShowsTheAddressWhenTheOpenerSucceeds(t *testing.T) {
+	model, _ := openBoard(t, "https://github.com/owner/project/issues/7", nil)
+
+	model = pressed(model, keyO)
+
+	testproject.AssertContains(t, shown(model), "Opened https://github.com/owner/project/issues/7")
+}
+
+// TestTheOKeyDoesNothingWhileThePersonChoosesAnOutcome proves that o is not a way past the Outcome choice.
+func TestTheOKeyDoesNothingWhileThePersonChoosesAnOutcome(t *testing.T) {
+	var opened []string
+	actions := mergeSteps()
+	actions.Open = func(address string) error {
+		opened = append(opened, address)
+		return nil
+	}
+	model := fedWith(t, actions,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "a", State: task.InProgress, URL: "https://example.com/a"}},
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "a/merge-1", TaskID: "a", Step: "merge", Worker: "human", State: run.Waiting}},
+	)
+
+	pressed(model, keyR, keyO)
+
+	if len(opened) != 0 {
+		t.Fatalf("opened = %q, want nothing", opened)
 	}
 }

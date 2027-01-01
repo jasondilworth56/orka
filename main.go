@@ -121,7 +121,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	events := make(chan event.Event)
 	shown := make(chan struct{})
 	go func() {
-		show(events, press, startDrain, tui.People{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded)}, stdout, stderr, *plain)
+		show(events, press, startDrain, tui.Actions{HumanStep: loaded.HumanStep, StepOutcomes: loaded.StepOutcomes, Report: boardReport(projectFolder, loaded), Open: openAddress}, stdout, stderr, *plain)
 		close(shown)
 	}()
 	for _, userEvent := range userRouting.events {
@@ -148,13 +148,13 @@ func drainSignal() (<-chan struct{}, func()) {
 
 // show draws the board on a terminal, and prints plain lines when plain is set or stdout is not a terminal.
 // If the board fails, orka stops and prints the rest of the Events as plain lines.
-func show(events <-chan event.Event, press, startDrain func(), people tui.People, stdout, stderr io.Writer, plain bool) {
+func show(events <-chan event.Event, press, startDrain func(), actions tui.Actions, stdout, stderr io.Writer, plain bool) {
 	file, isFile := stdout.(*os.File)
 	if plain || !isFile || !term.IsTerminal(file.Fd()) {
 		printer.Print(stdout, events)
 		return
 	}
-	if err := tui.Run(events, press, startDrain, people, stdout); err != nil {
+	if err := tui.Run(events, press, startDrain, actions, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "orka: the board failed, so orka stops: "+safetext.Escape(err.Error()))
 		press()
 		printer.Print(stdout, events)
