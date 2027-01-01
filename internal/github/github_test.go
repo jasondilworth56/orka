@@ -538,6 +538,21 @@ func TestTheWaitingLabelDoesNotBlockTheNextWrite(t *testing.T) {
 	}
 }
 
+// TestAWaitingLabelWithAReasonDoesNotBlockTheNextWrite proves that the marker ignores every Waiting Label, not only the human one.
+func TestAWaitingLabelWithAReasonDoesNotBlockTheNextWrite(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress", "orka:waiting: human"}})
+	tasks := listTasks(t, opened)
+
+	if err := opened.SetWaiting("1", task.WaitCannotRebase); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := opened.SetTaskState(tasks["1"], task.Done, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestBackToReadyIsNotUndoneByTheOpenRunThatOrkaKnew proves finding C1.
 func TestBackToReadyIsNotUndoneByTheOpenRunThatOrkaKnew(t *testing.T) {
 	server, opened := openFake(t)
