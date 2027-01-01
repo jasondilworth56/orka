@@ -818,6 +818,7 @@ func TestEachKeyThatPressHandlesIsInTheHelpView(t *testing.T) {
 			shows: "End the Run b/merge-1 with the outcome", anyKeyCloses: true},
 		{name: "the drain question", opening: []tea.KeyPressMsg{keyD}, shows: "Press d again to drain orka", anyKeyCloses: true},
 		{name: "the User Settings", opening: []tea.KeyPressMsg{keyS}, shows: "Esc closes the settings"},
+		{name: "the detail view", opening: []tea.KeyPressMsg{keyEnter}, shows: "Esc goes back"},
 	}
 
 	for _, mode := range modes {
