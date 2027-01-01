@@ -93,7 +93,7 @@ func readFlow(loaded settings.Settings, runs []run.Run) flow {
 		}
 		checked[name] = true
 		stepRun, ran := latest[name]
-		counts := ran && !stepRun.Started.Before(since) && !stepRun.Started.Before(backAt[name])
+		counts := ran && !stepRun.Started.Before(since) && !stepRun.Started.Before(backAt[name]) && !stoppedByOrka(loaded, stepRun)
 		for _, need := range needsOf[name] {
 			check(need)
 			counts = counts && progress.done[need] && !stepRun.Started.Before(latest[need].Ended)
@@ -211,6 +211,12 @@ func stopReason(ended run.Run) string {
 		return string(ended.Outcome)
 	}
 	return "failed"
+}
+
+// stoppedByOrka reports whether the Run is an agent Run that failed only because orka stopped while it ran. Such a Run
+// counts for nothing, so the next start gives its Step a new Run (ADR 0050).
+func stoppedByOrka(loaded settings.Settings, checked run.Run) bool {
+	return checked.State == run.Failed && checked.Failure == runningStopFailure && loaded.IsAgent(checked.Worker)
 }
 
 // goesOn reports whether the Run is Done with an Outcome whose rule lets the Steps that need its Step start.

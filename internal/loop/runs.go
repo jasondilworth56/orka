@@ -790,12 +790,15 @@ func (loop *looper) failUnlessWaiting(id string, now time.Time) []event.Event {
 	return changes
 }
 
+// runningStopFailure is the failure of a Running Run that orka stopped.
+const runningStopFailure = "orka stopped while the Run was running"
+
 // stopFailure gives the failure of a Run that orka stopped and cannot start again, by the state of the Run.
 func stopFailure(state run.State) string {
 	if state == run.Waiting {
 		return "orka stopped while the Run waited for an answer, and only an agent Run can start again"
 	}
-	return "orka stopped while the Run was running"
+	return runningStopFailure
 }
 
 // failRunWith marks an open Run with no Outcome as Failed, with the failure that failureOf gives for the Run as it is

@@ -114,6 +114,63 @@ func TestARunningAgentRunFailsWhenOrkaStops(t *testing.T) {
 	}
 }
 
+// TestAStoppedRunningAgentRunLeavesItsTaskInProgressAtTheNextStart proves that Ctrl-C does not make the Task of a Running agent Run Not Done.
+func TestAStoppedRunningAgentRunLeavesItsTaskInProgressAtTheNextStart(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	testproject.GitRepo(t, project)
+	_, events, stop := stoppableLoop(t, agentConfig(t, project, withAgent(true), "sleep 30"))
+	waitFor(t, events, event.RunStarted, anyEvent)
+	stop()
+
+	markdownSource, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	waitFor(t, events, event.RunStarted, anyEvent)
+
+	tasks, _, err := markdownSource.ListTasks()
+	if err != nil || len(tasks) != 1 || tasks[0].State != task.InProgress {
+		t.Fatalf("tasks = %+v, %v", tasks, err)
+	}
+}
+
+// TestAtTheNextStartAStoppedRunningAgentRunGetsANewRunOfItsStep proves that the Step starts again in a new Run.
+func TestAtTheNextStartAStoppedRunningAgentRunGetsANewRunOfItsStep(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	testproject.GitRepo(t, project)
+	_, events, stop := stoppableLoop(t, agentConfig(t, project, withAgent(true), "sleep 30"))
+	waitFor(t, events, event.RunStarted, anyEvent)
+	stop()
+
+	markdownSource, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	started := waitFor(t, events, event.RunStarted, anyEvent)
+
+	if started.Run.ID != "fix/build-2" || started.Run.State != run.Running {
+		t.Fatalf("started = %+v", started.Run)
+	}
+	runs, _, err := markdownSource.ListRuns()
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+	for _, listed := range runs {
+		if listed.ID == "fix/build-1" && (listed.State != run.Failed || listed.Failure != "orka stopped while the Run was running") {
+			t.Fatalf("the stopped Run = %+v", listed)
+		}
+	}
+}
+
+// TestAnAgentRunThatFailsForAnotherReasonMakesItsTaskNotDone proves that a failure other than a stop by orka makes its Task Not Done.
+func TestAnAgentRunThatFailsForAnotherReasonMakesItsTaskNotDone(t *testing.T) {
+	testproject.FakeRex(t)
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\n---\n"})
+	_, events := runningAgents(t, project, withAgent(false), "exit 1")
+
+	changed := waitFor(t, events, event.TaskChanged, func(received event.Event) bool { return received.Task.State == task.NotDone })
+
+	if changed.Task.NotDoneReason != "failed" {
+		t.Fatalf("changed = %+v", changed.Task)
+	}
+}
+
 // TestAWaitingProgramRunFailsWhenOrkaStopsAndSaysWhy proves that a Run with no prompt cannot wait for a new session.
 func TestAWaitingProgramRunFailsWhenOrkaStopsAndSaysWhy(t *testing.T) {
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\n---\n"})
