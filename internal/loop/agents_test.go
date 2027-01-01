@@ -731,13 +731,14 @@ func TestATaskWhoseRunBranchDoesNotJoinDoesNotGoToDone(t *testing.T) {
 	}
 }
 
-// taskWhoseRunBranchConflicts makes a Task whose Done Run has commits that conflict with the Task Branch, so the join fails.
+// taskWhoseRunBranchConflicts makes a Task whose Done design Run has commits that conflict with the Task Branch, so the join fails.
+// It runs with withoutRebaseStep, where build needs design.
 func taskWhoseRunBranchConflicts(t *testing.T) string {
 	t.Helper()
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
-	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	testproject.WriteRunRecord(t, project, "fix", "design-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
 	repoWithIdentity(t, project)
-	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka-runs/fix/build-1")
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka-runs/fix/design-1")
 	commitSame(t, project, "run")
 	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka/fix", "main")
 	commitSame(t, project, "task")
@@ -745,27 +746,34 @@ func taskWhoseRunBranchConflicts(t *testing.T) string {
 	return project
 }
 
+// joinRunBranchByHand puts the commits of the design Run on the Task Branch of fix, as a person does after a failed join.
+func joinRunBranchByHand(t *testing.T, project string) {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), "fix")
+	testproject.Git(t, project, "worktree", "add", "--quiet", folder, "orka/fix")
+	testproject.Git(t, folder, "reset", "--quiet", "--hard", "orka-runs/fix/design-1")
+	testproject.Git(t, project, "worktree", "remove", folder)
+}
+
 // TestARunBranchThatOrkaCannotJoinShowsTheReasonAsItsWaitingMark proves that a Task whose commits do not join says why.
 func TestARunBranchThatOrkaCannotJoinShowsTheReasonAsItsWaitingMark(t *testing.T) {
 	testproject.FakeRex(t)
 	project := taskWhoseRunBranchConflicts(t)
-	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	_, events := runningAgentsInRepo(t, project, withoutRebaseStep(), "sleep 30")
 
 	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot join"))
 }
 
-// TestTheWaitingMarkGoesWhenTheJoinSucceeds proves that a Task continues by itself once its commits join.
-func TestTheWaitingMarkGoesWhenTheJoinSucceeds(t *testing.T) {
+// TestTheWaitingMarkGoesWhenTheJoinSucceedsAndTheNextStepStarts proves that a Task continues by itself once its commits join.
+func TestTheWaitingMarkGoesWhenTheJoinSucceedsAndTheNextStepStarts(t *testing.T) {
 	testproject.FakeRex(t)
 	project := taskWhoseRunBranchConflicts(t)
-	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	_, events := runningAgentsInRepo(t, project, withoutRebaseStep(), "sleep 30")
 	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot join"))
 
-	folder := filepath.Join(t.TempDir(), "fix")
-	testproject.Git(t, project, "worktree", "add", "--quiet", folder, "orka/fix")
-	testproject.Git(t, folder, "reset", "--quiet", "--hard", "orka-runs/fix/build-1")
-	testproject.Git(t, project, "worktree", "remove", folder)
+	joinRunBranchByHand(t, project)
 
+	waitFor(t, events, event.RunStarted, runIs("fix/build-1"))
 	waitFor(t, events, event.WaitingChanged, waitingIs("fix", ""))
 }
 
