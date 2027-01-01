@@ -61,7 +61,7 @@ func TestAMarkdownTaskHasTheAbsolutePathOfItsFileAsItsAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := markdownSource.CreateTask("New one", "")
+	created, err := markdownSource.CreateTask("New one", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,5 +353,120 @@ func TestListTasksFailsWhenTheTasksFolderIsDeleted(t *testing.T) {
 
 	if err == nil || strings.Contains(err.Error(), project) {
 		t.Fatalf("ListTasks error = %v, want an error with no absolute path", err)
+	}
+}
+
+// TestATaskThatAnotherFileNamesAsParentIsNotATask proves that a split Task leaves the Tasks and its children stay.
+func TestATaskThatAnotherFileNamesAsParentIsNotATask(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{
+		"big.md":   "---\ntitle: Big\nstate: in progress\n---\n",
+		"small.md": "---\ntitle: Small\nparent: big\n---\n",
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(taskErrors) != 0 || len(tasks) != 1 || tasks[0].ID != "small" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasAnotherProblem proves that one bad edit does not start work on a split Task.
+func TestAParentStaysHiddenWhenItsChildFileHasAnotherProblem(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{
+		"big.md":   "---\ntitle: Big\nstate: in progress\n---\n",
+		"small.md": "---\ntitle: Small\nparent: big\nstat: done\n---\n",
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(tasks) != 0 || len(taskErrors) != 1 || taskErrors[0].ID != "small" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasAYAMLSyntaxError proves that a child the YAML reader cannot read still names its parent.
+func TestAParentStaysHiddenWhenItsChildFileHasAYAMLSyntaxError(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: \"Small\nparent: big\n---\n")
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasNoClosingLine proves that a child with no closing --- line still names its parent.
+func TestAParentStaysHiddenWhenItsChildFileHasNoClosingLine(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: Small\nparent: big\n")
+}
+
+// TestAParentStaysHiddenWhenItsChildFileIndentsWithATab proves that a tab, which YAML refuses, does not hide the parent field.
+func TestAParentStaysHiddenWhenItsChildFileIndentsWithATab(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: Small\n\tparent: big\n---\n")
+}
+
+// TestAParentStaysHiddenWhenItsChildFileHasADuplicateKey proves that a key written two times does not hide the parent field.
+func TestAParentStaysHiddenWhenItsChildFileHasADuplicateKey(t *testing.T) {
+	assertOnlyChildErrorIsListed(t, "---\ntitle: Small\ntitle: Smaller\nparent: big\n---\n")
+}
+
+// assertOnlyChildErrorIsListed checks that an In Progress parent stays hidden when small.md has this bad content.
+func assertOnlyChildErrorIsListed(t *testing.T, childContent string) {
+	t.Helper()
+	project := testproject.WithTasks(t, map[string]string{
+		"big.md":   "---\ntitle: Big\nstate: in progress\n---\n",
+		"small.md": childContent,
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(tasks) != 0 || len(taskErrors) != 1 || taskErrors[0].ID != "small" {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestAParentThatIsNotATaskIDIsATaskError proves that a typo in the parent field is named.
+func TestAParentThatIsNotATaskIDIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\ntitle: A\nparent: ../b\n---\n"}), `parent "../b" is not the ID of another Task`)
+}
+
+// TestATaskThatNamesItselfAsParentIsATaskError proves that a Task cannot hide itself.
+func TestATaskThatNamesItselfAsParentIsATaskError(t *testing.T) {
+	testproject.AssertContains(t, onlyTaskError(t, map[string]string{"a.md": "---\ntitle: A\nparent: a\n---\n"}), `parent "a" is not the ID of another Task`)
+}
+
+// TestTwoTasksThatNameEachOtherAsParentAreBothATaskError proves that a loop of parent fields is named and not hidden.
+func TestTwoTasksThatNameEachOtherAsParentAreBothATaskError(t *testing.T) {
+	project := testproject.WithTasks(t, map[string]string{
+		"first.md":  "---\ntitle: First\nparent: second\n---\n",
+		"second.md": "---\ntitle: Second\nparent: first\n---\n",
+	})
+
+	tasks, taskErrors := listTasks(t, project)
+
+	if len(tasks) != 0 || len(taskErrors) != 2 || !strings.Contains(taskErrors[0].Err.Error(), "names this Task as its own parent") {
+		t.Fatalf("tasks = %+v, taskErrors = %v", tasks, taskErrors)
+	}
+}
+
+// TestCreateTaskWithAParentWritesTheParentField proves that the link lives in the file of the child.
+func TestCreateTaskWithAParentWritesTheParentField(t *testing.T) {
+	project := testproject.WithTasks(t, nil)
+	markdownSource, err := markdown.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := markdownSource.CreateTask("Add a cache", "Use sqlite.", "big")
+
+	content, readErr := os.ReadFile(filepath.Join(project, ".tasks", created.ID+".md"))
+	if err != nil || readErr != nil || string(content) != "---\ntitle: Add a cache\nparent: big\n---\nUse sqlite.\n" {
+		t.Fatalf("created = %+v, %v, file = %q, %v", created, err, content, readErr)
+	}
+}
+
+// TestCreateTaskRefusesAParentThatIsNotATaskID proves that the parent field cannot hold other YAML.
+func TestCreateTaskRefusesAParentThatIsNotATaskID(t *testing.T) {
+	markdownSource, err := markdown.Open(testproject.WithTasks(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := markdownSource.CreateTask("Add a cache", "", "a\nstate: done"); err == nil {
+		t.Fatal("CreateTask gave no error")
 	}
 }

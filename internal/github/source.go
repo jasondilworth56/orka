@@ -47,6 +47,8 @@ var (
 
 // issue is what orka reads of one GitHub issue.
 type issue struct {
+	// ID is the database id of the issue. GitHub keeps it apart from the number, and the sub-issues call takes it.
+	ID                int64   `json:"id"`
 	Number            int     `json:"number"`
 	Title             string  `json:"title"`
 	Body              string  `json:"body"`
@@ -199,11 +201,15 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 	}
 	githubSource.issues = map[int]issue{}
 	current := map[string]task.Task{}
+	parents := map[string]bool{}
 	var taskErrors []source.TaskError
 	for _, raw := range append(open, closed...) {
 		var read issue
 		if err := json.Unmarshal(raw, &read); err != nil {
 			continue
+		}
+		if read.SubIssues.Total > 0 {
+			parents[strconv.Itoa(read.Number)] = true
 		}
 		mapped, isTask := githubSource.mapIssue(read)
 		if !isTask {
@@ -216,7 +222,7 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 		}
 		current[mapped.ID] = mapped
 	}
-	githubSource.keepMissingOnce(current)
+	githubSource.keepMissingOnce(current, parents)
 	githubSource.tidyClosedLabels()
 	tasks := make([]task.Task, 0, len(current))
 	for _, listed := range current {
@@ -227,11 +233,15 @@ func (githubSource *Source) ListTasks() ([]task.Task, []source.TaskError, error)
 
 // keepMissingOnce keeps a Task at work that was there last pass but is in neither list now, for one pass.
 // An issue can close between the two reads, or move between pages while orka reads them, and it must not look deleted.
-func (githubSource *Source) keepMissingOnce(current map[string]task.Task) {
+// A parent issue is not missing: orka read it and chose to drop it, so it leaves at once. If it stayed one more pass,
+// the loop could start a build Run on a Task that an agent just split.
+func (githubSource *Source) keepMissingOnce(current map[string]task.Task, parents map[string]bool) {
 	for id, previous := range githubSource.lastTasks {
 		_, listed := current[id]
 		switch {
 		case listed:
+			delete(githubSource.missing, id)
+		case parents[id]:
 			delete(githubSource.missing, id)
 		case !githubSource.missing[id] && previous.State != task.Ready:
 			// A Ready Task that left the lists may have been labelled orka:skip, so only a Task at work is kept.
@@ -503,8 +513,9 @@ func (githubSource *Source) removeOrkaLabels(read issue, keep string) error {
 	return nil
 }
 
-// CreateTask opens a new issue, which starts as a Ready Task.
-func (githubSource *Source) CreateTask(title, body string) (task.Task, error) {
+// CreateTask opens a new issue, which starts as a Ready Task. With a parentID, it then makes the issue a sub-issue of
+// the parent. If that call fails, the issue stays open, and the error names it so that nobody opens it again.
+func (githubSource *Source) CreateTask(title, body, parentID string) (task.Task, error) {
 	reply, err := githubSource.client.Do("POST", "repos/"+githubSource.repo+"/issues", map[string]string{"title": title, "body": body}, "")
 	if err != nil {
 		return task.Task{}, err
@@ -513,7 +524,24 @@ func (githubSource *Source) CreateTask(title, body string) (task.Task, error) {
 	if err := json.Unmarshal(reply.Body, &created); err != nil || created.Number == 0 {
 		return task.Task{}, errors.New("GitHub gave no issue number")
 	}
-	return task.Task{ID: strconv.Itoa(created.Number), Title: created.Title, State: task.Ready, URL: created.HTMLURL}, nil
+	createdTask := task.Task{ID: strconv.Itoa(created.Number), Title: created.Title, State: task.Ready, URL: created.HTMLURL}
+	if parentID == "" {
+		return createdTask, nil
+	}
+	if err := githubSource.addSubIssue(parentID, created.ID); err != nil {
+		return task.Task{}, fmt.Errorf("orka created Task %s, but cannot make it a child of Task %s: %w", createdTask.ID, parentID, err)
+	}
+	return createdTask, nil
+}
+
+// addSubIssue makes the issue with the database id subIssueID a sub-issue of the issue with the number parentID.
+func (githubSource *Source) addSubIssue(parentID string, subIssueID int64) error {
+	parentNumber, err := strconv.Atoi(parentID)
+	if err != nil || strconv.Itoa(parentNumber) != parentID {
+		return fmt.Errorf("%s: not an issue number", parentID)
+	}
+	_, err = githubSource.client.Do("POST", fmt.Sprintf("repos/%s/issues/%d/sub_issues", githubSource.repo, parentNumber), map[string]int64{"sub_issue_id": subIssueID}, "")
+	return err
 }
 
 // visibleText makes text from a Worker safe to show in a comment from orka's account:

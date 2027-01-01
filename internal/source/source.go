@@ -43,8 +43,9 @@ type Source interface {
 	// UpdateRun reads a Run, calls change and writes the result, with no other writer on this machine in between.
 	// If change returns an error, UpdateRun writes nothing and returns that error.
 	UpdateRun(id string, change func(*run.Run) error) error
-	// CreateTask makes a new Task in Ready.
-	CreateTask(title, body string) (task.Task, error)
+	// CreateTask makes a new Task in Ready. A parentID makes it a child of that Task, which then holds no work of its own.
+	// An empty parentID makes a Task with no parent.
+	CreateTask(title, body, parentID string) (task.Task, error)
 	// SetWaiting adds or removes the Waiting Label of a Task.
 	SetWaiting(taskID string, waiting bool) error
 }
