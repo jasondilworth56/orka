@@ -58,6 +58,26 @@ type People struct {
 	Report func(runID string, outcome run.Outcome) error
 }
 
+// keyHelp is one line of the help view: the keys that press handles, how the view names them, and what they do.
+type keyHelp struct {
+	// keys are the strings that tea.KeyPressMsg.String() gives for these keys.
+	keys  []string
+	label string
+	does  string
+}
+
+// boardKeys are the keys of the board, in the order of the help view. Add each new key that press handles.
+var boardKeys = []keyHelp{
+	{keys: []string{"up", "down", "left", "right"}, label: "↑/↓/←/→", does: "chooses a Task"},
+	{keys: []string{"r"}, label: "r", does: "ends a waiting human Run of the chosen Task: then press its number, if asked"},
+	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
+	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
+	{keys: []string{"s"}, label: "s", does: "shows the User Settings, or closes them"},
+	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, or closes this view or the User Settings"},
+	{keys: []string{"?"}, label: "?", does: "shows this view, or closes it"},
+	{keys: []string{"ctrl+c"}, label: "Ctrl-C", does: "stops orka: press it again to kill the Runs"},
+}
+
 // Board is the Bubble Tea model of the board.
 type Board struct {
 	events     <-chan event.Event
@@ -79,7 +99,9 @@ type Board struct {
 	// chosen is the Run that the Outcome choice ends, while choosing is true.
 	chosen   run.Run
 	choosing bool
-	notice   string
+	// showingHelp is true while the help view of the keys takes the place of the columns.
+	showingHelp bool
+	notice      string
 	// routing is the Message of the last Routing Event, such as "on".
 	routing         string
 	showingSettings bool
@@ -125,11 +147,16 @@ func (board Board) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return board, nil
 }
 
-// press applies one key. While the person picks a Run or an Outcome, only Ctrl-C, Esc and the number keys do something.
+// press applies one key. While the help view shows, only Ctrl-C, Esc and ? do something.
+// While the person picks a Run or an Outcome, only Ctrl-C, Esc and the number keys do something.
 func (board Board) press(key string) (Board, tea.Cmd) {
 	if key == "ctrl+c" {
 		board.stopping = true
 		board.stop()
+		return board, nil
+	}
+	if board.showingHelp {
+		board.showingHelp = key != "?" && key != "esc"
 		return board, nil
 	}
 	if len(board.askingRuns) > 0 {
@@ -170,6 +197,8 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		board.confirmingDrain = !board.draining
 	case "s":
 		board.showingSettings = true
+	case "?":
+		board.showingHelp = true
 	}
 	return board, nil
 }
@@ -356,6 +385,9 @@ func (board Board) View() tea.View {
 	if board.showingSettings {
 		body = board.settingsMenu()
 	}
+	if board.showingHelp {
+		body = helpView()
+	}
 	view := tea.NewView(heading + "\n\n" + body + "\n" + footer)
 	view.AltScreen = true
 	view.WindowTitle = "orka"
@@ -373,6 +405,19 @@ func (board Board) routingState() string {
 		return "not known yet"
 	}
 	return board.routing
+}
+
+// helpView lists each key of the board with what it does.
+func helpView() string {
+	labelWidth := 0
+	for _, entry := range boardKeys {
+		labelWidth = max(labelWidth, lipgloss.Width(entry.label))
+	}
+	lines := []string{headingStyle.Render("Keys")}
+	for _, entry := range boardKeys {
+		lines = append(lines, "  "+entry.label+strings.Repeat(" ", labelWidth-lipgloss.Width(entry.label))+"  "+entry.does)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // column draws the Tasks in one Task State. It scrolls so that the selected Task is shown, and says how many Tasks are above or below.
@@ -504,14 +549,16 @@ func (board Board) help() string {
 		return "End the Run " + safetext.Escape(board.chosen.ID) + " with the outcome: " + numberedChoices(outcomeNames) + " · Esc cancels"
 	case board.stopping:
 		return "Stopping: orka waits for its Runs to stop. Press Ctrl-C again to kill them."
+	case board.showingHelp:
+		return "Esc or ? closes the keys · Ctrl-C stops orka"
 	case board.showingSettings:
 		return "Esc closes the settings · Ctrl-C stops orka"
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
-		return "Draining: orka starts no new Runs · s settings · Ctrl-C stops orka"
+		return "Draining: orka starts no new Runs · s settings · Ctrl-C stops orka · ? keys"
 	}
-	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · s settings · d drains · Ctrl-C stops orka"
+	return "↑/↓/←/→ chooses a Task · r ends its waiting human Run · s settings · d drains · Ctrl-C stops orka · ? keys"
 }
 
 // numberedChoices gives the choices with their number keys, such as "1 done · 2 failed".

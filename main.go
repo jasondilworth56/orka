@@ -60,7 +60,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return initProject(args[1:], stdin, stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "sign-in" {
-		return signIn(args[1:], stdout, stderr)
+		return signIn(args[1:], stdin, stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "sign-out" {
 		return signOut(args[1:], stdout, stderr)

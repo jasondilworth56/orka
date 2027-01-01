@@ -1,5 +1,6 @@
 // Package fakeopenrouter is the OpenRouter OAuth flow in memory, for orka's tests.
 // Its /auth page sends the browser straight back to the callback, as if the person signed in at once.
+// With no callback_url, the page body is the code alone, as if the person signed in and OpenRouter showed it.
 package fakeopenrouter
 
 import (
@@ -7,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,6 +27,7 @@ type Server struct {
 	refuseKeys bool
 	pick       string
 	questions  []string
+	auths      []url.Values
 }
 
 // RefusalBody is the answer body of a refused key exchange. It holds the Key, so a test can see if an error leaks the body.
@@ -51,6 +54,13 @@ func (server *Server) Questions() []string {
 	return append([]string(nil), server.questions...)
 }
 
+// AuthQueries gives the query of each request to /auth, in order.
+func (server *Server) AuthQueries() []url.Values {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return append([]url.Values(nil), server.auths...)
+}
+
 // New starts a fake OpenRouter.
 func New() *Server {
 	server := &Server{challenges: map[string]string{}}
@@ -63,8 +73,12 @@ func New() *Server {
 }
 
 // auth keeps the challenge under a new code, and redirects to the callback with the code and the state.
+// With no callback_url, it shows the code on the page.
 func (server *Server) auth(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	server.mutex.Lock()
+	server.auths = append(server.auths, query)
+	server.mutex.Unlock()
 	callback, err := url.Parse(query.Get("callback_url"))
 	if err != nil || query.Get("code_challenge_method") != "S256" || query.Get("code_challenge") == "" {
 		http.Error(w, "bad auth request", http.StatusBadRequest)
@@ -75,6 +89,10 @@ func (server *Server) auth(w http.ResponseWriter, r *http.Request) {
 	server.challenges[code] = query.Get("code_challenge")
 	server.mutex.Unlock()
 
+	if !query.Has("callback_url") {
+		_, _ = io.WriteString(w, code)
+		return
+	}
 	callback.RawQuery = url.Values{"code": {code}, "state": {query.Get("state")}}.Encode()
 	http.Redirect(w, r, callback.String(), http.StatusFound)
 }
