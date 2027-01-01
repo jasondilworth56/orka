@@ -26,6 +26,9 @@ import (
 // recentLines is how many of the last Events the board shows under the columns.
 const recentLines = 5
 
+// maxLinkNumber is the largest number that a Run link gets, because a number key is one digit.
+const maxLinkNumber = 9
+
 // columns are the Task States in the order that the board shows them.
 var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
 
@@ -587,6 +590,7 @@ func (board Board) detailLines(shown task.Task) []string {
 		return append(lines, faintStyle.Render("No Runs yet"))
 	}
 	lines = append(lines, headingStyle.Render(fmt.Sprintf("Runs (%d)", len(history))))
+	linkNumber := 0
 	for _, known := range history {
 		result := known.State.String()
 		if known.Outcome != "" {
@@ -601,7 +605,8 @@ func (board Board) detailLines(shown task.Task) []string {
 			lines = append(lines, wrapped("    ", known.Summary)...)
 		}
 		for _, link := range known.Links {
-			lines = append(lines, wrapped("  ", "Link: "+link)...)
+			linkNumber++
+			lines = append(lines, wrapped("  ", linkLine(linkNumber, link))...)
 		}
 		for _, asked := range known.Questions {
 			lines = append(lines, wrapped("  ", "? "+asked.Text)...)
@@ -616,6 +621,14 @@ func (board Board) detailLines(shown task.Task) []string {
 		}
 	}
 	return lines
+}
+
+// linkLine gives the line of a Run link with its number key. Links past the ninth have no number, because no key reaches them.
+func linkLine(number int, link string) string {
+	if number > maxLinkNumber {
+		return "Link: " + link
+	}
+	return strconv.Itoa(number) + " Link: " + link
 }
 
 // helpView lists each key of the board with what it does.

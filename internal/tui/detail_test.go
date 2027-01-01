@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,33 @@ func TestTheDetailViewShowsARunThatEndedBeforeOrkaStarted(t *testing.T) {
 
 	testproject.AssertContains(t, shown(model), "Runs (1)", "fix/build-1  build by claude · Failed: failed", "Failure: the agent stopped",
 		"Summary:", "Tried a cache.", "It did not fit.", "Link: https://example.com/pull/7")
+}
+
+// TestTheDetailViewNumbersEachRunLinkInOrder proves that each link shows the number key that opens it.
+func TestTheDetailViewNumbersEachRunLinkInOrder(t *testing.T) {
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
+		runKnown(run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: []string{"https://example.com/a", "https://example.com/b"}, Started: noon}),
+		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Links: []string{"https://example.com/c"}, Started: noon.Add(time.Hour)}),
+	)
+
+	testproject.AssertContains(t, shown(pressed(model, keyEnter)), "1 Link: https://example.com/a", "2 Link: https://example.com/b", "3 Link: https://example.com/c")
+}
+
+// TestTheDetailViewGivesNoNumberToALinkPastTheNinth proves that a tenth link has no number key.
+func TestTheDetailViewGivesNoNumberToALinkPastTheNinth(t *testing.T) {
+	var links []string
+	for index := range 10 {
+		links = append(links, "https://example.com/"+strconv.Itoa(index+1))
+	}
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
+		runKnown(run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: links, Started: noon}))
+
+	board := shown(pressed(model, keyEnter))
+
+	testproject.AssertContains(t, board, "9 Link: https://example.com/9", "Link: https://example.com/10")
+	if strings.Contains(board, "10 Link:") {
+		t.Fatalf("board:\n%s", board)
+	}
 }
 
 // TestAQuestionInTheDetailViewShowsItsOptionsAndItsAnswer proves that a person sees what was asked and how it was answered.
