@@ -136,7 +136,8 @@ func checkRebasable(projectFolder, name, onto string) error {
 	return pushLeased(projectFolder, name, checked)
 }
 
-// isRebaseOf reports whether each commit that only the origin commit has matches a patch ID in the local Task Branch or onto.
+// isRebaseOf reports whether each commit that only the origin commit has matches its own commit, by patch ID, in the local
+// Task Branch or onto.
 func isRebaseOf(projectFolder, name, origin, onto string) (bool, error) {
 	missing, err := gittrack.Run(projectFolder, "rev-list", origin, "^"+localRefs+name, "^"+onto)
 	if err != nil {
@@ -153,15 +154,17 @@ func isRebaseOf(projectFolder, name, origin, onto string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	kept := make(map[string]bool, len(keptIDs))
+	// A count, not a set: origin can revert a change and apply it again, and one local copy must not cover both.
+	kept := make(map[string]int, len(keptIDs))
 	for _, id := range keptIDs {
-		kept[id] = true
+		kept[id]++
 	}
 	for commit := range strings.Lines(missing) {
 		id, found := missingIDs[strings.TrimSpace(commit)]
-		if !found || !kept[id] {
+		if !found || kept[id] == 0 {
 			return false, nil
 		}
+		kept[id]--
 	}
 	return true, nil
 }

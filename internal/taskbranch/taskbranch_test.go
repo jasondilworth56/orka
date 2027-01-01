@@ -550,6 +550,34 @@ func TestRebaseRefusesATaskBranchWhenOriginHasACommitThatDiffersOnlyInWhitespace
 	}
 }
 
+// TestRebaseRefusesATaskBranchWhenOriginReappliesAChangeThatLocalHasOnce proves that each local change matches one origin commit only.
+func TestRebaseRefusesATaskBranchWhenOriginReappliesAChangeThatLocalHasOnce(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "a\n")
+	commitFile(t, project, name, "task.txt", "a\nx\n")
+	commitFile(t, project, name, "task.txt", "a\n")
+	commitFile(t, project, name, "task.txt", "a\nx\n")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "branch", "--force", name, name+"~1")
+	commitFile(t, project, "main", "base.txt", "base")
+	testproject.Git(t, project, "rebase", "--quiet", "main", name)
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	commitFile(t, project, "main", "later.txt", "later")
+
+	_, _, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+
+	want := "origin/" + name + " has commits that the local Task Branch does not have"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Rebase err = %v, want %q", err, want)
+	}
+}
+
 // TestRebaseKeepsAnOriginCommitThatOrkaDidNotCheck proves that the repair push leases the origin commit that orka checked.
 func TestRebaseKeepsAnOriginCommitThatOrkaDidNotCheck(t *testing.T) {
 	origin := t.TempDir()
