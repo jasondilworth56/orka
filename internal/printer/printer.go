@@ -11,10 +11,11 @@ import (
 	"github.com/jasondilworth56/orka/internal/safetext"
 )
 
-// Print writes one line for each Event until the channel closes. It skips RunKnown, so the history does not print again at each start.
+// Print writes one line for each Event until the channel closes. It skips RunKnown, so the history does not print again at each start,
+// and WaitingChanged, because the problem that caused the mark already has its line.
 func Print(writer io.Writer, events <-chan event.Event) {
 	for received := range events {
-		if received.Kind == event.RunKnown {
+		if received.Kind == event.RunKnown || received.Kind == event.WaitingChanged {
 			continue
 		}
 		_, _ = fmt.Fprintln(writer, Line(received))

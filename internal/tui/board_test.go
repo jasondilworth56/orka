@@ -162,6 +162,43 @@ func TestAWaitingRunShowsItsOpenQuestion(t *testing.T) {
 	}
 }
 
+// TestAWaitingMarkShowsItsReasonOnTheCard proves that a person sees why a Task that orka cannot move on waits.
+func TestAWaitingMarkShowsItsReasonOnTheCard(t *testing.T) {
+	model := fed(t,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "fix", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.WaitingChanged, Task: task.Task{ID: "fix", State: task.InProgress}, Message: "cannot rebase"},
+	)
+
+	if board := shown(model); !strings.Contains(board, "waits: cannot rebase") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// TestAClearedWaitingMarkLeavesTheCard proves that the card stops to show a reason once orka removes the mark.
+func TestAClearedWaitingMarkLeavesTheCard(t *testing.T) {
+	model := fed(t,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "fix", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.WaitingChanged, Task: task.Task{ID: "fix", State: task.InProgress}, Message: "cannot rebase"},
+		event.Event{Time: noon, Kind: event.WaitingChanged, Task: task.Task{ID: "fix", State: task.InProgress}},
+	)
+
+	if board := shown(model); strings.Contains(board, "waits:") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// TestAWaitingChangedEventAddsNoRecentLine proves that the mark does not repeat the problem line above it.
+func TestAWaitingChangedEventAddsNoRecentLine(t *testing.T) {
+	model := fed(t,
+		event.Event{Time: noon, Kind: event.TaskFound, Task: task.Task{ID: "fix", State: task.InProgress}},
+		event.Event{Time: noon, Kind: event.WaitingChanged, Task: task.Task{ID: "fix", State: task.InProgress}, Message: "cannot rebase"},
+	)
+
+	if board := shown(model); strings.Contains(board, "Waiting changed") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
 // TestTextFromTheSourceCannotSendEscapeSequences proves that every Task and Run field goes through safetext.
 func TestTextFromTheSourceCannotSendEscapeSequences(t *testing.T) {
 	waiting := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "w\x1b]52;c;d2s=\a", State: run.Waiting,
