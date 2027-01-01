@@ -52,14 +52,14 @@ func TestTheDetailViewShowsARunThatEndedBeforeOrkaStarted(t *testing.T) {
 		"Summary:", "Tried a cache.", "It did not fit.", "Link: https://example.com/pull/7")
 }
 
-// TestTheDetailViewNumbersEachRunLinkInOrder proves that each link shows the number key that opens it.
-func TestTheDetailViewNumbersEachRunLinkInOrder(t *testing.T) {
+// TestTheLinksOfTheNewestRunTakeTheLowestNumbers proves that the numbers count down the view, from the newest Run.
+func TestTheLinksOfTheNewestRunTakeTheLowestNumbers(t *testing.T) {
 	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
 		runKnown(run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: []string{"https://example.com/a", "https://example.com/b"}, Started: noon}),
 		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Links: []string{"https://example.com/c"}, Started: noon.Add(time.Hour)}),
 	)
 
-	testproject.AssertContains(t, shown(pressed(model, keyEnter)), "1 Link: https://example.com/a", "2 Link: https://example.com/b", "3 Link: https://example.com/c")
+	testproject.AssertContains(t, shown(pressed(model, keyEnter)), "1 Link: https://example.com/c", "2 Link: https://example.com/a", "3 Link: https://example.com/b")
 }
 
 // TestTheDetailViewGivesNoNumberToALinkPastTheNinth proves that a tenth link has no number key.
@@ -121,8 +121,8 @@ func TestTextFromTheSourceIsEscapedInTheDetailView(t *testing.T) {
 		`s\u202e`, `l\x07`, `q\x1b]52;c;cQ==\x07`, `o\x1b[31m`, `a\x1b[1m`)
 }
 
-// TestTheDetailViewShowsTheRunsOldestFirst proves that the history reads in the order that it happened.
-func TestTheDetailViewShowsTheRunsOldestFirst(t *testing.T) {
+// TestTheDetailViewShowsTheRunsNewestFirst proves that the latest Run is at the top of the history.
+func TestTheDetailViewShowsTheRunsNewestFirst(t *testing.T) {
 	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
 		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Started: noon.Add(time.Hour)}),
 		runKnown(run.Run{ID: "fix/design-1", TaskID: "fix", Step: "design", State: run.Done, Started: noon}),
@@ -131,7 +131,7 @@ func TestTheDetailViewShowsTheRunsOldestFirst(t *testing.T) {
 	board := shown(pressed(model, keyEnter))
 
 	design, review := strings.Index(board, "fix/design-1"), strings.Index(board, "fix/review-1")
-	if design < 0 || review < design {
+	if review < 0 || design < review {
 		t.Fatalf("board:\n%s", board)
 	}
 }
@@ -186,7 +186,7 @@ func TestTheNumberKeyInTheDetailViewOpensTheRunLink(t *testing.T) {
 	}
 }
 
-// TestTheNumberKeyOpensTheLinkWithThatNumber proves that 2 opens the second link, even when it belongs to a later Run.
+// TestTheNumberKeyOpensTheLinkWithThatNumber proves that 2 opens the second link, even when it belongs to an earlier Run.
 func TestTheNumberKeyOpensTheLinkWithThatNumber(t *testing.T) {
 	model, opened := linkedBoard(t,
 		run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: []string{"https://example.com/a"}, Started: noon},
@@ -195,7 +195,7 @@ func TestTheNumberKeyOpensTheLinkWithThatNumber(t *testing.T) {
 
 	pressed(model, keyEnter, keyTwo)
 
-	if want := []string{"https://example.com/b"}; !slices.Equal(*opened, want) {
+	if want := []string{"https://example.com/a"}; !slices.Equal(*opened, want) {
 		t.Fatalf("opened = %q, want %q", *opened, want)
 	}
 }
@@ -286,13 +286,13 @@ func TestTheArrowKeysScrollALongDetailViewAndStopAtTheEnds(t *testing.T) {
 			Started: noon.Add(time.Duration(index) * time.Minute)}))
 	}
 	model := pressed(fed(t, events...), keyEnter)
-	testproject.AssertContains(t, shown(model), "fix/build-1 ", "more")
+	testproject.AssertContains(t, shown(model), "fix/build-40 ", "more")
 
 	for range 60 {
 		model = pressed(model, keyDown)
 	}
 	bottom := shown(model)
-	testproject.AssertContains(t, bottom, "fix/build-40 ", "above")
+	testproject.AssertContains(t, bottom, "fix/build-1 ", "above")
 	if strings.Contains(bottom, "more") {
 		t.Fatalf("the bottom of the view says that more lines follow:\n%s", bottom)
 	}
@@ -300,7 +300,7 @@ func TestTheArrowKeysScrollALongDetailViewAndStopAtTheEnds(t *testing.T) {
 	for range 60 {
 		model = pressed(model, keyUp)
 	}
-	testproject.AssertContains(t, shown(model), "fix/build-1 ")
+	testproject.AssertContains(t, shown(model), "fix/build-40 ")
 	if strings.Contains(shown(model), "above") {
 		t.Fatalf("the top of the view says that lines are above:\n%s", shown(model))
 	}

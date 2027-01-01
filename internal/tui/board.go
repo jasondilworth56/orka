@@ -585,7 +585,7 @@ func (board Board) detailView() string {
 	return strings.Join(shownLines, "\n")
 }
 
-// detailLines gives the lines of the detail view of a Task: the Task, then each of its Runs, oldest first.
+// detailLines gives the lines of the detail view of a Task: the Task, then each of its Runs, newest first.
 func (board Board) detailLines(shown task.Task) []string {
 	width := max(board.width, 12)
 	wrapped := func(indent, text string) []string {
@@ -876,7 +876,7 @@ func (board Board) detailLinks(taskID string) []string {
 	return links
 }
 
-// runHistory gives every Run of a Task that the board knows, oldest first: by Started, and then by ID.
+// runHistory gives every Run of a Task that the board knows, newest first: by Started, and then by ID.
 func (board Board) runHistory(taskID string) []run.Run {
 	var runs []run.Run
 	for _, known := range board.runs {
@@ -885,10 +885,10 @@ func (board Board) runHistory(taskID string) []run.Run {
 		}
 	}
 	slices.SortFunc(runs, func(first, second run.Run) int {
-		if order := first.Started.Compare(second.Started); order != 0 {
+		if order := second.Started.Compare(first.Started); order != 0 {
 			return order
 		}
-		return strings.Compare(first.ID, second.ID)
+		return strings.Compare(second.ID, first.ID)
 	})
 	return runs
 }
