@@ -446,6 +446,86 @@ func TestARebasedTaskBranchThatOriginDoesNotHaveIsUnpushed(t *testing.T) {
 	}
 }
 
+// TestRebaseOfARebasedTaskBranchPushesItOnTopOfTheBaseBranch proves that a split from a rebase by hand is repaired and pushed.
+func TestRebaseOfARebasedTaskBranchPushesItOnTopOfTheBaseBranch(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "checkout", "--quiet", name)
+	testproject.Git(t, project, "commit", "--quiet", "--amend", "--message", "rebased by hand")
+	commitFile(t, project, "main", "base.txt", "base")
+
+	rebased, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+	if err != nil || rebased != name || !moved {
+		t.Fatalf("Rebase = %q, %v, %v", rebased, moved, err)
+	}
+	if err := taskbranch.PushRebased(project, name); err != nil {
+		t.Fatal(err)
+	}
+
+	if commitOf(t, origin, "refs/heads/"+name) != commitOf(t, project, name) {
+		t.Fatalf("origin does not have the rebased %s", name)
+	}
+}
+
+// TestRebaseIgnoresACommitOnOriginWhoseChangeIsOnTheBaseBranch proves that a commit on origin that the Base Branch has does not stop the rebase.
+func TestRebaseIgnoresACommitOnOriginWhoseChangeIsOnTheBaseBranch(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	commitFile(t, project, name, "other.txt", "other")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, project, "main", "task.txt", "task")
+	testproject.Git(t, project, "branch", "--force", name, "main~1")
+	commitFile(t, project, name, "other.txt", "other")
+
+	rebased, _, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+	if err != nil || rebased != name {
+		t.Fatalf("Rebase = %q, %v", rebased, err)
+	}
+	if err := taskbranch.PushRebased(project, name); err != nil {
+		t.Fatal(err)
+	}
+
+	if commitOf(t, origin, "refs/heads/"+name) != commitOf(t, project, name) {
+		t.Fatalf("origin does not have the rebased %s", name)
+	}
+}
+
+// TestRebaseRefusesATaskBranchWhenOriginHasACommitThatNeitherBranchHas proves that a split with no matching change still stops the rebase.
+func TestRebaseRefusesATaskBranchWhenOriginHasACommitThatNeitherBranchHas(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	commitFile(t, project, name, "other.txt", "other")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "branch", "--force", name, name+"~1")
+	commitFile(t, project, "main", "base.txt", "base")
+
+	_, _, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+
+	want := "origin/" + name + " has commits that the local Task Branch does not have"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Rebase err = %v, want %q", err, want)
+	}
+}
+
 // gitList runs git in the project and gives its output with no space at the ends.
 func gitList(t *testing.T, project string, args ...string) string {
 	t.Helper()

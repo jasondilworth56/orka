@@ -88,7 +88,7 @@ func Rebase(projectFolder, base string, source settings.Source, owner task.Task)
 	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", onto, ref); err == nil {
 		return name, false, nil
 	}
-	if err := checkRebasable(projectFolder, name); err != nil {
+	if err := checkRebasable(projectFolder, name, onto); err != nil {
 		return name, false, err
 	}
 	before, err := gittrack.Run(projectFolder, "rev-parse", "--verify", ref)
@@ -105,7 +105,8 @@ func Rebase(projectFolder, base string, source settings.Source, owner task.Task)
 }
 
 // checkRebasable refuses a rebase that would leave a checkout stale, or drop commits that are on origin only.
-func checkRebasable(projectFolder, name string) error {
+// A local Task Branch that is a rebase of origin passes, because its commits carry the same changes.
+func checkRebasable(projectFolder, name, onto string) error {
 	checkedOut, err := worktree.CheckedOutIn(projectFolder, name)
 	if err != nil {
 		return err
@@ -116,10 +117,68 @@ func checkRebasable(projectFolder, name string) error {
 	if _, err := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+name); err != nil {
 		return nil
 	}
-	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", originRefs+name, localRefs+name); err != nil {
+	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", originRefs+name, localRefs+name); err == nil {
+		return nil
+	}
+	rebased, err := isRebaseOfOrigin(projectFolder, name, onto)
+	if err != nil {
+		return err
+	}
+	if !rebased {
 		return fmt.Errorf("origin/%s has commits that the local Task Branch does not have: pull them, so orka can rebase it", name)
 	}
 	return nil
+}
+
+// isRebaseOfOrigin reports whether each commit that only origin has matches a patch ID in the local Task Branch or onto.
+func isRebaseOfOrigin(projectFolder, name, onto string) (bool, error) {
+	missing, err := gittrack.Run(projectFolder, "rev-list", originRefs+name, "^"+localRefs+name, "^"+onto)
+	if err != nil {
+		return false, err
+	}
+	if missing == "" {
+		return true, nil
+	}
+	missingIDs, err := patchIDs(projectFolder, originRefs+name, "^"+localRefs+name, "^"+onto)
+	if err != nil {
+		return false, err
+	}
+	keptIDs, err := patchIDs(projectFolder, localRefs+name, onto, "^"+originRefs+name)
+	if err != nil {
+		return false, err
+	}
+	kept := make(map[string]bool, len(keptIDs))
+	for _, id := range keptIDs {
+		kept[id] = true
+	}
+	for commit := range strings.Lines(missing) {
+		id, found := missingIDs[strings.TrimSpace(commit)]
+		if !found || !kept[id] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// patchIDs gives the patch ID of each commit in the revisions, by commit ID. git gives no patch ID to a commit with no
+// change, such as a merge, so that commit is missing from the result.
+func patchIDs(projectFolder string, revisions ...string) (map[string]string, error) {
+	log, err := gittrack.Run(projectFolder, append([]string{"log", "--patch", "--no-color"}, revisions...)...)
+	if err != nil {
+		return nil, err
+	}
+	command := gittrack.Command(projectFolder, "patch-id", "--stable")
+	command.Stdin = strings.NewReader(log)
+	output, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git patch-id: %w", err)
+	}
+	ids := map[string]string{}
+	for line := range strings.Lines(string(output)) {
+		id, commit, _ := strings.Cut(strings.TrimSpace(line), " ")
+		ids[commit] = id
+	}
+	return ids, nil
 }
 
 // rebaseApart rebases the commit onto the Base Branch in a temporary worktree, so no checkout of a person changes,
