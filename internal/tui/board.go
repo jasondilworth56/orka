@@ -78,13 +78,14 @@ type keyHelp struct {
 
 // boardKeys are the keys of the board, in the order of the help view. Add each new key that press handles.
 var boardKeys = []keyHelp{
-	{keys: []string{"up", "down", "left", "right"}, label: "↑/↓/←/→", does: "chooses a Task"},
+	{keys: []string{"up", "down", "left", "right"}, label: "↑/↓/←/→", does: "chooses a Task, or scrolls the detail view"},
+	{keys: []string{"enter"}, label: "Enter", does: "shows the detail of the chosen Task"},
 	{keys: []string{"r"}, label: "r", does: "ends a waiting human Run of the chosen Task: then press its number, if asked"},
 	{keys: []string{"o"}, label: "o", does: "opens the chosen Task in its Source"},
 	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
 	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
 	{keys: []string{"s"}, label: "s", does: "shows the User Settings, or closes them"},
-	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, or closes this view or the User Settings"},
+	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, closes this view or the User Settings, or goes back from the detail view"},
 	{keys: []string{"?"}, label: "?", does: "shows this view, or closes it"},
 	{keys: []string{"ctrl+c"}, label: "Ctrl-C", does: "stops orka: press it again to kill the Runs"},
 }
@@ -96,9 +97,10 @@ type Board struct {
 	startDrain func()
 	actions    Actions
 	tasks      map[string]task.Task
-	openRuns   map[string]run.Run
-	recent     []string
-	stopping   bool
+	// runs holds each Run that an Event named, also the ended Runs, so the detail view can show the history of a Task.
+	runs     map[string]run.Run
+	recent   []string
+	stopping bool
 	// draining is true once the loop says that a drain started.
 	draining bool
 	// confirmingDrain is true after the first d, until the next key.
@@ -112,7 +114,12 @@ type Board struct {
 	choosing bool
 	// showingHelp is true while the help view of the keys takes the place of the columns.
 	showingHelp bool
-	notice      string
+	// showingDetail is true while the detail view of the selected Task takes the place of the columns.
+	// The selection cannot move while it shows.
+	showingDetail bool
+	// detailTop is the first line of the detail view that shows.
+	detailTop int
+	notice    string
 	// routing is the Message of the last Routing Event, such as "on".
 	routing         string
 	showingSettings bool
@@ -123,7 +130,7 @@ type Board struct {
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
 // confirms a drain, and lets the person end human Runs.
 func New(events <-chan event.Event, stop, startDrain func(), actions Actions) Board {
-	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, openRuns: map[string]run.Run{}, width: 100, height: 30}
+	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, runs: map[string]run.Run{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -199,6 +206,9 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		}
 		return board, nil
 	}
+	if board.showingDetail {
+		return board.pressInDetail(key)
+	}
 	switch key {
 	case "up", "down":
 		board.selected = board.moveInColumn(keyStep(key))
@@ -208,12 +218,32 @@ func (board Board) press(key string) (Board, tea.Cmd) {
 		board = board.startEnding()
 	case "o":
 		return board.openSelected()
+	case "enter":
+		if current, found := board.selectedTask(); found {
+			board.selected, board.showingDetail, board.detailTop = current.ID, true, 0
+		}
 	case "d":
 		board.confirmingDrain = !board.draining
 	case "s":
 		board.showingSettings = true
 	case "?":
 		board.showingHelp = true
+	}
+	return board, nil
+}
+
+// pressInDetail applies one key in the detail view. Keys that the view does not name do nothing.
+func (board Board) pressInDetail(key string) (Board, tea.Cmd) {
+	switch key {
+	case "esc":
+		board.showingDetail, board.detailTop = false, 0
+	case "up", "down":
+		last := board.lastDetailTop()
+		board.detailTop = min(max(min(board.detailTop, last)+keyStep(key), 0), last)
+	case "r":
+		board = board.startEnding()
+	case "o":
+		return board.openSelected()
 	}
 	return board, nil
 }
@@ -323,7 +353,7 @@ func choiceForKey[Item any](items []Item, key string) (Item, bool) {
 // humanWaitsOf gives the open human Runs of a Task that wait for a person, in order of their IDs.
 func (board Board) humanWaitsOf(taskID string) []run.Run {
 	var waits []run.Run
-	for _, open := range board.runsOf(taskID) {
+	for _, open := range board.openRunsOf(taskID) {
 		if open.State == run.Waiting && board.actions.HumanStep(open.Step) {
 			waits = append(waits, open)
 		}
@@ -392,28 +422,34 @@ func nearestInColumn(ids []string, id string) string {
 	return ""
 }
 
-// apply changes the Tasks and open Runs that an Event names, and adds its line to the recent lines.
+// apply changes the Tasks and Runs that an Event names, and adds its line to the recent lines.
+// A RunKnown Event adds no line, so the history of the project does not fill the recent lines at start.
 func (board Board) apply(received event.Event) Board {
 	board.tasks = maps.Clone(board.tasks)
-	board.openRuns = maps.Clone(board.openRuns)
+	board.runs = maps.Clone(board.runs)
 	switch received.Kind {
 	case event.TaskFound, event.TaskChanged:
 		board.tasks[received.Task.ID] = received.Task
 	case event.TaskGone:
 		if gone, listed := board.tasks[received.Task.ID]; listed && board.selected == gone.ID {
 			board.selected = nearestInColumn(board.taskIDsIn(gone.State), gone.ID)
+			if board.showingDetail {
+				board.showingDetail, board.detailTop = false, 0
+				board.notice = "The Task " + safetext.Escape(gone.ID) + " left the board"
+			}
 		}
 		delete(board.tasks, received.Task.ID)
+		maps.DeleteFunc(board.runs, func(_ string, known run.Run) bool { return known.TaskID == received.Task.ID })
 	case event.DrainStarted:
 		board.draining = true
 	case event.Routing:
 		board.routing = received.Message
-	case event.RunFound, event.RunStarted, event.RunContinued, event.RunEnded, event.QuestionAsked, event.QuestionAnswered:
-		if received.Run.State.Ended() {
-			delete(board.openRuns, received.Run.ID)
-		} else {
-			board.openRuns[received.Run.ID] = received.Run
-		}
+	case event.RunFound, event.RunKnown, event.RunStarted, event.RunContinued, event.RunEnded, event.StepSkipped,
+		event.QuestionAsked, event.QuestionAnswered:
+		board.runs[received.Run.ID] = received.Run
+	}
+	if received.Kind == event.RunKnown {
+		return board
 	}
 	board.recent = append(board.recent, printer.Line(received))
 	if len(board.recent) > recentLines {
@@ -435,13 +471,13 @@ var (
 func (board Board) View() tea.View {
 	columnWidth := max(board.width/len(columns)-1, 12)
 	footer := board.footer()
-	columnHeight := max(board.height-2-lipgloss.Height(footer), 3)
+	columnHeight := board.bodyHeight()
 
 	drawn := make([]string, 0, len(columns))
 	for _, state := range columns {
 		drawn = append(drawn, board.column(state, columnWidth, columnHeight))
 	}
-	heading := titleStyle.Render("orka") + faintStyle.Render(fmt.Sprintf("  %d Tasks, %d open Runs", len(board.tasks), len(board.openRuns)))
+	heading := titleStyle.Render("orka") + faintStyle.Render(fmt.Sprintf("  %d Tasks, %d open Runs", len(board.tasks), board.openRunCount()))
 	if board.draining {
 		heading += warnStyle.Render(fmt.Sprintf("  draining: %d agent and program Runs still open", board.openWorkRuns()))
 	}
@@ -451,6 +487,9 @@ func (board Board) View() tea.View {
 	}
 	if board.showingHelp {
 		body = helpView()
+	}
+	if board.showingDetail {
+		body = board.detailView()
 	}
 	view := tea.NewView(heading + "\n\n" + body + "\n" + footer)
 	view.AltScreen = true
@@ -469,6 +508,114 @@ func (board Board) routingState() string {
 		return "not known yet"
 	}
 	return board.routing
+}
+
+// bodyHeight gives the lines between the heading and the footer.
+func (board Board) bodyHeight() int {
+	return max(board.height-2-lipgloss.Height(board.footer()), 3)
+}
+
+// lastDetailTop gives the largest detailTop: the one that shows the last line of the detail view, under a "+N above" line.
+func (board Board) lastDetailTop() int {
+	current, found := board.selectedTask()
+	if !found {
+		return 0
+	}
+	lineCount, height := len(board.detailLines(current)), board.bodyHeight()
+	if lineCount <= height {
+		return 0
+	}
+	return lineCount - height + 1
+}
+
+// detailView draws the lines of the detail view from detailTop, with "+N above" and "+N more" lines as the columns have.
+// It clamps detailTop again, because a resize can make the view shorter.
+func (board Board) detailView() string {
+	current, found := board.selectedTask()
+	if !found {
+		return ""
+	}
+	lines, height := board.detailLines(current), board.bodyHeight()
+	if len(lines) <= height {
+		return strings.Join(lines, "\n")
+	}
+	top := min(board.detailTop, board.lastDetailTop())
+	var shownLines []string
+	if top > 0 {
+		shownLines = append(shownLines, faintStyle.Render(fmt.Sprintf("+%d above", top)))
+	}
+	end := min(top+height-len(shownLines), len(lines))
+	if end < len(lines) {
+		end--
+	}
+	shownLines = append(shownLines, lines[top:end]...)
+	if end < len(lines) {
+		shownLines = append(shownLines, faintStyle.Render(fmt.Sprintf("+%d more", len(lines)-end)))
+	}
+	return strings.Join(shownLines, "\n")
+}
+
+// detailLines gives the lines of the detail view of a Task: the Task, then each of its Runs, oldest first.
+func (board Board) detailLines(shown task.Task) []string {
+	width := max(board.width, 12)
+	wrapped := func(indent, text string) []string {
+		var lines []string
+		for _, part := range strings.Split(text, "\n") {
+			lines = append(lines, strings.Split(ansi.Wrap(indent+safetext.Escape(part), width, ""), "\n")...)
+		}
+		return lines
+	}
+
+	lines := []string{ansi.Truncate(lipgloss.NewStyle().Bold(true).Render(safetext.Escape(shown.ID))+" "+safetext.Escape(shown.Title), width, "…")}
+	priority := string(shown.Priority)
+	if priority == "" {
+		priority = "none"
+	}
+	lines = append(lines, wrapped("", "State: "+shown.State.String()+" · Priority: "+priority)...)
+	if shown.NotDoneReason != "" {
+		lines = append(lines, wrapped("", "Not done: "+shown.NotDoneReason)...)
+	}
+	address := shown.URL
+	if address == "" {
+		address = "none"
+	}
+	lines = append(lines, wrapped("", "Address: "+address)...)
+	lines = append(lines, "")
+
+	history := board.runHistory(shown.ID)
+	if len(history) == 0 {
+		return append(lines, faintStyle.Render("No Runs yet"))
+	}
+	lines = append(lines, headingStyle.Render(fmt.Sprintf("Runs (%d)", len(history))))
+	for _, known := range history {
+		result := known.State.String()
+		if known.Outcome != "" {
+			result += ": " + string(known.Outcome)
+		}
+		lines = append(lines, wrapped("", known.ID+"  "+known.Step+" by "+known.Worker+" · "+result)...)
+		if known.Failure != "" {
+			lines = append(lines, wrapped("  ", "Failure: "+known.Failure)...)
+		}
+		if known.Summary != "" {
+			lines = append(lines, "  Summary:")
+			lines = append(lines, wrapped("    ", known.Summary)...)
+		}
+		for _, link := range known.Links {
+			lines = append(lines, wrapped("  ", "Link: "+link)...)
+		}
+		for _, asked := range known.Questions {
+			lines = append(lines, wrapped("  ", "? "+asked.Text)...)
+			if len(asked.Options) > 0 {
+				lines = append(lines, wrapped("    ", "Options: "+strings.Join(asked.Options, " | "))...)
+			}
+			if asked.Answered.IsZero() {
+				lines = append(lines, faintStyle.Render("    no answer yet"))
+			} else {
+				lines = append(lines, wrapped("    ", "Answer: "+asked.Answer)...)
+			}
+		}
+	}
+	return lines
 }
 
 // helpView lists each key of the board with what it does.
@@ -564,7 +711,7 @@ func (board Board) card(shown task.Task, width int, selected bool) []string {
 	if shown.NotDoneReason != "" {
 		lines = append(lines, line(faintStyle.Render(safetext.Escape(shown.NotDoneReason))))
 	}
-	for _, open := range board.runsOf(shown.ID) {
+	for _, open := range board.openRunsOf(shown.ID) {
 		dot := lipgloss.NewStyle().Foreground(lipgloss.Color(runColours[open.State])).Render("●")
 		name := strings.TrimPrefix(open.ID, open.TaskID+"/")
 		lines = append(lines, line(fmt.Sprintf(" %s %s %s", dot, safetext.Escape(name), faintStyle.Render(safetext.Escape(open.Worker)+" · "+open.State.String()))))
@@ -591,8 +738,19 @@ func (board Board) footer() string {
 // openWorkRuns counts the open Runs of agents and programs. A human Run goes on without orka, so it does not count.
 func (board Board) openWorkRuns() int {
 	count := 0
-	for _, open := range board.openRuns {
-		if !board.actions.HumanStep(open.Step) {
+	for _, open := range board.runs {
+		if !open.State.Ended() && !board.actions.HumanStep(open.Step) {
+			count++
+		}
+	}
+	return count
+}
+
+// openRunCount counts the Runs that have not ended.
+func (board Board) openRunCount() int {
+	count := 0
+	for _, known := range board.runs {
+		if !known.State.Ended() {
 			count++
 		}
 	}
@@ -617,6 +775,8 @@ func (board Board) help() string {
 		return "Esc or ? closes the keys · Ctrl-C stops orka"
 	case board.showingSettings:
 		return "Esc closes the settings · Ctrl-C stops orka"
+	case board.showingDetail:
+		return "↑/↓ scrolls · r ends its waiting human Run · o opens it in its Source · Esc goes back · Ctrl-C stops orka"
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
@@ -655,15 +815,32 @@ func (board Board) taskIDsIn(state task.State) []string {
 	return ids
 }
 
-// runsOf gives the open Runs of a Task, in order of their IDs.
-func (board Board) runsOf(taskID string) []run.Run {
+// openRunsOf gives the open Runs of a Task, in order of their IDs.
+func (board Board) openRunsOf(taskID string) []run.Run {
 	var runs []run.Run
-	for _, open := range board.openRuns {
-		if open.TaskID == taskID {
+	for _, open := range board.runs {
+		if open.TaskID == taskID && !open.State.Ended() {
 			runs = append(runs, open)
 		}
 	}
 	slices.SortFunc(runs, func(first, second run.Run) int { return strings.Compare(first.ID, second.ID) })
+	return runs
+}
+
+// runHistory gives every Run of a Task that the board knows, oldest first: by Started, and then by ID.
+func (board Board) runHistory(taskID string) []run.Run {
+	var runs []run.Run
+	for _, known := range board.runs {
+		if known.TaskID == taskID {
+			runs = append(runs, known)
+		}
+	}
+	slices.SortFunc(runs, func(first, second run.Run) int {
+		if order := first.Started.Compare(second.Started); order != 0 {
+			return order
+		}
+		return strings.Compare(first.ID, second.ID)
+	})
 	return runs
 }
 

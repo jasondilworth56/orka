@@ -146,8 +146,8 @@ func (loop *looper) readRuns(blocked map[string]bool, now time.Time) (map[string
 		runsByTask[readRun.TaskID] = append(runsByTask[readRun.TaskID], readRun)
 		runsNow[readRun.ID] = readRun
 		before, known := memory.runs[readRun.ID]
-		if !memory.runsRead && !readRun.State.Ended() {
-			changes = append(changes, event.Event{Time: now, Kind: event.RunFound, Run: readRun})
+		if !memory.runsRead {
+			changes = append(changes, event.Event{Time: now, Kind: firstPassKind(readRun), Run: readRun})
 		}
 		changes = append(changes, questionChanges(before, readRun, memory.runsRead && known, now)...)
 		// The first pass only learns the Runs, so the history of a project does not print again at each start.
@@ -163,6 +163,14 @@ func (loop *looper) readRuns(blocked map[string]bool, now time.Time) (map[string
 	}
 	memory.runs, memory.runsRead = runsNow, true
 	return runsByTask, changes, true
+}
+
+// firstPassKind gives the Kind of the Event that the first pass sends for a Run: RunKnown for an ended Run, else RunFound.
+func firstPassKind(readRun run.Run) event.Kind {
+	if readRun.State.Ended() {
+		return event.RunKnown
+	}
+	return event.RunFound
 }
 
 // syncWaiting gives each In Progress Task its Waiting Label when one of its Runs waits, and removes it when none does.

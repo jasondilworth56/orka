@@ -422,6 +422,30 @@ func TestTheFirstPassSendsRunFoundForEachOpenRun(t *testing.T) {
 	}
 }
 
+// TestTheFirstPassSendsRunKnownOnceForEachEndedRun proves that a screen learns the history of a Task at start, and only at start.
+func TestTheFirstPassSendsRunKnownOnceForEachEndedRun(t *testing.T) {
+	state := testproject.FakeRex(t)
+	if err := os.WriteFile(filepath.Join(state, "down"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := testproject.WithTasks(t, map[string]string{"old.md": "---\nstate: done\n---\n"})
+	testproject.WriteRunRecord(t, project, "old", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\n"+
+		"started: 2026-12-28T10:00:00Z\nlinks:\n  - https://example.com/pull/7\n"+
+		"questions:\n  - text: Which?\n    asked: 2026-12-28T10:01:00Z\n    answer: This one\n    answered: 2026-12-28T10:02:00Z\n---\n")
+	_, events := runningAgents(t, project, withAgent(true), "sleep 30")
+
+	var known []event.Event
+	for _, received := range collectFor(events, 20*testInterval) {
+		if received.Kind == event.RunKnown {
+			known = append(known, received)
+		}
+	}
+
+	if len(known) != 1 || known[0].Run.ID != "old/build-1" || len(known[0].Run.Links) != 1 || len(known[0].Run.Questions) != 1 {
+		t.Fatalf("known = %+v", known)
+	}
+}
+
 // TestAFailureThatCannotBeWrittenIsWrittenLater proves that a Run does not stay open for ever when one write fails.
 func TestAFailureThatCannotBeWrittenIsWrittenLater(t *testing.T) {
 	testproject.FakeRex(t)

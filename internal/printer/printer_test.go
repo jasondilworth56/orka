@@ -92,6 +92,20 @@ func TestPrintWritesOneLineForEachEventUntilTheChannelCloses(t *testing.T) {
 	}
 }
 
+// TestPrintWritesNoLineForARunKnownEvent proves that the history of a project does not print again at each start.
+func TestPrintWritesNoLineForARunKnownEvent(t *testing.T) {
+	events := make(chan event.Event, 1)
+	events <- event.Event{Time: noon, Kind: event.RunKnown, Run: run.Run{ID: "fix/build-1", State: run.Done, Outcome: run.OutcomeDone}}
+	close(events)
+	var output bytes.Buffer
+
+	printer.Print(&output, events)
+
+	if output.String() != "" {
+		t.Fatalf("output = %q", output.String())
+	}
+}
+
 // TestAStartedRunShowsItsStepAndWorker proves the line for a Run that orka starts.
 func TestAStartedRunShowsItsStepAndWorker(t *testing.T) {
 	started := event.Event{Time: noon, Kind: event.RunStarted, Run: run.Run{ID: "fix/build-1", Step: "build", Worker: "script", State: run.Running}}

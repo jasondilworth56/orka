@@ -1,0 +1,191 @@
+package tui_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jasondilworth56/orka/internal/event"
+	"github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/testproject"
+	"github.com/jasondilworth56/orka/internal/tui"
+)
+
+var keyEnter = tea.KeyPressMsg{Code: tea.KeyEnter}
+
+// taskFound gives the Event for a Task that the loop found.
+func taskFound(found task.Task) event.Event {
+	return event.Event{Time: noon, Kind: event.TaskFound, Task: found}
+}
+
+// runKnown gives the Event for a Run that ended before orka started.
+func runKnown(known run.Run) event.Event {
+	return event.Event{Time: noon, Kind: event.RunKnown, Run: known}
+}
+
+// TestTheDetailViewShowsTheTask proves that Enter shows the title, Task State, Priority, Not Done Reason and address.
+func TestTheDetailViewShowsTheTask(t *testing.T) {
+	model := fed(t, taskFound(task.Task{ID: "fix", Title: "Fix the login", State: task.NotDone, Priority: task.High,
+		NotDoneReason: "punted", URL: "https://example.com/issues/7"}))
+
+	model = pressed(model, keyEnter)
+
+	testproject.AssertContains(t, shown(model), "fix Fix the login", "State: Not Done · Priority: high", "Not done: punted",
+		"Address: https://example.com/issues/7", "No Runs yet")
+}
+
+// TestTheDetailViewShowsARunThatEndedBeforeOrkaStarted proves that the board keeps the history that the first pass sends.
+func TestTheDetailViewShowsARunThatEndedBeforeOrkaStarted(t *testing.T) {
+	failed := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Failed, Outcome: run.OutcomeFailed,
+		Failure: "the agent stopped", Summary: "Tried a cache.\nIt did not fit.", Links: []string{"https://example.com/pull/7"}, Started: noon}
+	model := fed(t, taskFound(task.Task{ID: "fix", Title: "Fix", State: task.NotDone}), runKnown(failed))
+
+	model = pressed(model, keyEnter)
+
+	testproject.AssertContains(t, shown(model), "Runs (1)", "fix/build-1  build by claude · Failed: failed", "Failure: the agent stopped",
+		"Summary:", "Tried a cache.", "It did not fit.", "Link: https://example.com/pull/7")
+}
+
+// TestAQuestionInTheDetailViewShowsItsOptionsAndItsAnswer proves that a person sees what was asked and how it was answered.
+func TestAQuestionInTheDetailViewShowsItsOptionsAndItsAnswer(t *testing.T) {
+	answered := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Done, Outcome: run.OutcomeDone,
+		Questions: []run.Question{{Text: "Which port?", Options: []string{"80", "443"}, Asked: noon, Answer: "443", Answered: noon}}}
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}), runKnown(answered))
+
+	model = pressed(model, keyEnter)
+
+	testproject.AssertContains(t, shown(model), "? Which port?", "Options: 80 | 443", "Answer: 443")
+}
+
+// TestAQuestionWithNoAnswerSaysSoInTheDetailView proves that an open Question does not look answered.
+func TestAQuestionWithNoAnswerSaysSoInTheDetailView(t *testing.T) {
+	waiting := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "claude", State: run.Waiting,
+		Questions: []run.Question{{Text: "Which port?", Asked: noon}}}
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.InProgress}), event.Event{Time: noon, Kind: event.RunFound, Run: waiting})
+
+	model = pressed(model, keyEnter)
+
+	testproject.AssertContains(t, shown(model), "? Which port?", "no answer yet")
+}
+
+// TestTextFromTheSourceIsEscapedInTheDetailView proves that every Task and Run field in the view goes through safetext.
+func TestTextFromTheSourceIsEscapedInTheDetailView(t *testing.T) {
+	known := run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", Worker: "w\x1b]52;c;d2s=\a", State: run.Failed,
+		Failure: "f\x1b[2J", Summary: "s\u202e", Links: []string{"l\a"},
+		Questions: []run.Question{{Text: "q\x1b]52;c;cQ==\a", Options: []string{"o\x1b[31m"}, Asked: noon, Answer: "a\x1b[1m", Answered: noon}}}
+	model := fed(t,
+		taskFound(task.Task{ID: "fix", Title: "t\x1b]52;c;dA==\a", State: task.NotDone, NotDoneReason: "r\x1b[2J", URL: "/u\a"}),
+		runKnown(known))
+
+	model = pressed(model, keyEnter)
+
+	content := model.View().Content
+	if strings.Contains(content, "\x1b]52") || strings.Contains(content, "\a") || strings.Contains(content, "\u202e") ||
+		strings.Contains(content, "\x1b[2J") {
+		t.Fatalf("raw control text reached the detail view: %q", content)
+	}
+	testproject.AssertContains(t, ansi.Strip(content), `t\x1b]52;c;dA==\x07`, `r\x1b[2J`, `/u\x07`, `w\x1b]52;c;d2s=\x07`, `f\x1b[2J`,
+		`s\u202e`, `l\x07`, `q\x1b]52;c;cQ==\x07`, `o\x1b[31m`, `a\x1b[1m`)
+}
+
+// TestTheDetailViewShowsTheRunsOldestFirst proves that the history reads in the order that it happened.
+func TestTheDetailViewShowsTheRunsOldestFirst(t *testing.T) {
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
+		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Started: noon.Add(time.Hour)}),
+		runKnown(run.Run{ID: "fix/design-1", TaskID: "fix", Step: "design", State: run.Done, Started: noon}),
+	)
+
+	board := shown(pressed(model, keyEnter))
+
+	design, review := strings.Index(board, "fix/design-1"), strings.Index(board, "fix/review-1")
+	if design < 0 || review < design {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// TestEscapeGoesBackFromTheDetailViewToTheBoard proves that the columns come back.
+func TestEscapeGoesBackFromTheDetailViewToTheBoard(t *testing.T) {
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Ready}))
+
+	board := shown(pressed(model, keyEnter, keyEsc))
+
+	if strings.Contains(board, "Address:") || !strings.Contains(board, "Ready (1)") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// TestTheOKeyInTheDetailViewOpensTheShownTask proves that o works from the detail view.
+func TestTheOKeyInTheDetailViewOpensTheShownTask(t *testing.T) {
+	model, opened := openBoard(t, "https://example.com/issues/7", nil)
+
+	pressed(model, keyEnter, keyO)
+
+	if want := []string{"https://example.com/issues/7"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheRKeyInTheDetailViewEndsTheWaitingHumanRun proves that r works from the detail view.
+func TestTheRKeyInTheDetailViewEndsTheWaitingHumanRun(t *testing.T) {
+	model, reports := humanBoard(t, nil)
+
+	pressed(model, keyDown, keyEnter, keyR, keyOne)
+
+	if want := []report{{"b/merge-1", run.OutcomeDone}}; !slices.Equal(*reports, want) {
+		t.Fatalf("reports = %+v, want %+v", *reports, want)
+	}
+}
+
+// TestTheDetailViewClosesWhenItsTaskLeavesTheBoard proves that the view does not show another Task in its place.
+func TestTheDetailViewClosesWhenItsTaskLeavesTheBoard(t *testing.T) {
+	queue := make(chan event.Event, 3)
+	queue <- taskFound(task.Task{ID: "a", State: task.Ready})
+	queue <- taskFound(task.Task{ID: "b", State: task.Ready})
+	var model tea.Model = tui.New(queue, func() {}, func() {}, nobody)
+	model, _ = model.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	next := model.Init()
+	model, next = model.Update(next())
+	model, next = model.Update(next())
+	model = pressed(model, keyEnter)
+
+	queue <- event.Event{Time: noon, Kind: event.TaskGone, Task: task.Task{ID: "a", State: task.Ready}}
+	model, _ = model.Update(next())
+
+	board := shown(model)
+	if strings.Contains(board, "Address:") || !strings.Contains(board, "The Task a left the board") {
+		t.Fatalf("board:\n%s", board)
+	}
+}
+
+// TestTheArrowKeysScrollALongDetailViewAndStopAtTheEnds proves that a person can read each line of a long history.
+func TestTheArrowKeysScrollALongDetailViewAndStopAtTheEnds(t *testing.T) {
+	events := []event.Event{taskFound(task.Task{ID: "fix", State: task.Done})}
+	for index := range 40 {
+		events = append(events, runKnown(run.Run{ID: run.ID("fix", "build", index+1), TaskID: "fix", Step: "build", State: run.Done,
+			Started: noon.Add(time.Duration(index) * time.Minute)}))
+	}
+	model := pressed(fed(t, events...), keyEnter)
+	testproject.AssertContains(t, shown(model), "fix/build-1 ", "more")
+
+	for range 60 {
+		model = pressed(model, keyDown)
+	}
+	bottom := shown(model)
+	testproject.AssertContains(t, bottom, "fix/build-40 ", "above")
+	if strings.Contains(bottom, "more") {
+		t.Fatalf("the bottom of the view says that more lines follow:\n%s", bottom)
+	}
+
+	for range 60 {
+		model = pressed(model, keyUp)
+	}
+	testproject.AssertContains(t, shown(model), "fix/build-1 ")
+	if strings.Contains(shown(model), "above") {
+		t.Fatalf("the top of the view says that lines are above:\n%s", shown(model))
+	}
+}
