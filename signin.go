@@ -14,14 +14,15 @@ import (
 	"github.com/jasondilworth56/orka/internal/usersettings"
 )
 
-// signIn signs the person in to a service and keeps the key in secrets.yaml: orka sign-in openrouter.
+// signIn signs the person in to a service and keeps the key in secrets.yaml: orka sign-in openrouter [--no-browser].
 // It turns Routing on. It never prints the key.
-func signIn(args []string, stdout, stderr io.Writer) int {
+func signIn(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "github-app" {
 		return signInGitHubApp(args[1:], stdout, stderr)
 	}
-	if len(args) != 1 || args[0] != "openrouter" {
-		return refuse(stderr, errors.New("use orka sign-in openrouter, or orka sign-in github-app --id <app ID> --private-key <file>"))
+	noBrowser := len(args) == 2 && args[1] == "--no-browser"
+	if len(args) == 0 || args[0] != "openrouter" || (len(args) > 1 && !noBrowser) {
+		return refuse(stderr, errors.New("use orka sign-in openrouter [--no-browser], or orka sign-in github-app --id <app ID> --private-key <file>"))
 	}
 	folder, err := usersettings.Folder()
 	if err != nil {
@@ -34,7 +35,7 @@ func signIn(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	key, err := openrouter.SignIn(ctx, openRouterURL(), openBrowser, stdout)
+	key, err := signInToOpenRouter(ctx, noBrowser, stdin, stdout)
 	if err != nil {
 		return refuse(stderr, err)
 	}
@@ -45,6 +46,15 @@ func signIn(args []string, stdout, stderr io.Writer) int {
 	_, _ = fmt.Fprintln(stdout, "orka: signed in to OpenRouter. Routing is on.")
 	warnIfInGit(folder, stderr)
 	return 0
+}
+
+// signInToOpenRouter gives the key from the sign-in with a browser on this machine, or from a code that the person types.
+func signInToOpenRouter(ctx context.Context, noBrowser bool, stdin io.Reader, stdout io.Writer) (string, error) {
+	if noBrowser {
+		return openrouter.SignInWithCode(ctx, openRouterURL(), stdin, stdout)
+	}
+	_, _ = fmt.Fprintln(stdout, "orka: if your browser is on another machine, stop and run orka sign-in openrouter --no-browser")
+	return openrouter.SignIn(ctx, openRouterURL(), openBrowser, stdout)
 }
 
 // signOut removes the key of a service from secrets.yaml: orka sign-out openrouter. It turns Routing off.

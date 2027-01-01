@@ -2,6 +2,7 @@
 package openrouter
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -66,6 +68,38 @@ func SignIn(ctx context.Context, baseURL string, openBrowser func(string) error,
 	}
 }
 
+// SignInWithCode asks the person to sign in at baseURL on any machine, reads the code that OpenRouter shows from in, and gives the API key.
+// The address has no callback_url, so OpenRouter shows the code on the page in place of a redirect to this machine.
+func SignInWithCode(ctx context.Context, baseURL string, in io.Reader, out io.Writer) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, SignInTimeout)
+	defer cancel()
+
+	verifier := rand.Text() + rand.Text()
+	address := baseURL + "/auth?" + authQuery(challenge(verifier)).Encode()
+	_, _ = fmt.Fprintf(out, "orka: open this address on any machine to sign in to OpenRouter:\n%s\n", address)
+	_, _ = fmt.Fprintln(out, "orka: sign in, then type the code that OpenRouter shows, and press Enter:")
+
+	// The goroutine can stay blocked on in after ctx ends. orka exits right after, so it does not leak for long.
+	codes := make(chan string, 1)
+	go func() { codes <- readCode(in) }()
+
+	select {
+	case <-ctx.Done():
+		return "", fmt.Errorf("the sign-in stopped before a code was typed: %w", ctx.Err())
+	case code := <-codes:
+		if code == "" {
+			return "", errors.New("no code was typed: start the sign-in again")
+		}
+		return exchange(ctx, baseURL, code, verifier)
+	}
+}
+
+// readCode gives the first line of in without the spaces around it, or "" if in has no text.
+func readCode(in io.Reader) string {
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	return strings.TrimSpace(line)
+}
+
 // callbackHandler sends the code, or why OpenRouter gave none, from the first request to /callback with the right state.
 // It refuses a request with the wrong state and keeps waiting, so a stray local request cannot stop the sign-in.
 func callbackHandler(state string, callbacks chan<- callback) http.Handler {
@@ -92,16 +126,21 @@ func callbackHandler(state string, callbacks chan<- callback) http.Handler {
 	return mux
 }
 
-// authAddress gives the OpenRouter page where the person signs in.
+// authAddress gives the OpenRouter page where the person signs in, which sends the browser back to orka's local listener.
 func authAddress(baseURL string, port int, codeChallenge, state string) string {
-	query := url.Values{
-		"callback_url":          {"http://localhost:" + strconv.Itoa(port) + "/callback"},
+	query := authQuery(codeChallenge)
+	query.Set("callback_url", "http://localhost:"+strconv.Itoa(port)+"/callback")
+	query.Set("state", state)
+	return baseURL + "/auth?" + query.Encode()
+}
+
+// authQuery gives the query of the sign-in page that both ways to sign in send.
+func authQuery(codeChallenge string) url.Values {
+	return url.Values{
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
-		"state":                 {state},
 		"key_label":             {"orka"},
 	}
-	return baseURL + "/auth?" + query.Encode()
 }
 
 // challenge gives the S256 PKCE challenge of verifier.

@@ -29,6 +29,15 @@ func Program(name string) string {
 	return name
 }
 
+// Harness is a Harness that orka can start, and the program that must be on the PATH to start it.
+type Harness struct {
+	Name    string
+	Program string
+}
+
+// Known are the Harnesses that orka can start.
+var Known = []Harness{{Name: ClaudeCode, Program: "claude"}, {Name: Pi, Program: "pi"}}
+
 // CacheMaxAge is how long orka uses a cached list of models before it lists them again.
 const CacheMaxAge = 24 * time.Hour
 
