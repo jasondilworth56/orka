@@ -34,6 +34,48 @@ func TestTheModelsOfClaudeCodeAreTheNamesThatItsModelFlagTakes(t *testing.T) {
 	}
 }
 
+// TestTheModelsOfOpenCodeComeFromOpenCodeModels proves that the list of OpenCode is the list that its own command prints.
+func TestTheModelsOfOpenCodeComeFromOpenCodeModels(t *testing.T) {
+	setFakeOpenCode(t, "printf 'opencode/big-pickle\\n\\nopenrouter/model\\n'")
+
+	models, err := harness.Models(t.TempDir(), harness.OpenCode, noon)
+
+	if err != nil || !slices.Equal(models, []string{"opencode/big-pickle", "openrouter/model"}) {
+		t.Fatalf("models = %v, %v", models, err)
+	}
+}
+
+// TestAFailedOpenCodeModelsGivesAnErrorAndNoCache proves that orka does not cache a list it could not make.
+func TestAFailedOpenCodeModelsGivesAnErrorAndNoCache(t *testing.T) {
+	setFakeOpenCode(t, "exit 1")
+	cacheFolder := t.TempDir()
+
+	_, err := harness.Models(cacheFolder, harness.OpenCode, noon)
+
+	if err == nil {
+		t.Fatal("Models gave a list when opencode models failed")
+	}
+	if _, statErr := os.Stat(filepath.Join(cacheFolder, "models", "opencode.yaml")); !os.IsNotExist(statErr) {
+		t.Fatalf("a cache file was written: %v", statErr)
+	}
+}
+
+// TestAnOpenCodeListWithNoModelsIsAnError proves that an empty list from opencode is not a list of models.
+func TestAnOpenCodeListWithNoModelsIsAnError(t *testing.T) {
+	setFakeOpenCode(t, "echo")
+
+	if _, err := harness.Models(t.TempDir(), harness.OpenCode, noon); err == nil {
+		t.Fatal("Models gave an empty list of models")
+	}
+}
+
+// setFakeOpenCode puts a fake opencode that runs script first on PATH for the test.
+func setFakeOpenCode(t *testing.T, script string) {
+	t.Helper()
+	fake := testproject.FakeHarness(t, "opencode", script)
+	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // TestTheFirstListIsWrittenToTheCache proves that orka keeps the list of models in the cache folder.
 func TestTheFirstListIsWrittenToTheCache(t *testing.T) {
 	cacheFolder := filepath.Join(t.TempDir(), "cache")
@@ -97,7 +139,7 @@ func TestACacheFileThatOrkaCannotReadIsListedAgain(t *testing.T) {
 
 // TestAHarnessThatOrkaDoesNotKnowIsAnError proves that orka never makes up a list of models.
 func TestAHarnessThatOrkaDoesNotKnowIsAnError(t *testing.T) {
-	if _, err := harness.Models(t.TempDir(), "opencode", noon); err == nil {
+	if _, err := harness.Models(t.TempDir(), "codex", noon); err == nil {
 		t.Fatal("Models gave a list for an unknown Harness")
 	}
 }

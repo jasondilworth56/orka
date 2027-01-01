@@ -21,6 +21,9 @@ const ClaudeCode = "claude-code"
 // Pi is the name of the Pi Harness in the Project Settings.
 const Pi = "pi"
 
+// OpenCode is the name of the OpenCode Harness in the Project Settings.
+const OpenCode = "opencode"
+
 // Program gives the name of the program that runs the named Harness.
 func Program(name string) string {
 	if name == ClaudeCode {
@@ -36,7 +39,7 @@ type Harness struct {
 }
 
 // Known are the Harnesses that orka can start.
-var Known = []Harness{{Name: ClaudeCode, Program: "claude"}, {Name: Pi, Program: "pi"}}
+var Known = []Harness{{Name: ClaudeCode, Program: "claude"}, {Name: Pi, Program: "pi"}, {Name: OpenCode, Program: "opencode"}}
 
 // CacheMaxAge is how long orka uses a cached list of models before it lists them again.
 const CacheMaxAge = 24 * time.Hour
@@ -45,7 +48,7 @@ const (
 	cacheVersion   = 1
 	cacheSubfolder = "models"
 	maxCacheSize   = 64 << 10
-	// listTimeout limits pi --list-models, so a Harness that hangs cannot stop the loop.
+	// listTimeout limits the command that lists the models of a Harness, so a Harness that hangs cannot stop the loop.
 	listTimeout = 30 * time.Second
 )
 
@@ -87,8 +90,30 @@ func list(name string) ([]string, error) {
 		return []string{"haiku", "sonnet", "opus"}, nil
 	case Pi:
 		return listPi()
+	case OpenCode:
+		return listOpenCodeModels()
 	}
 	return nil, fmt.Errorf("orka does not know the models of the Harness %q", name)
+}
+
+// listOpenCodeModels runs opencode models, and gives each line that is not empty as one model.
+func listOpenCodeModels() ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "opencode", "models").Output()
+	if err != nil {
+		return nil, fmt.Errorf("cannot list the models of opencode: %w", err)
+	}
+	var models []string
+	for _, line := range strings.Split(string(output), "\n") {
+		if model := strings.TrimSpace(line); model != "" {
+			models = append(models, model)
+		}
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("opencode models gave no models")
+	}
+	return models, nil
 }
 
 // listPi gives each model in the table of pi --list-models as provider/model, which its --model takes.

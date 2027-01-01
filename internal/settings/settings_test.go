@@ -391,6 +391,17 @@ func TestAPiAgentWorkerLoads(t *testing.T) {
 	}
 }
 
+// TestAnOpenCodeAgentWorkerLoads proves that the Project Settings accept the OpenCode Harness.
+func TestAnOpenCodeAgentWorkerLoads(t *testing.T) {
+	text := strings.Replace(withAgent, "harness: claude-code", "harness: opencode", 1)
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+
+	if err != nil || loaded.Workers["claude"].Harness != "opencode" {
+		t.Fatalf("Load = %+v, %v", loaded.Workers, err)
+	}
+}
+
 // TestAgentHarnessesNamesEachHarnessThatAStepUsesOnce proves which Harness programs the start-up check looks for.
 func TestAgentHarnessesNamesEachHarnessThatAStepUsesOnce(t *testing.T) {
 	text := strings.Replace(withAgent, "steps:", "  pi:\n    kind: agent\n    harness: pi\n    person: false\nsteps:", 1) +
@@ -405,16 +416,29 @@ func TestAgentHarnessesNamesEachHarnessThatAStepUsesOnce(t *testing.T) {
 	}
 }
 
+// TestAgentHarnessesNamesEachHarnessOnceInStepOrder proves that the OpenCode Harness is listed once, in the order of the Steps.
+func TestAgentHarnessesNamesEachHarnessOnceInStepOrder(t *testing.T) {
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  open:\n    kind: agent\n    harness: opencode\n    person: false\n" +
+		"  first:\n    kind: agent\n    harness: claude-code\n    person: false\n  second:\n    kind: agent\n    harness: claude-code\n    person: false\n" +
+		"steps:\n  - name: build\n    kind: build\n    worker: open\n  - name: review\n    kind: review\n    worker: first\n  - name: docs\n    kind: docs\n    worker: second\n"
+
+	loaded, err := settings.Load(projectWithSettings(t, text))
+
+	if err != nil || !reflect.DeepEqual(loaded.AgentHarnesses(), []string{"opencode", "claude-code"}) {
+		t.Fatalf("AgentHarnesses = %v, %v", loaded.AgentHarnesses(), err)
+	}
+}
+
 // TestEveryAgentProblemIsNamedAtOnce proves the start-up check of an agent Worker and its Step.
 func TestEveryAgentProblemIsNamedAtOnce(t *testing.T) {
-	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: opencode\n    command: x\n" +
+	text := "version: 1\nsource:\n  kind: markdown\nworkers:\n  pi:\n    kind: agent\n    harness: codex\n    command: x\n" +
 		"  script:\n    kind: program\n    command: x\n    person: true\n" +
 		"steps:\n  - name: build\n    kind: deploy\n    worker: pi\n"
 
 	message := loadError(t, projectWithSettings(t, text))
 
 	testproject.AssertContains(t, message,
-		`unknown workers.pi.harness "opencode": use claude-code or pi`,
+		`unknown workers.pi.harness "codex": use claude-code or pi or opencode`,
 		"workers.pi.person is missing",
 		"workers.pi.command is only for kind: program",
 		"workers.script: harness and person are only for kind: agent",

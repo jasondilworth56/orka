@@ -172,11 +172,61 @@ func TestAPromptOverrideThatCannotBeUsedIsRefusedAtStart(t *testing.T) {
 
 // TestAnUnknownHarnessIsRefusedAtStart proves acceptance criterion 1.
 func TestAnUnknownHarnessIsRefusedAtStart(t *testing.T) {
-	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: opencode", 1)
+	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: codex", 1)
 
-	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "opencode": use claude-code or pi`) {
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, `unknown workers.claude.harness "codex": use claude-code or pi or opencode`) {
 		t.Fatalf("stderr = %q", message)
 	}
+}
+
+// TestAnOpenCodeAgentStepIsRefusedWhenOpenCodeIsNotInstalled proves the start-up check finds the program of the Harness.
+func TestAnOpenCodeAgentStepIsRefusedWhenOpenCodeIsNotInstalled(t *testing.T) {
+	testproject.FakeRex(t)
+	fakeRex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fakeRex)+string(os.PathListSeparator)+"/usr/bin:/bin")
+	settingsText := strings.Replace(agentSettings("true"), "harness: claude-code", "harness: opencode", 1)
+
+	if message := refusal(t, project(t, settingsText, nil)); !strings.Contains(message, "cannot find opencode, which an agent Step needs") {
+		t.Fatalf("stderr = %q", message)
+	}
+}
+
+// withFakeOpenCode puts a fake rex, a fake opencode that runs script, and this orka on PATH, and nothing else that an agent needs.
+func withFakeOpenCode(t *testing.T, script string) {
+	t.Helper()
+	testproject.FakeRex(t)
+	fakeRex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opencode := testproject.FakeHarness(t, "opencode", script)
+	t.Setenv("PATH", filepath.Dir(fakeRex)+string(os.PathListSeparator)+filepath.Dir(opencode)+string(os.PathListSeparator)+filepath.Dir(orkaBinary)+string(os.PathListSeparator)+"/usr/bin:/bin")
+}
+
+// TestAProjectWithOnlyOpenCodeAgentsStartsWithoutClaude proves that an OpenCode agent Step needs no claude program.
+func TestAProjectWithOnlyOpenCodeAgentsStartsWithoutClaude(t *testing.T) {
+	withFakeOpenCode(t, "sleep 30")
+	settingsText := strings.Replace(agentSettings("false"), "harness: claude-code", "harness: opencode", 1)
+	folder := project(t, settingsText, map[string]string{"fix.md": "---\n---\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run started: fix/build-1")
+}
+
+// TestAnOpenCodeAgentStepTakesATaskToDone proves that the Harness OpenCode takes a Task from Ready to Done.
+func TestAnOpenCodeAgentStepTakesATaskToDone(t *testing.T) {
+	withFakeOpenCode(t, `orka report --outcome done --summary "OpenCode done." && sleep 30`)
+	settingsText := strings.Replace(agentSettings("false"), "harness: claude-code", "harness: opencode", 1)
+	folder := project(t, settingsText, map[string]string{"fix.md": "---\ntitle: Fix it\n---\nUse a cache.\n"})
+	testproject.GitRepo(t, folder)
+	orka := start(t, folder)
+
+	orka.waitForLine(t, "Run ended: fix/build-1 (Done: done) OpenCode done.")
+	orka.waitForLine(t, "Task changed: fix (Done) Fix it")
 }
 
 // TestAnAgentStepIsRefusedWhenClaudeIsNotInstalled proves the start-up check for the Harness program.

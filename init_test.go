@@ -224,6 +224,23 @@ func TestInstalledHarnessesGivesOnlyTheHarnessesWhoseProgramIsOnThePath(t *testi
 	}
 }
 
+// TestInitOffersOpenCodeWhenOpenCodeIsOnThePath proves that orka init lists the OpenCode Harness once its program is installed.
+func TestInitOffersOpenCodeWhenOpenCodeIsOnThePath(t *testing.T) {
+	t.Setenv("PATH", filepath.Dir(testproject.FakeHarness(t, "opencode", "exit 0")))
+	if got := strings.Join(installedHarnesses(harness.Known), " "); got != harness.OpenCode {
+		t.Errorf("installed Harnesses = %q, want %q", got, harness.OpenCode)
+	}
+}
+
+// TestEveryHarnessThatInitOffersPassesTheStartUpCheck proves that harness.Known and the settings check name the same Harnesses.
+func TestEveryHarnessThatInitOffersPassesTheStartUpCheck(t *testing.T) {
+	for _, known := range harness.Known {
+		t.Run(known.Name, func(t *testing.T) {
+			writeAndLoad(t, t.TempDir(), answers{Source: markdownSource, Harness: known.Name, Steps: []stepAnswer{{Kind: "build", Worker: workerAgent}}})
+		})
+	}
+}
+
 // TestTheNoHarnessMessageNamesTheProgramOfEachKnownHarness proves that the message follows harness.Known.
 func TestTheNoHarnessMessageNamesTheProgramOfEachKnownHarness(t *testing.T) {
 	known := []harness.Harness{{Name: "first", Program: "first-program"}, {Name: "second", Program: "second-program"}}
