@@ -106,7 +106,8 @@ func Rebase(projectFolder, base string, source settings.Source, owner task.Task)
 }
 
 // checkRebasable refuses a rebase that would leave a checkout stale, or drop commits that are on origin only.
-// A local Task Branch that is a rebase of origin passes, because its commits carry the same changes.
+// A local Task Branch that is a rebase of origin passes, because its commits carry the same changes. checkRebasable then
+// pushes it, with a lease on the origin commit that it checked.
 func checkRebasable(projectFolder, name, onto string) error {
 	checkedOut, err := worktree.CheckedOutIn(projectFolder, name)
 	if err != nil {
@@ -121,30 +122,34 @@ func checkRebasable(projectFolder, name, onto string) error {
 	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", originRefs+name, localRefs+name); err == nil {
 		return nil
 	}
-	rebased, err := isRebaseOfOrigin(projectFolder, name, onto)
+	checked, err := gittrack.Run(projectFolder, "rev-parse", "--verify", originRefs+name)
+	if err != nil {
+		return err
+	}
+	rebased, err := isRebaseOf(projectFolder, name, checked, onto)
 	if err != nil {
 		return err
 	}
 	if !rebased {
 		return fmt.Errorf("origin/%s has commits that the local Task Branch does not have: pull them, so orka can rebase it", name)
 	}
-	return nil
+	return pushLeased(projectFolder, name, checked)
 }
 
-// isRebaseOfOrigin reports whether each commit that only origin has matches a patch ID in the local Task Branch or onto.
-func isRebaseOfOrigin(projectFolder, name, onto string) (bool, error) {
-	missing, err := gittrack.Run(projectFolder, "rev-list", originRefs+name, "^"+localRefs+name, "^"+onto)
+// isRebaseOf reports whether each commit that only the origin commit has matches a patch ID in the local Task Branch or onto.
+func isRebaseOf(projectFolder, name, origin, onto string) (bool, error) {
+	missing, err := gittrack.Run(projectFolder, "rev-list", origin, "^"+localRefs+name, "^"+onto)
 	if err != nil {
 		return false, err
 	}
 	if missing == "" {
 		return true, nil
 	}
-	missingIDs, err := patchIDs(projectFolder, originRefs+name, "^"+localRefs+name, "^"+onto)
+	missingIDs, err := patchIDs(projectFolder, origin, "^"+localRefs+name, "^"+onto)
 	if err != nil {
 		return false, err
 	}
-	keptIDs, err := patchIDs(projectFolder, localRefs+name, onto, "^"+originRefs+name)
+	keptIDs, err := patchIDs(projectFolder, localRefs+name, onto, "^"+origin)
 	if err != nil {
 		return false, err
 	}
@@ -274,7 +279,12 @@ func Push(projectFolder, name string) error {
 func PushRebased(projectFolder, name string) error {
 	// An empty commit after the colon tells git that the branch must not be on origin yet.
 	seen, _ := gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", originRefs+name)
-	return push(projectFolder, name, "--force-with-lease="+localRefs+name+":"+seen)
+	return pushLeased(projectFolder, name, seen)
+}
+
+// pushLeased replaces the Task Branch on origin only if origin still has the expected commit.
+func pushLeased(projectFolder, name, expected string) error {
+	return push(projectFolder, name, "--force-with-lease="+localRefs+name+":"+expected)
 }
 
 // Unpushed reports whether origin has the Task Branch at a commit that is not the local one or a later one.

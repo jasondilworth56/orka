@@ -550,6 +550,38 @@ func TestRebaseRefusesATaskBranchWhenOriginHasACommitThatDiffersOnlyInWhitespace
 	}
 }
 
+// TestRebaseKeepsAnOriginCommitThatOrkaDidNotCheck proves that the repair push leases the origin commit that orka checked.
+func TestRebaseKeepsAnOriginCommitThatOrkaDidNotCheck(t *testing.T) {
+	origin := t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	project := repoWithIdentity(t)
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	name := ensure(t, project, task.Task{ID: "7", Title: "Fix login"})
+	commitFile(t, project, name, "task.txt", "task")
+	if err := taskbranch.Push(project, name); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "checkout", "--quiet", name)
+	testproject.Git(t, project, "commit", "--quiet", "--amend", "--message", "rebased by hand")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	commitFile(t, project, "main", "base.txt", "base")
+	other := t.TempDir()
+	testproject.Git(t, other, "clone", "--quiet", "--branch", name, origin, ".")
+	testproject.Git(t, other, "-c", "user.name=other", "-c", "user.email=other@example.com", "-c", "commit.gpgsign=false",
+		"commit", "--quiet", "--allow-empty", "--message", "pushed by someone else")
+	testproject.Git(t, other, "push", "--quiet", "origin", name)
+	pushed := commitOf(t, other, "HEAD")
+
+	_, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+
+	if err == nil || moved {
+		t.Fatalf("Rebase = %v, %v, want a failed push", moved, err)
+	}
+	if commitOf(t, origin, "refs/heads/"+name) != pushed {
+		t.Fatalf("origin lost the commit that someone else pushed to %s", name)
+	}
+}
+
 // gitList runs git in the project and gives its output with no space at the ends.
 func gitList(t *testing.T, project string, args ...string) string {
 	t.Helper()
