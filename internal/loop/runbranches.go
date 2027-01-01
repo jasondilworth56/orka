@@ -110,13 +110,13 @@ func (loop *looper) runBranchResult(ended run.Run, kind event.Kind, err error, b
 // runBranchProblem gives the Event of a problem with the Run Branch of a Run, unless orka sent the same one before.
 func (loop *looper) runBranchProblem(id string, kind event.Kind, taskID string, err error, now time.Time) []event.Event {
 	message := err.Error()
-	if loop.memory.runBranchErrors[id] == message {
+	if loop.memory.runBranchErrors[id].message == message {
 		return nil
 	}
 	if loop.memory.runBranchErrors == nil {
-		loop.memory.runBranchErrors = map[string]string{}
+		loop.memory.runBranchErrors = map[string]branchProblem{}
 	}
-	loop.memory.runBranchErrors[id] = message
+	loop.memory.runBranchErrors[id] = branchProblem{taskID: taskID, kind: kind, message: message}
 	if kind == event.WorktreeKept {
 		relative, _ := worktree.RelativePath(id)
 		return []event.Event{{Time: now, Kind: kind, Ref: relative,

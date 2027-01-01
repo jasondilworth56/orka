@@ -731,6 +731,44 @@ func TestATaskWhoseRunBranchDoesNotJoinDoesNotGoToDone(t *testing.T) {
 	}
 }
 
+// taskWhoseRunBranchConflicts makes a Task whose Done Run has commits that conflict with the Task Branch, so the join fails.
+func taskWhoseRunBranchConflicts(t *testing.T) string {
+	t.Helper()
+	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	repoWithIdentity(t, project)
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka-runs/fix/build-1")
+	commitSame(t, project, "run")
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka/fix", "main")
+	commitSame(t, project, "task")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	return project
+}
+
+// TestARunBranchThatOrkaCannotJoinShowsTheReasonAsItsWaitingMark proves that a Task whose commits do not join says why.
+func TestARunBranchThatOrkaCannotJoinShowsTheReasonAsItsWaitingMark(t *testing.T) {
+	testproject.FakeRex(t)
+	project := taskWhoseRunBranchConflicts(t)
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot join"))
+}
+
+// TestTheWaitingMarkGoesWhenTheJoinSucceeds proves that a Task continues by itself once its commits join.
+func TestTheWaitingMarkGoesWhenTheJoinSucceeds(t *testing.T) {
+	testproject.FakeRex(t)
+	project := taskWhoseRunBranchConflicts(t)
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot join"))
+
+	folder := filepath.Join(t.TempDir(), "fix")
+	testproject.Git(t, project, "worktree", "add", "--quiet", folder, "orka/fix")
+	testproject.Git(t, folder, "reset", "--quiet", "--hard", "orka-runs/fix/build-1")
+	testproject.Git(t, project, "worktree", "remove", folder)
+
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", ""))
+}
+
 // commitSame commits same.txt with the content, so two branches that do it conflict.
 func commitSame(t *testing.T, project, content string) {
 	t.Helper()

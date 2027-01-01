@@ -2,6 +2,7 @@ package loop_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,6 +24,31 @@ func withRebaseStep() settings.Settings {
 		{Name: "rebase", Kind: "rebase", Worker: "claude"},
 	}
 	return loaded
+}
+
+// withoutRebaseStep gives settings where build needs design, and no Step can rebase the Task Branch.
+func withoutRebaseStep() settings.Settings {
+	loaded := withRebaseStep()
+	loaded.Steps = loaded.Steps[:2]
+	return loaded
+}
+
+// waitingIs gives a match for the WaitingChanged Event of the Task, with the reason. An empty reason means that the mark went.
+func waitingIs(taskID, reason string) func(event.Event) bool {
+	return func(received event.Event) bool { return received.Task.ID == taskID && received.Message == reason }
+}
+
+// resolveTaskBranchByHand rebases the Task Branch of fix on main in a Worktree of its own, and keeps both sides of same.txt.
+func resolveTaskBranchByHand(t *testing.T, project string) {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), "fix")
+	testproject.Git(t, project, "worktree", "add", "--quiet", folder, "orka/fix")
+	script := "git rebase --quiet main || { echo both > same.txt && git add same.txt && GIT_EDITOR=true git rebase --continue; }"
+	command := exec.Command("sh", "-c", script) //nolint:gosec // The test gives the script.
+	command.Dir = folder
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("rebase by hand: %v: %s", err, output)
+	}
 }
 
 // taskBehindMain makes an In Progress Task fix whose design Run is Done, with a Task Branch orka/fix that commits
@@ -197,5 +223,30 @@ func TestARebasedTaskBranchThatOriginRefusedOnceIsPushedOnALaterPass(t *testing.
 	}
 	if gitOutput(origin, "rev-parse", "orka/fix") != gitOutput(project, "rev-parse", "orka/fix") {
 		t.Fatal("origin does not have the rebased Task Branch")
+	}
+}
+
+// TestATaskThatOrkaCannotRebaseShowsTheReasonAsItsWaitingMark proves that a Task waiting for a rebase says why.
+func TestATaskThatOrkaCannotRebaseShowsTheReasonAsItsWaitingMark(t *testing.T) {
+	testproject.FakeRex(t)
+	project := taskBehindMain(t, "same.txt", "base")
+	_, events := runningAgentsInRepo(t, project, withoutRebaseStep(), "sleep 30")
+
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot rebase"))
+}
+
+// TestTheWaitingMarkGoesWhenTheRebaseSucceedsAndTheNextStepStarts proves that a Task continues by itself once its rebase works.
+func TestTheWaitingMarkGoesWhenTheRebaseSucceedsAndTheNextStepStarts(t *testing.T) {
+	testproject.FakeRex(t)
+	project := taskBehindMain(t, "same.txt", "base")
+	_, events := runningAgentsInRepo(t, project, withoutRebaseStep(), "sleep 30")
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot rebase"))
+
+	resolveTaskBranchByHand(t, project)
+
+	build := waitFor(t, events, event.RunStarted, runIs("fix/build-1"))
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", ""))
+	if build.Run.ID != "fix/build-1" {
+		t.Fatalf("build = %+v", build.Run)
 	}
 }

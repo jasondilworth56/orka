@@ -20,10 +20,10 @@ type passMemory struct {
 	runsError     string
 	settleErrors  map[string]string
 	reportedNoRun map[string]bool
-	// waiting holds the waiting state that orka last wrote for each In Progress Task.
-	waiting map[string]bool
+	// waiting holds the Waiting Label reason that orka last wrote for each In Progress Task.
+	waiting map[string]task.Wait
 	// runBranchErrors holds the last problem that orka sent for the Run Branch of each Run, so it does not send it again.
-	runBranchErrors map[string]string
+	runBranchErrors map[string]branchProblem
 	// rebaseErrors holds the last problem that orka sent for the rebase of each Task Branch, by Task ID.
 	rebaseErrors map[string]string
 	// cleanupErrors holds the last cleanup problem that orka sent, by the branch or folder it is about.
@@ -32,6 +32,13 @@ type passMemory struct {
 	lastFetch time.Time
 	// startFailed holds each Task whose Run could not start, as it was then. orka tries it again only after it changes.
 	startFailed map[string]task.Task
+}
+
+// branchProblem is a problem with the Run Branch of a Run: the Task it belongs to, the Event Kind that reported it, and its message.
+type branchProblem struct {
+	taskID  string
+	kind    event.Kind
+	message string
 }
 
 // pass reads the Source once, settles and starts Runs, and returns the Events for what changed since the last pass.
@@ -88,7 +95,14 @@ func (loop *looper) pass(ctx context.Context, now time.Time) []event.Event {
 		changes = append(changes, loop.finishRebaseRuns(current, runsByTask, blocked, now)...)
 		changes = append(changes, loop.cleanUp(current, runsByTask, blocked, now)...)
 	}
-	changes = append(changes, loop.syncWaiting(current, runsByTask, now)...)
+	changes = append(changes, loop.settleAndStart(ctx, current, runsByTask, blocked, now)...)
+	// Last, so a problem that startRuns finds in a rebase shows in this pass.
+	return append(changes, loop.syncWaiting(current, runsByTask, now)...)
+}
+
+// settleAndStart settles each Task, then starts the Runs that the Tasks need, unless this copy must not start any.
+func (loop *looper) settleAndStart(ctx context.Context, current map[string]task.Task, runsByTask map[string][]run.Run, blocked map[string]bool, now time.Time) []event.Event {
+	var changes []event.Event
 	for _, id := range sortedTaskIDs(current) {
 		if !blocked[id] {
 			changes = append(changes, loop.settle(current[id], runsByTask[id], now)...)
@@ -173,33 +187,53 @@ func firstPassKind(readRun run.Run) event.Kind {
 	return event.RunFound
 }
 
-// syncWaiting gives each In Progress Task its Waiting Label when one of its Runs waits, and removes it when none does.
-// It writes only when the waiting state changes, and on the first pass, so a label left by an earlier copy is put right.
+// syncWaiting gives each In Progress Task the Waiting Label of its reason, and removes the label when no reason is left.
+// It writes only when the reason changes, and on the first pass, so a label left by an earlier copy is put right.
 func (loop *looper) syncWaiting(current map[string]task.Task, runsByTask map[string][]run.Run, now time.Time) []event.Event {
 	memory := &loop.memory
 	if memory.waiting == nil {
-		memory.waiting = map[string]bool{}
+		memory.waiting = map[string]task.Wait{}
 	}
 	var changes []event.Event
 	for _, id := range sortedTaskIDs(current) {
 		if current[id].State != task.InProgress {
+			// A Task that leaves In Progress loses its mark, so the board must hear that too.
+			if memory.waiting[id] != task.NoWait {
+				changes = append(changes, event.Event{Time: now, Kind: event.WaitingChanged, Task: current[id]})
+			}
 			delete(memory.waiting, id)
 			continue
 		}
-		waiting := false
-		for _, checked := range runsByTask[id] {
-			waiting = waiting || checked.State == run.Waiting
-		}
-		if known, seen := memory.waiting[id]; seen && known == waiting {
+		reason := loop.waitReason(id, runsByTask[id])
+		if known, seen := memory.waiting[id]; seen && known == reason {
 			continue
 		}
-		if err := loop.taskSource.SetWaiting(id, waiting); err != nil {
+		if err := loop.taskSource.SetWaiting(id, reason); err != nil {
 			changes = append(changes, event.Event{Time: now, Kind: event.SourceNotWritten, Message: err.Error()})
 			continue
 		}
-		memory.waiting[id] = waiting
+		memory.waiting[id] = reason
+		changes = append(changes, event.Event{Time: now, Kind: event.WaitingChanged, Task: current[id], Message: string(reason)})
 	}
 	return changes
+}
+
+// waitReason gives the one reason that a Task waits, or NoWait. A problem that orka found comes before a human Run.
+func (loop *looper) waitReason(taskID string, runs []run.Run) task.Wait {
+	if _, stuck := loop.memory.rebaseErrors[taskID]; stuck {
+		return task.WaitCannotRebase
+	}
+	for _, problem := range loop.memory.runBranchErrors {
+		if problem.taskID == taskID && problem.kind == event.JoinFailed {
+			return task.WaitCannotJoin
+		}
+	}
+	for _, checked := range runs {
+		if checked.State == run.Waiting {
+			return task.WaitHuman
+		}
+	}
+	return task.NoWait
 }
 
 // questionChanges gives an Event for each Question that was asked or answered since the last pass, by its place in the list,
