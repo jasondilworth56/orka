@@ -144,3 +144,39 @@ func TestAVersionOneRunRecordIsReadWithNoPerson(t *testing.T) {
 		t.Fatalf("read = %+v, %v, want the Run with no person", read, err)
 	}
 }
+
+// TestWhetherOrkaStoppedARunComesBackInEachStyle proves that the Run Record keeps the orka_stopped mark of a Failed Run.
+func TestWhetherOrkaStoppedARunComesBackInEachStyle(t *testing.T) {
+	written := sample()
+	written.State, written.Outcome, written.OrkaStopped = run.Failed, "", true
+	for _, style := range []runrecord.Style{runrecord.Plain, runrecord.NoDashes} {
+		encoded, err := runrecord.Encode(written, style)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		read, err := runrecord.Decode(encoded, written.Summary, written.ID)
+
+		if err != nil || !read.OrkaStopped {
+			t.Errorf("style %v: read = %+v, %v, want a Run that orka stopped", style, read, err)
+		}
+	}
+}
+
+// TestAVersionTwoRunRecordIsReadWithoutTheOrkaStoppedMark proves that orka still reads the Run Records that it wrote before the mark.
+func TestAVersionTwoRunRecordIsReadWithoutTheOrkaStoppedMark(t *testing.T) {
+	read, err := runrecord.Decode([]byte("version: 2\nworker: claude\nstate: failed\nstarted: 2026-12-28T10:00:00Z\n"), "", "fix/build-1")
+
+	if err != nil || read.OrkaStopped {
+		t.Fatalf("read = %+v, %v, want the Run with no mark", read, err)
+	}
+}
+
+// TestARunThatIsNotFailedCannotBeStoppedByOrka proves that a hand edit cannot make a Done Run not count.
+func TestARunThatIsNotFailedCannotBeStoppedByOrka(t *testing.T) {
+	_, err := runrecord.Decode([]byte("version: 3\nworker: claude\nstate: done\norka_stopped: true\nstarted: 2026-12-28T10:00:00Z\n"), "", "fix/build-1")
+
+	if err == nil || !strings.Contains(err.Error(), "orka_stopped") {
+		t.Fatalf("err = %v, want a refusal that names orka_stopped", err)
+	}
+}

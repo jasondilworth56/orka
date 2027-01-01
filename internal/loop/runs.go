@@ -630,13 +630,23 @@ func (loop *looper) endTab(id, failure string) string {
 
 // failOrRemember marks the Run Failed, or keeps the failure to write it on a later pass if the write fails now.
 func (loop *looper) failOrRemember(id, failure string, now time.Time) []event.Event {
-	changes, err := loop.failRun(id, failure, now)
+	return loop.endOrRemember(id, endingFor(failure, false), now)
+}
+
+// stopOrRemember is failOrRemember for a Run that orka stopped, so the Run does not count (ADR 0050).
+func (loop *looper) stopOrRemember(id, failure string, now time.Time) []event.Event {
+	return loop.endOrRemember(id, endingFor(failure, true), now)
+}
+
+// endOrRemember fails the Run with the ending, or keeps the ending to write on a later pass if the write fails now.
+func (loop *looper) endOrRemember(id string, ending failureEnding, now time.Time) []event.Event {
+	changes, err := loop.failRunWith(id, func(run.Run) (failureEnding, error) { return ending, nil }, now)
 	// A Run Record that is gone can never be written, so orka does not try it again.
 	if err != nil && !errors.Is(err, source.ErrRunGone) {
 		if loop.unwrittenFailures == nil {
-			loop.unwrittenFailures = map[string]string{}
+			loop.unwrittenFailures = map[string]failureEnding{}
 		}
-		loop.unwrittenFailures[id] = failure
+		loop.unwrittenFailures[id] = ending
 	}
 	return changes
 }
@@ -645,9 +655,9 @@ func (loop *looper) failOrRemember(id, failure string, now time.Time) []event.Ev
 func (loop *looper) writeUnwrittenFailures(now time.Time) []event.Event {
 	var changes []event.Event
 	for _, id := range slices.Sorted(maps.Keys(loop.unwrittenFailures)) {
-		failure := loop.unwrittenFailures[id]
+		ending := loop.unwrittenFailures[id]
 		delete(loop.unwrittenFailures, id)
-		changes = append(changes, loop.failOrRemember(id, failure, now)...)
+		changes = append(changes, loop.endOrRemember(id, ending, now)...)
 	}
 	return changes
 }
@@ -772,45 +782,50 @@ func (loop *looper) stopRun(id, failure string, now time.Time) []event.Event {
 	return append(changes, loop.saveHandles(now)...)
 }
 
-// failRun marks an open Run with no Outcome as Failed, and returns its RunEnded Event.
-// It writes nothing if a report or another writer ended the Run first.
-func (loop *looper) failRun(id, failure string, now time.Time) ([]event.Event, error) {
-	return loop.failRunWith(id, func(run.Run) (string, error) { return failure, nil }, now)
+// failureEnding is how a Run ends as Failed: the failure text, and whether orka stopped the Run.
+type failureEnding struct {
+	failure     string
+	orkaStopped bool
+}
+
+// endingFor gives the failureEnding with the failure text and the orkaStopped mark.
+func endingFor(failure string, orkaStopped bool) failureEnding {
+	return failureEnding{failure: failure, orkaStopped: orkaStopped}
 }
 
 // failUnlessWaiting marks the Run Failed when orka stops, unless it is a Waiting agent Run, which the next start continues.
 // The check is inside UpdateRun, so a Run that an answer makes Running as orka stops is failed.
 func (loop *looper) failUnlessWaiting(id string, now time.Time) []event.Event {
-	changes, _ := loop.failRunWith(id, func(stopped run.Run) (string, error) {
+	changes, _ := loop.failRunWith(id, func(stopped run.Run) (failureEnding, error) {
 		if stopped.State == run.Waiting && loop.agentStep(stopped.Step) {
-			return "", errLeftOpen
+			return failureEnding{}, errLeftOpen
 		}
-		return stopFailure(stopped.State), nil
+		return endingFor(stopFailure(stopped.State), true), nil
 	}, now)
 	return changes
 }
 
-// stopFailure gives the failure of a Run that orka stopped and cannot start again, by the state of the Run.
+// stopFailure gives the failure of a Run that orka stopped, by the state of the Run.
 func stopFailure(state run.State) string {
 	if state == run.Waiting {
-		return "orka stopped while the Run waited for an answer, and only an agent Run can start again"
+		return "orka stopped while the Run waited for an answer"
 	}
 	return "orka stopped while the Run was running"
 }
 
-// failRunWith marks an open Run with no Outcome as Failed, with the failure that failureOf gives for the Run as it is
-// in the Source. It writes nothing if failureOf gives errLeftOpen, or if a report or another writer ended the Run first.
-func (loop *looper) failRunWith(id string, failureOf func(run.Run) (string, error), now time.Time) ([]event.Event, error) {
+// failRunWith marks an open Run with no Outcome as Failed, with the ending that endingOf gives for the Run as it is
+// in the Source. It writes nothing if endingOf gives errLeftOpen, or if a report or another writer ended the Run first.
+func (loop *looper) failRunWith(id string, endingOf func(run.Run) (failureEnding, error), now time.Time) ([]event.Event, error) {
 	var failed run.Run
 	err := loop.taskSource.UpdateRun(id, func(changed *run.Run) error {
 		if changed.State.Ended() || changed.Outcome != "" {
 			return errAlreadyEnded
 		}
-		failure, err := failureOf(*changed)
+		ending, err := endingOf(*changed)
 		if err != nil {
 			return err
 		}
-		changed.State, changed.Failure, changed.Ended = run.Failed, failure, now
+		changed.State, changed.Failure, changed.OrkaStopped, changed.Ended = run.Failed, ending.failure, ending.orkaStopped, now
 		failed = *changed
 		return nil
 	})
@@ -828,16 +843,16 @@ func (loop *looper) failRunWith(id string, failureOf func(run.Run) (string, erro
 }
 
 // endRunsOfAnEarlierCopy ends each Run that an earlier copy of orka left open, once it can read what it needs.
-// A Run with no PID in the local PID file and no tab never started, so its Task goes back to Ready.
-// Any other Run's process group or tab is ended, and the Run is Failed. A human Run goes on without orka, so it stays open.
+// A Run with no PID in the local PID file and no tab never started. Any other Run's process group or tab is ended.
+// Either way the Run is Failed and marked as stopped by orka, so its Task stays In Progress and its Step starts again (ADR 0050).
+// A human Run goes on without orka, so it stays open.
 // A Waiting agent Run loses its tab, but stays open for continueWaitingRuns.
 // A Merge Queue Run stays open too, so the Merge Queue takes it again.
 func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 	runs, _, runsErr := loop.taskSource.ListRuns()
-	tasks, _, tasksErr := loop.taskSource.ListTasks()
 	pids, pidsErr := worker.LoadPIDs(loop.config.ProjectFolder)
 	tabs, tabsErr := loop.findTabs()
-	if err := errors.Join(runsErr, tasksErr, pidsErr, tabsErr); err != nil {
+	if err := errors.Join(runsErr, pidsErr, tabsErr); err != nil {
 		if err.Error() == loop.earlierCopyError {
 			return nil
 		}
@@ -845,10 +860,6 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		return []event.Event{{Time: now, Kind: event.SourceNotRead, Message: "cannot end the Runs of an earlier copy yet: " + err.Error()}}
 	}
 	loop.earlierCopyEnded = true
-	byID := make(map[string]task.Task, len(tasks))
-	for _, listed := range tasks {
-		byID[listed.ID] = listed
-	}
 
 	var changes []event.Event
 	for _, left := range runs {
@@ -865,17 +876,13 @@ func (loop *looper) endRunsOfAnEarlierCopy(now time.Time) []event.Event {
 		}
 		pid := pids[left.ID]
 		if pid == 0 && !hasTab {
-			ended, _ := loop.failRun(left.ID, "orka stopped before the process started", now)
-			changes = append(changes, ended...)
-			if owner, known := byID[left.TaskID]; len(ended) == 1 && ended[0].Kind == event.RunEnded && known && owner.State == task.InProgress {
-				changes = append(changes, loop.backToReady(owner, now)...)
-			}
+			changes = append(changes, loop.stopOrRemember(left.ID, "orka stopped before the process started", now)...)
 			continue
 		}
 		if pid != 0 {
 			worker.KillGroup(pid)
 		}
-		changes = append(changes, loop.failOrRemember(left.ID, stopFailure(left.State), now)...)
+		changes = append(changes, loop.stopOrRemember(left.ID, stopFailure(left.State), now)...)
 	}
 	return append(changes, loop.saveHandles(now)...)
 }
@@ -886,12 +893,4 @@ func (loop *looper) findTabs() (map[string]string, error) {
 		return nil, nil
 	}
 	return worker.FindTabs(loop.config.ProjectFolder)
-}
-
-// backToReady moves a Task whose Run never started back to Ready, so the next pass starts a new Run.
-func (loop *looper) backToReady(owner task.Task, now time.Time) []event.Event {
-	if err := loop.taskSource.SetTaskState(owner, task.Ready, ""); err != nil {
-		return []event.Event{{Time: now, Kind: event.SourceNotWritten, Message: err.Error()}}
-	}
-	return nil
 }

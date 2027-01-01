@@ -225,8 +225,9 @@ func TestStoppingTheLoopStopsTheProcessAndFailsTheRun(t *testing.T) {
 	}
 }
 
-// TestARunWithNoProcessFromAnEarlierCopySendsItsTaskBackToReady proves that a crash before the start costs no Not Done.
-func TestARunWithNoProcessFromAnEarlierCopySendsItsTaskBackToReady(t *testing.T) {
+// TestARunWithNoProcessFromAnEarlierCopyGetsANewRunOfItsStepAndItsTaskStaysInProgress proves that a crash before the
+// start costs no Not Done, and does not send the Task back to its first Step.
+func TestARunWithNoProcessFromAnEarlierCopyGetsANewRunOfItsStepAndItsTaskStaysInProgress(t *testing.T) {
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
 	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: script\nstate: running\nstarted: 2026-12-28T10:00:00Z\n---\n")
 	_, events, _ := runningWith(t, project, withStep("sleep 30"))
@@ -234,13 +235,19 @@ func TestARunWithNoProcessFromAnEarlierCopySendsItsTaskBackToReady(t *testing.T)
 	ended := waitFor(t, events, event.RunEnded, anyEvent)
 	started := waitFor(t, events, event.RunStarted, anyEvent)
 
-	if ended.Run.Failure != "orka stopped before the process started" || started.Run.ID != "fix/build-2" {
+	if ended.Run.Failure != "orka stopped before the process started" || !ended.Run.OrkaStopped || started.Run.ID != "fix/build-2" {
 		t.Fatalf("ended = %+v, started = %+v", ended.Run, started.Run)
+	}
+	for _, received := range collectFor(events, 10*testInterval) {
+		if received.Kind == event.TaskChanged && received.Task.State != task.InProgress {
+			t.Fatalf("the Task moved to %s", received.Task.State)
+		}
 	}
 }
 
-// TestARunningProcessFromAnEarlierCopyIsEndedAndItsRunFails proves that a restart does not leave the old Worker working.
-func TestARunningProcessFromAnEarlierCopyIsEndedAndItsRunFails(t *testing.T) {
+// TestARunningProcessFromAnEarlierCopyIsEndedAndItsStepStartsAgain proves that a restart does not leave the old Worker
+// working, and gives the Step of the stopped Run a new Run.
+func TestARunningProcessFromAnEarlierCopyIsEndedAndItsStepStartsAgain(t *testing.T) {
 	project := testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
 	leftOver := exec.Command("sleep", "30")
 	leftOver.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -259,15 +266,15 @@ func TestARunningProcessFromAnEarlierCopyIsEndedAndItsRunFails(t *testing.T) {
 	_, events, _ := runningWith(t, project, withStep("sleep 30"))
 
 	ended := waitFor(t, events, event.RunEnded, anyEvent)
-	waitFor(t, events, event.TaskChanged, taskIs("fix", task.NotDone))
+	started := waitFor(t, events, event.RunStarted, anyEvent)
 
 	select {
 	case <-exited:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the process of the earlier copy is still alive")
 	}
-	if ended.Run.Failure != "orka stopped while the Run was running" {
-		t.Fatalf("ended = %+v", ended.Run)
+	if ended.Run.Failure != "orka stopped while the Run was running" || !ended.Run.OrkaStopped || started.Run.ID != "fix/build-2" {
+		t.Fatalf("ended = %+v, started = %+v", ended.Run, started.Run)
 	}
 }
 

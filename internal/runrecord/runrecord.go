@@ -15,8 +15,9 @@ import (
 	"github.com/jasondilworth56/orka/internal/strictyaml"
 )
 
-// Version is the Run Record format that this orka writes. It also reads version 1, which has no person field.
-const Version = 2
+// Version is the Run Record format that this orka writes. It also reads versions 1 and 2. Version 1 has no person
+// field, and version 2 has no orka_stopped field.
+const Version = 3
 
 // Style says how Encode writes the fields.
 type Style int
@@ -33,19 +34,20 @@ const (
 
 // fields is what a Run Record holds.
 type fields struct {
-	Version   int              `yaml:"version"`
-	ID        string           `yaml:"id,omitempty"`
-	Worker    string           `yaml:"worker"`
-	Model     string           `yaml:"model,omitempty"`
-	Person    bool             `yaml:"person,omitempty"`
-	State     string           `yaml:"state"`
-	Outcome   string           `yaml:"outcome,omitempty"`
-	Started   time.Time        `yaml:"started"`
-	Ended     time.Time        `yaml:"ended,omitempty"`
-	Links     []string         `yaml:"links,omitempty"`
-	Failure   string           `yaml:"failure,omitempty"`
-	Summary   string           `yaml:"summary,omitempty"`
-	Questions []questionFields `yaml:"questions,omitempty"`
+	Version     int              `yaml:"version"`
+	ID          string           `yaml:"id,omitempty"`
+	Worker      string           `yaml:"worker"`
+	Model       string           `yaml:"model,omitempty"`
+	Person      bool             `yaml:"person,omitempty"`
+	State       string           `yaml:"state"`
+	Outcome     string           `yaml:"outcome,omitempty"`
+	Started     time.Time        `yaml:"started"`
+	Ended       time.Time        `yaml:"ended,omitempty"`
+	Links       []string         `yaml:"links,omitempty"`
+	Failure     string           `yaml:"failure,omitempty"`
+	OrkaStopped bool             `yaml:"orka_stopped,omitempty"`
+	Summary     string           `yaml:"summary,omitempty"`
+	Questions   []questionFields `yaml:"questions,omitempty"`
 }
 
 // questionFields is one Question in a Run Record.
@@ -62,7 +64,7 @@ func Encode(written run.Run, style Style) ([]byte, error) {
 	encoded := fields{
 		Version: Version, Worker: written.Worker, Model: written.Model, Person: written.Person, State: string(written.State), Outcome: string(written.Outcome),
 		Started: written.Started.UTC(), Ended: utcOrZero(written.Ended), Links: written.Links,
-		Failure: written.Failure, Questions: writeQuestions(written.Questions),
+		Failure: written.Failure, OrkaStopped: written.OrkaStopped, Questions: writeQuestions(written.Questions),
 	}
 	if style == NoDashes {
 		encoded.ID, encoded.Summary = written.ID, written.Summary
@@ -133,7 +135,7 @@ func Decode(header []byte, body, id string) (run.Run, error) {
 		return run.Run{}, fmt.Errorf("no version: a Run Record starts with version: %d", Version)
 	case versionOnly.Version > Version:
 		return run.Run{}, fmt.Errorf("this Run Record was written by a newer orka (version %d): upgrade orka", versionOnly.Version)
-	case versionOnly.Version != Version && versionOnly.Version != 1:
+	case versionOnly.Version < 1:
 		return run.Run{}, fmt.Errorf("this Run Record has an unknown version %d", versionOnly.Version)
 	}
 
@@ -180,8 +182,11 @@ func check(decoded fields, summary, id string) (run.Run, error) {
 	}
 	checked := run.Run{
 		ID: id, TaskID: taskID, Step: step, Worker: decoded.Worker, Model: decoded.Model, Person: decoded.Person, State: state, Outcome: outcome,
-		Summary: summary, Links: decoded.Links, Failure: decoded.Failure, Questions: questions,
+		Summary: summary, Links: decoded.Links, Failure: decoded.Failure, OrkaStopped: decoded.OrkaStopped, Questions: questions,
 		Started: decoded.Started, Ended: decoded.Ended,
+	}
+	if checked.OrkaStopped && checked.State != run.Failed {
+		return run.Run{}, errors.New("orka_stopped is true, but only a Failed Run can be stopped by orka")
 	}
 	if err := checkQuestionState(checked); err != nil {
 		return run.Run{}, err
