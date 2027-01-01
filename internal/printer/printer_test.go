@@ -106,6 +106,21 @@ func TestPrintWritesNoLineForARunKnownEvent(t *testing.T) {
 	}
 }
 
+// TestPrintWritesNoLineForAWaitingChangedEvent proves that a Waiting Label does not print the problem twice,
+// because the Event of the problem already has its line.
+func TestPrintWritesNoLineForAWaitingChangedEvent(t *testing.T) {
+	events := make(chan event.Event, 1)
+	events <- event.Event{Time: noon, Kind: event.WaitingChanged, Task: task.Task{ID: "fix"}, Message: "cannot rebase"}
+	close(events)
+	var output bytes.Buffer
+
+	printer.Print(&output, events)
+
+	if output.String() != "" {
+		t.Fatalf("output = %q", output.String())
+	}
+}
+
 // TestAStartedRunShowsItsStepAndWorker proves the line for a Run that orka starts.
 func TestAStartedRunShowsItsStepAndWorker(t *testing.T) {
 	started := event.Event{Time: noon, Kind: event.RunStarted, Run: run.Run{ID: "fix/build-1", Step: "build", Worker: "script", State: run.Running}}
