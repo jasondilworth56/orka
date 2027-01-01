@@ -777,6 +777,22 @@ func TestTheWaitingMarkGoesWhenTheJoinSucceedsAndTheNextStepStarts(t *testing.T)
 	waitFor(t, events, event.WaitingChanged, waitingIs("fix", ""))
 }
 
+// TestTheWaitingMarkGoesWhenAPersonDeletesTheRunBranchThatOrkaCannotJoin proves that a mark does not outlive its Run Branch,
+// so a Task continues after a person deals with the commits and deletes the branch, and orka never joins it.
+func TestTheWaitingMarkGoesWhenAPersonDeletesTheRunBranchThatOrkaCannotJoin(t *testing.T) {
+	testproject.FakeRex(t)
+	project := taskWhoseRunBranchConflicts(t)
+	_, events := runningAgentsInRepo(t, project, withoutRebaseStep(), "sleep 30")
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot join"))
+
+	// update-ref deletes the branch in one step, although orka's Worktree has it checked out.
+	// git branch -D refuses that, and a Worktree removed first lets orka add it again and join.
+	testproject.Git(t, project, "update-ref", "-d", "refs/heads/orka-runs/fix/design-1")
+
+	waitFor(t, events, event.RunStarted, runIs("fix/build-1"))
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", ""))
+}
+
 // commitSame commits same.txt with the content, so two branches that do it conflict.
 func commitSame(t *testing.T, project, content string) {
 	t.Helper()

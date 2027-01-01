@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"slices"
 	"time"
 
 	"github.com/jasondilworth56/orka/internal/event"
@@ -24,6 +25,7 @@ func (loop *looper) finishRunBranches(current map[string]task.Task, runsByTask m
 	if err != nil {
 		return loop.runBranchProblem("", event.JoinFailed, "", err, now)
 	}
+	loop.forgetGoneRunBranches(ids)
 	var changes []event.Event
 	for _, id := range ids {
 		ended := findRun(runsByTask, id)
@@ -45,6 +47,16 @@ func (loop *looper) finishRunBranches(current map[string]task.Task, runsByTask m
 		}
 	}
 	return changes
+}
+
+// forgetGoneRunBranches drops the join problem of each Run Branch that git no longer has, such as one that a person joined by hand.
+// Only a join problem goes: a rebase Run keeps its Worktree problem under its Run ID, and it has no Run Branch.
+func (loop *looper) forgetGoneRunBranches(left []string) {
+	for id, problem := range loop.memory.runBranchErrors {
+		if id != "" && problem.kind == event.JoinFailed && !slices.Contains(left, id) {
+			delete(loop.memory.runBranchErrors, id)
+		}
+	}
 }
 
 // joins reports whether the commits of an ended Run go onto the Task Branch. The half-done work of a failed Run does not.
