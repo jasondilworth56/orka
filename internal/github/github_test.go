@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,6 +210,38 @@ func TestSettingNotDoneClosesAsNotPlannedWithTheReason(t *testing.T) {
 	issue := server.GetIssue(1)
 	if issue.State != "closed" || issue.StateReason != "not_planned" || len(issue.Labels) != 1 || issue.Labels[0] != "orka:not done: failed" {
 		t.Fatalf("issue = %+v", issue)
+	}
+}
+
+// TestSettingInProgressRemovesAnOldNotDoneLabel proves that a reopened Not Done issue loses its Not Done label.
+func TestSettingInProgressRemovesAnOldNotDoneLabel(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:not done: failed", "bug"}})
+	tasks := listTasks(t, opened)
+
+	if err := opened.SetTaskState(tasks["1"], task.InProgress, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	labels := server.GetIssue(1).Labels
+	if len(labels) != 2 || !slices.Contains(labels, "orka:in progress") || !slices.Contains(labels, "bug") {
+		t.Fatalf("labels = %v", labels)
+	}
+}
+
+// TestSettingInProgressKeepsTheWaitingLabel proves that an In Progress Task that waits keeps the Waiting Label.
+func TestSettingInProgressKeepsTheWaitingLabel(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:waiting: human"}})
+	tasks := listTasks(t, opened)
+
+	if err := opened.SetTaskState(tasks["1"], task.InProgress, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	labels := server.GetIssue(1).Labels
+	if len(labels) != 2 || !slices.Contains(labels, "orka:in progress") || !slices.Contains(labels, "orka:waiting: human") {
+		t.Fatalf("labels = %v", labels)
 	}
 }
 
