@@ -128,6 +128,10 @@ _Avoid_: feature branch, issue branch
 A short git branch for one Run that writes code. It starts from the Task Branch, and orka joins it back when the Run ends.
 _Avoid_: sub-branch, temp branch
 
+**Start Commit**:
+The Task Branch tip at the time orka made a Run Branch. A Run Branch that no longer holds its Start Commit rewrote the Task Branch.
+_Avoid_: base commit, fork point
+
 **Worktree**:
 A git worktree made for one Run, of its Task Branch or of its Run Branch.
 _Avoid_: workspace, checkout
