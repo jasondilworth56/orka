@@ -37,12 +37,12 @@ func (loop *looper) finishRunBranches(current map[string]task.Task, runsByTask m
 			changes = append(changes, loop.runBranchResult(ended, event.WorktreeKept, err, blocked, now)...)
 			continue
 		}
-		taskBranch, kind, err := loop.joinRunBranch(ownerOf(current, ended.TaskID), id)
+		taskBranch, replaced, kind, err := loop.joinRunBranch(ownerOf(current, ended.TaskID), id)
 		changes = append(changes, loop.runBranchResult(ended, kind, err, blocked, now)...)
 		if err != nil {
 			continue
 		}
-		if err := taskbranch.Push(loop.config.ProjectFolder, taskBranch); err != nil {
+		if err := pushJoined(loop.config.ProjectFolder, taskBranch, replaced); err != nil {
 			changes = append(changes, event.Event{Time: now, Kind: event.TaskBranchNotPushed, Ref: taskBranch, Message: err.Error()})
 		}
 	}
@@ -72,6 +72,14 @@ func ownerOf(current map[string]task.Task, id string) task.Task {
 	return task.Task{ID: id}
 }
 
+// pushJoined pushes the Task Branch after a join. A Task Branch that a rewriting Run Branch replaced needs a lease.
+func pushJoined(projectFolder, taskBranch string, replaced bool) error {
+	if replaced {
+		return taskbranch.PushRebased(projectFolder, taskBranch)
+	}
+	return taskbranch.Push(projectFolder, taskBranch)
+}
+
 // removeEndedWorktree removes the Worktree of a Run that does not join, if it is still there.
 func (loop *looper) removeEndedWorktree(id string) error {
 	if !worktree.Exists(loop.config.ProjectFolder, id) {
@@ -81,32 +89,34 @@ func (loop *looper) removeEndedWorktree(id string) error {
 }
 
 // joinRunBranch joins the Run Branch of a Done Run onto the Task Branch, then removes its Worktree and Run Branch.
-// It gives the Task Branch, and the Event Kind that fits a problem. A Worktree that a stopped copy removed is made again.
-func (loop *looper) joinRunBranch(owner task.Task, id string) (string, event.Kind, error) {
+// It gives the Task Branch, whether the join replaced it, and the Event Kind that fits a problem.
+// A Worktree that a stopped copy removed is made again.
+func (loop *looper) joinRunBranch(owner task.Task, id string) (string, bool, event.Kind, error) {
 	project := loop.config.ProjectFolder
 	taskBranch, err := taskbranch.Ensure(project, loop.config.BaseBranch, loop.config.Settings.Source, owner)
 	if err != nil {
-		return "", event.JoinFailed, err
+		return "", false, event.JoinFailed, err
 	}
 	if !worktree.Exists(project, id) {
 		runBranch, err := runbranch.Name(id)
 		if err != nil {
-			return "", event.JoinFailed, err
+			return "", false, event.JoinFailed, err
 		}
 		if _, err := worktree.Add(project, id, runBranch); err != nil {
-			return "", event.JoinFailed, err
+			return "", false, event.JoinFailed, err
 		}
 	}
-	if err := runbranch.Join(project, id, taskBranch); err != nil {
-		return "", event.JoinFailed, err
+	replaced, err := runbranch.Join(project, id, taskBranch)
+	if err != nil {
+		return "", false, event.JoinFailed, err
 	}
 	if err := worktree.Remove(project, id); err != nil {
-		return "", event.WorktreeKept, err
+		return "", false, event.WorktreeKept, err
 	}
 	if err := runbranch.Delete(project, id, "refs/heads/"+taskBranch); err != nil {
-		return "", event.JoinFailed, err
+		return "", false, event.JoinFailed, err
 	}
-	return taskBranch, "", nil
+	return taskBranch, replaced, "", nil
 }
 
 // runBranchResult blocks the Task of a Run Branch that orka could not finish, and names the problem once.

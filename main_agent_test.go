@@ -413,3 +413,58 @@ func TestAnAgentStepWithNoBaseBranchIsRefused(t *testing.T) {
 		t.Fatalf("stderr = %q", message)
 	}
 }
+
+// taskWithRewritingRun makes a git project whose Task fix has a commit on its Task Branch, and a Running build Run whose
+// Run Branch replaced that commit with a new one on main, as an agent does when it splits a commit.
+func taskWithRewritingRun(t *testing.T) string {
+	t.Helper()
+	folder := project(t, agentSettings("false"), map[string]string{"fix.md": "---\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, folder, "fix", "build-2.md", strings.Replace(runningRecord, "worker: script", "worker: claude", 1))
+	testproject.GitRepo(t, folder)
+	testproject.Git(t, folder, "checkout", "--quiet", "-b", "orka/fix")
+	commitWork(t, folder, "work.txt", "first")
+	testproject.Git(t, folder, "branch", "orka-runs/fix/build-2", "orka/fix")
+	testproject.Git(t, folder, "checkout", "--quiet", "orka-runs/fix/build-2")
+	testproject.Git(t, folder, "reset", "--quiet", "--hard", "main")
+	commitWork(t, folder, "work.txt", "split")
+	testproject.Git(t, folder, "checkout", "--quiet", "main")
+	return folder
+}
+
+// commitWork writes a file in the folder and commits it.
+func commitWork(t *testing.T, folder, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, folder, "add", name)
+	testproject.Git(t, folder, "-c", "user.name=orka", "-c", "user.email=orka@example.com", "-c", "commit.gpgsign=false",
+		"commit", "--quiet", "--message", "add "+name)
+}
+
+// TestAReportOfARunThatRewroteTheTaskBranchAndLostALaterJoinIsRefused proves that an agent hears of the lost work
+// while it can still get it back.
+func TestAReportOfARunThatRewroteTheTaskBranchAndLostALaterJoinIsRefused(t *testing.T) {
+	folder := taskWithRewritingRun(t)
+	testproject.Git(t, folder, "checkout", "--quiet", "orka/fix")
+	commitWork(t, folder, "docs.txt", "docs")
+	testproject.Git(t, folder, "checkout", "--quiet", "main")
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-2"}, "--outcome", "done")
+
+	if code != 1 || !strings.Contains(stderr, "does not hold the commits that joined after it started") || !strings.Contains(stderr, "git cherry-pick") {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+}
+
+// TestAReportOfARunThatRewroteTheTaskBranchIsAcceptedWhenNothingJoinedAfterItStarted proves that a Run can follow a
+// review finding that asks for smaller commits.
+func TestAReportOfARunThatRewroteTheTaskBranchIsAcceptedWhenNothingJoinedAfterItStarted(t *testing.T) {
+	folder := taskWithRewritingRun(t)
+
+	_, stderr, code := runReport(t, folder, []string{"ORKA_RUN=fix/build-2"}, "--outcome", "done")
+
+	if code != 0 {
+		t.Fatalf("report = %q, %d", stderr, code)
+	}
+}

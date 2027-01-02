@@ -172,7 +172,8 @@ func startText(input Input) string {
 	return "\n## Where to start\n\nYou work in a Worktree of the Run Branch " + input.RunBranch + ". It starts from the Task Branch " +
 		input.TaskBranch + ", which starts from the Base Branch, " + input.BaseBranch + ".\n" +
 		"Commit your work on the Run Branch. Do not change to another branch, and do not push.\n" +
-		"Commit all of your changes before you report. When you report, orka puts your commits on the Task Branch, pushes it, and removes the Worktree.\n"
+		"Commit all of your changes before you report. When you report, orka puts your commits on the Task Branch, pushes it, and removes the Worktree.\n" +
+		"If you rewrite commits that are on the Task Branch, keep each commit that joined the Task Branch after you started. If you do not, orka refuses the report.\n"
 }
 
 // rebaseStartText tells a rebase agent that it works in a Worktree of the Task Branch, and what to rebase it on.

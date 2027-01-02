@@ -65,7 +65,7 @@ func gitOutput(t *testing.T, folder string, args ...string) string {
 // join runs Join and fails the test if it fails.
 func join(t *testing.T, project, runID string) {
 	t.Helper()
-	if err := runbranch.Join(project, runID, taskBranch); err != nil {
+	if _, err := runbranch.Join(project, runID, taskBranch); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -108,7 +108,7 @@ func TestAConflictLeavesBothBranchesAsTheyWere(t *testing.T) {
 	join(t, project, "7/build-1")
 	taskTip, runTip := gitOutput(t, project, "rev-parse", taskBranch), gitOutput(t, project, "rev-parse", "orka-runs/7/docs-1")
 
-	err := runbranch.Join(project, "7/docs-1", taskBranch)
+	_, err := runbranch.Join(project, "7/docs-1", taskBranch)
 
 	if !errors.Is(err, runbranch.ErrConflict) {
 		t.Fatalf("err = %v", err)
@@ -143,7 +143,7 @@ func TestAWorktreeWithChangesThatAreNotCommittedDoesNotJoin(t *testing.T) {
 	}
 	before := gitOutput(t, project, "rev-parse", taskBranch)
 
-	if err := runbranch.Join(project, "7/docs-1", taskBranch); err == nil {
+	if _, err := runbranch.Join(project, "7/docs-1", taskBranch); err == nil {
 		t.Fatal("Join joined over changes that are not committed")
 	}
 
@@ -160,7 +160,7 @@ func TestTheTaskBranchDoesNotMoveWhenAPersonHasItCheckedOut(t *testing.T) {
 	testproject.Git(t, project, "checkout", "--quiet", taskBranch)
 	before := gitOutput(t, project, "rev-parse", taskBranch)
 
-	if err := runbranch.Join(project, "7/build-1", taskBranch); err == nil {
+	if _, err := runbranch.Join(project, "7/build-1", taskBranch); err == nil {
 		t.Fatal("Join moved a branch that a person has checked out")
 	}
 
@@ -183,7 +183,7 @@ func TestTheTaskBranchDoesNotMoveWhenItChangedDuringTheJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runbranch.Join(project, "7/docs-1", taskBranch); err == nil {
+	if _, err := runbranch.Join(project, "7/docs-1", taskBranch); err == nil {
 		t.Fatal("Join moved a Task Branch that changed during the join")
 	}
 
@@ -277,5 +277,99 @@ func TestARunBranchWithACommitThatTheTaskBranchDoesNotHaveIsNotJoined(t *testing
 
 	if err != nil || joined {
 		t.Fatalf("joined = %v, %v", joined, err)
+	}
+}
+
+// rewriteTaskBranch joins a Run that adds shared.txt, then starts a second Run that puts the same change on main again,
+// as an agent does when it splits or squashes a commit that is already on the Task Branch. It gives the second Worktree.
+func rewriteTaskBranch(t *testing.T, project string) string {
+	t.Helper()
+	first := start(t, project, "7/build-1")
+	commitFile(t, first, "shared.txt", "first")
+	join(t, project, "7/build-1")
+	rewriter := start(t, project, "7/build-2")
+	testproject.Git(t, rewriter, "reset", "--quiet", "--hard", "main")
+	commitFile(t, rewriter, "shared.txt", "changed")
+	return rewriter
+}
+
+// TestARunThatRewritesTheTaskBranchReplacesItWhenNothingJoinedAfterItStarted proves the Task 109 case: a Run can split
+// or squash commits on the Task Branch.
+func TestARunThatRewritesTheTaskBranchReplacesItWhenNothingJoinedAfterItStarted(t *testing.T) {
+	project := repo(t)
+	rewriteTaskBranch(t, project)
+	runTip := gitOutput(t, project, "rev-parse", "orka-runs/7/build-2")
+
+	replaced, err := runbranch.Join(project, "7/build-2", taskBranch)
+
+	if err != nil || !replaced {
+		t.Fatalf("replaced = %v, %v", replaced, err)
+	}
+	if gitOutput(t, project, "rev-parse", taskBranch) != runTip {
+		t.Fatal("the Task Branch is not at the tip of the Run Branch")
+	}
+}
+
+// TestARunThatRewritesTheTaskBranchIsRefusedWhenItLosesALaterJoin proves that a rewrite cannot drop the work of a parallel Run.
+func TestARunThatRewritesTheTaskBranchIsRefusedWhenItLosesALaterJoin(t *testing.T) {
+	project := repo(t)
+	rewriteTaskBranch(t, project)
+	parallel := start(t, project, "7/docs-1")
+	commitFile(t, parallel, "docs.txt", "docs")
+	join(t, project, "7/docs-1")
+	taskTip := gitOutput(t, project, "rev-parse", taskBranch)
+
+	_, err := runbranch.Join(project, "7/build-2", taskBranch)
+
+	if !errors.Is(err, runbranch.ErrLosesJoins) || !strings.Contains(err.Error(), taskTip) {
+		t.Fatalf("err = %v", err)
+	}
+	if gitOutput(t, project, "rev-parse", taskBranch) != taskTip {
+		t.Fatal("the Task Branch moved")
+	}
+}
+
+// TestALaterJoinThatTheRewritingRunCherryPickedCountsAsHeld proves how an agent keeps the work of a parallel Run.
+func TestALaterJoinThatTheRewritingRunCherryPickedCountsAsHeld(t *testing.T) {
+	project := repo(t)
+	rewriter := rewriteTaskBranch(t, project)
+	parallel := start(t, project, "7/docs-1")
+	commitFile(t, parallel, "docs.txt", "docs")
+	join(t, project, "7/docs-1")
+	testproject.Git(t, rewriter, "cherry-pick", taskBranch)
+
+	lost, err := runbranch.LostJoins(project, "7/build-2", taskBranch)
+
+	if err != nil || len(lost) != 0 {
+		t.Fatalf("lost = %v, %v", lost, err)
+	}
+}
+
+// TestARunBranchWithNoReflogJoinsByARebase proves that a Run Branch with no Start Commit joins as before,
+// and does not stop each Task.
+func TestARunBranchWithNoReflogJoinsByARebase(t *testing.T) {
+	project := repo(t)
+	testproject.Git(t, project, "config", "core.logAllRefUpdates", "false")
+	folder := start(t, project, "7/build-1")
+	commitFile(t, folder, "work.txt", "work")
+
+	replaced, err := runbranch.Join(project, "7/build-1", taskBranch)
+
+	if err != nil || replaced || gitOutput(t, project, "show", taskBranch+":work.txt") != "work" {
+		t.Fatalf("replaced = %v, %v", replaced, err)
+	}
+}
+
+// TestARunThatRewritesOnlyItsOwnCommitsStillJoins proves that a Run that tidies its own work joins by a rebase.
+func TestARunThatRewritesOnlyItsOwnCommitsStillJoins(t *testing.T) {
+	project := repo(t)
+	folder := start(t, project, "7/build-1")
+	commitFile(t, folder, "work.txt", "first draft")
+	testproject.Git(t, folder, "commit", "--quiet", "--amend", "--message", "add work.txt")
+
+	_, err := runbranch.Join(project, "7/build-1", taskBranch)
+
+	if err != nil || gitOutput(t, project, "show", taskBranch+":work.txt") != "first draft" {
+		t.Fatalf("err = %v", err)
 	}
 }

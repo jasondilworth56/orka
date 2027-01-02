@@ -14,9 +14,11 @@ import (
 	// main has its own run function.
 	"github.com/jasondilworth56/orka/internal/prompt"
 	orkarun "github.com/jasondilworth56/orka/internal/run"
+	"github.com/jasondilworth56/orka/internal/runbranch"
 	"github.com/jasondilworth56/orka/internal/safetext"
 	"github.com/jasondilworth56/orka/internal/settings"
 	"github.com/jasondilworth56/orka/internal/source"
+	"github.com/jasondilworth56/orka/internal/taskbranch"
 	"github.com/jasondilworth56/orka/internal/worker"
 )
 
@@ -56,11 +58,14 @@ func report(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(stderr, err)
 	}
-	_, loaded, opened, err := commandSource()
+	projectFolder, loaded, opened, err := commandSource()
 	if err != nil {
 		return refuse(stderr, err)
 	}
 	if err := checkStepReport(loaded, runID, reported); err != nil {
+		return refuse(stderr, err)
+	}
+	if err := checkRunBranch(projectFolder, loaded, runID, reported.Outcome); err != nil {
 		return refuse(stderr, err)
 	}
 	if err := endRun(opened, loaded, runID, reported); err != nil {
@@ -166,6 +171,36 @@ func checkStepReport(loaded settings.Settings, runID string, reported orkarun.Ru
 		return fmt.Errorf("the Step %s opens a pull request: give its address with --link", step)
 	}
 	return nil
+}
+
+// checkRunBranch refuses a report whose Run Branch would join, but rewrote the Task Branch and lost a later join.
+// The agent is still in its session, so it can get those commits back and report again. The loop checks the same at the join.
+func checkRunBranch(projectFolder string, loaded settings.Settings, runID string, outcome orkarun.Outcome) error {
+	if outcome == orkarun.OutcomeFailed || !runbranch.Exists(projectFolder, runID) {
+		return nil
+	}
+	taskID, _, _, err := orkarun.ParseID(runID)
+	if err != nil {
+		return err
+	}
+	taskBranch, err := taskbranch.Find(projectFolder, loaded.Source, taskID)
+	if err != nil || taskBranch == "" {
+		return err
+	}
+	rewrites, err := runbranch.Rewrites(projectFolder, runID)
+	if err != nil || !rewrites {
+		return err
+	}
+	lost, err := runbranch.LostJoins(projectFolder, runID, "refs/heads/"+taskBranch)
+	if err != nil || len(lost) == 0 {
+		return err
+	}
+	start, err := runbranch.StartCommit(projectFolder, runID)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s. Get them back with git cherry-pick %s..%s in the Worktree, then report again",
+		runbranch.ErrLosesJoins, strings.Join(lost, ", "), start, taskBranch)
 }
 
 // checkLink accepts only an http or https address with a host, and no spaces or control characters.

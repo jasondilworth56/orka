@@ -23,6 +23,12 @@ const localRefs = "refs/heads/"
 // ErrConflict is the error of a Join that stopped on a conflict. The Run Branch is as it was before the Join.
 var ErrConflict = errors.New("the commits of the Run conflict with the Task Branch")
 
+// ErrLosesJoins is the error of a Join whose Run Branch rewrote the Task Branch and would drop the commits of a later join.
+var ErrLosesJoins = errors.New("the Run rewrote commits of the Task Branch and does not hold the commits that joined after it started")
+
+// ErrNoStart is the error of StartCommit when git did not record where the Run Branch was made from.
+var ErrNoStart = errors.New("git has no record of the commit that the Run Branch started from")
+
 // Name gives the Run Branch of a Run, such as orka-runs/32/build-1.
 func Name(runID string) (string, error) {
 	relative, err := run.FilePath(runID, "")
@@ -47,33 +53,68 @@ func Make(projectFolder, runID, taskBranch string) (string, error) {
 	return name, err
 }
 
-// Join rebases the Run Branch in the Worktree of the Run onto the Task Branch, and moves the Task Branch to the result.
-func Join(projectFolder, runID, taskBranch string) error {
+// Join puts the commits of the Run Branch in the Worktree of the Run on the Task Branch. It gives true if it replaced the
+// Task Branch with a Run Branch that rewrote it, so the caller pushes with a lease and not as a fast-forward.
+// A Run Branch that holds its Start Commit is rebased onto the Task Branch. A rewrite takes the place of the Task Branch,
+// but only if it holds each later join. A rebase would replay the rewritten commits on top of the commits they replace.
+func Join(projectFolder, runID, taskBranch string) (bool, error) {
+	name, err := Name(runID)
+	if err != nil {
+		return false, err
+	}
+	relative, err := worktree.RelativePath(runID)
+	if err != nil {
+		return false, err
+	}
+	folder := filepath.Join(projectFolder, relative)
+	if err := checkJoinable(projectFolder, folder, name, taskBranch); err != nil {
+		return false, err
+	}
+	before, err := gittrack.Run(projectFolder, "rev-parse", "--verify", localRefs+taskBranch)
+	if err != nil {
+		return false, err
+	}
+	rewrites, err := Rewrites(projectFolder, runID)
+	if err != nil {
+		return false, err
+	}
+	if rewrites {
+		return true, replace(projectFolder, runID, taskBranch, before)
+	}
+	if err := rebase(folder, before); err != nil {
+		return false, err
+	}
+	after, err := gittrack.Run(folder, "rev-parse", "--verify", "HEAD")
+	if err != nil || after == before {
+		return false, err
+	}
+	return false, moveTaskBranch(projectFolder, taskBranch, after, before)
+}
+
+// replace moves the Task Branch from before to the tip of a Run Branch that rewrote it, if it loses no later join.
+func replace(projectFolder, runID, taskBranch, before string) error {
+	lost, err := LostJoins(projectFolder, runID, before)
+	if err != nil {
+		return err
+	}
+	if len(lost) > 0 {
+		return fmt.Errorf("%w: %s", ErrLosesJoins, strings.Join(lost, ", "))
+	}
 	name, err := Name(runID)
 	if err != nil {
 		return err
 	}
-	relative, err := worktree.RelativePath(runID)
+	tip, err := gittrack.Run(projectFolder, "rev-parse", "--verify", localRefs+name)
 	if err != nil {
 		return err
 	}
-	folder := filepath.Join(projectFolder, relative)
-	if err := checkJoinable(projectFolder, folder, name, taskBranch); err != nil {
-		return err
-	}
-	before, err := gittrack.Run(projectFolder, "rev-parse", "--verify", localRefs+taskBranch)
-	if err != nil {
-		return err
-	}
-	if err := rebase(folder, before); err != nil {
-		return err
-	}
-	after, err := gittrack.Run(folder, "rev-parse", "--verify", "HEAD")
-	if err != nil || after == before {
-		return err
-	}
-	// git moves the branch only if it is still at before, so a commit that a person made during the join is not lost.
-	_, err = gittrack.Run(projectFolder, "update-ref", localRefs+taskBranch, after, before)
+	return moveTaskBranch(projectFolder, taskBranch, tip, before)
+}
+
+// moveTaskBranch moves the Task Branch to the commit. git moves it only if it is still at before,
+// so a commit that a person or a parallel join made meanwhile is not lost.
+func moveTaskBranch(projectFolder, taskBranch, commit, before string) error {
+	_, err := gittrack.Run(projectFolder, "update-ref", localRefs+taskBranch, commit, before)
 	return err
 }
 
@@ -91,6 +132,81 @@ func checkJoinable(projectFolder, folder, runBranch, taskBranch string) error {
 		return fmt.Errorf("the Worktree %s does not have the Run Branch %s checked out", folder, runBranch)
 	}
 	return nil
+}
+
+// StartCommit gives the Start Commit of the Run: the Task Branch tip at the time orka made the Run Branch.
+// It is the oldest entry of the reflog of the Run Branch. It gives ErrNoStart if that entry is not the one that made the
+// branch, such as when core.logAllRefUpdates is off or git expired the oldest entries.
+func StartCommit(projectFolder, runID string) (string, error) {
+	name, err := Name(runID)
+	if err != nil {
+		return "", err
+	}
+	output, err := gittrack.Run(projectFolder, "log", "--walk-reflogs", "--format=%H %gs", localRefs+name)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(output, "\n")
+	commit, subject, _ := strings.Cut(lines[len(lines)-1], " ")
+	if commit == "" || !strings.HasPrefix(subject, "branch: Created from") {
+		return "", fmt.Errorf("%w: %s", ErrNoStart, name)
+	}
+	return commit, nil
+}
+
+// Rewrites reports whether the Run Branch no longer holds its Start Commit. If git has no Start Commit for it,
+// it reports false, so the Run Branch joins by a rebase as if it had not rewritten the Task Branch.
+func Rewrites(projectFolder, runID string) (bool, error) {
+	start, err := StartCommit(projectFolder, runID)
+	if errors.Is(err, ErrNoStart) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	name, err := Name(runID)
+	if err != nil {
+		return false, err
+	}
+	shared, err := gittrack.Run(projectFolder, "merge-base", start, localRefs+name)
+	if err != nil {
+		return false, err
+	}
+	return shared != start, nil
+}
+
+// LostJoins gives each commit that joined the Task Branch after the Run started, up to taskTip, whose change the
+// Run Branch does not hold. A commit that the agent cherry-picked counts as held.
+func LostJoins(projectFolder, runID, taskTip string) ([]string, error) {
+	start, err := StartCommit(projectFolder, runID)
+	if err != nil {
+		return nil, err
+	}
+	name, err := Name(runID)
+	if err != nil {
+		return nil, err
+	}
+	output, err := gittrack.Run(projectFolder, "cherry", localRefs+name, taskTip, start)
+	if err != nil {
+		return nil, err
+	}
+	var lost []string
+	for line := range strings.Lines(output) {
+		if commit, missing := strings.CutPrefix(strings.TrimSpace(line), "+ "); missing {
+			lost = append(lost, commit)
+		}
+	}
+	return lost, nil
+}
+
+// Exists reports whether the Run has a Run Branch. A rebase Run and a Run of a program have none.
+func Exists(projectFolder, runID string) bool {
+	name, err := Name(runID)
+	if err != nil {
+		return false
+	}
+	_, err = gittrack.Run(projectFolder, "rev-parse", "--verify", "--quiet", localRefs+name)
+	return err == nil
 }
 
 // rebase rebases the branch in the folder onto the commit. If the rebase stops on a conflict, it puts the branch back.

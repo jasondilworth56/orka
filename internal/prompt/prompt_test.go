@@ -195,6 +195,14 @@ func TestThePromptTellsTheAgentNotToPush(t *testing.T) {
 	testproject.AssertContains(t, built, "do not push.", "orka puts your commits on the Task Branch, pushes it")
 }
 
+// TestThePromptTellsTheAgentThatARewriteMustKeepLaterJoins proves that an agent learns the rule before orka report refuses it.
+func TestThePromptTellsTheAgentThatARewriteMustKeepLaterJoins(t *testing.T) {
+	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: doneOrFailed, BaseBranch: "main",
+		TaskBranch: "orka/7-fix-login", RunBranch: "orka-runs/7/build-1"})
+
+	testproject.AssertContains(t, built, "keep each commit that joined the Task Branch after you started")
+}
+
 // TestThePromptNamesEachOutcomeOfTheStepInOrder proves that the agent learns the Step's list from its prompt.
 func TestThePromptNamesEachOutcomeOfTheStepInOrder(t *testing.T) {
 	built := build(t, t.TempDir(), prompt.Input{Kind: "build", Task: fixLogin, Orka: "orka", Outcomes: []string{"approved", "changes-needed", "blocked", "failed"}})
