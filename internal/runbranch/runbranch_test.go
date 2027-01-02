@@ -279,3 +279,38 @@ func TestARunBranchWithACommitThatTheTaskBranchDoesNotHaveIsNotJoined(t *testing
 		t.Fatalf("joined = %v, %v", joined, err)
 	}
 }
+
+// TestARunThatRewritesTheTaskBranchIsRefusedAndTheTaskBranchStays proves that a Run cannot replace commits that are already on the Task Branch.
+func TestARunThatRewritesTheTaskBranchIsRefusedAndTheTaskBranchStays(t *testing.T) {
+	project := repo(t)
+	first := start(t, project, "7/build-1")
+	commitFile(t, first, "shared.txt", "first")
+	join(t, project, "7/build-1")
+	taskTip := gitOutput(t, project, "rev-parse", taskBranch)
+	rewriter := start(t, project, "7/build-2")
+	testproject.Git(t, rewriter, "reset", "--hard", "main")
+	commitFile(t, rewriter, "shared.txt", "changed")
+
+	err := runbranch.Join(project, "7/build-2", taskBranch)
+
+	if !errors.Is(err, runbranch.ErrRewritten) {
+		t.Fatalf("err = %v", err)
+	}
+	if gitOutput(t, project, "rev-parse", taskBranch) != taskTip {
+		t.Fatal("the Task Branch moved")
+	}
+}
+
+// TestARunThatRewritesOnlyItsOwnCommitsStillJoins proves that the refusal does not stop a Run from tidying its own work.
+func TestARunThatRewritesOnlyItsOwnCommitsStillJoins(t *testing.T) {
+	project := repo(t)
+	folder := start(t, project, "7/build-1")
+	commitFile(t, folder, "work.txt", "first draft")
+	testproject.Git(t, folder, "commit", "--quiet", "--amend", "--message", "add work.txt")
+
+	err := runbranch.Join(project, "7/build-1", taskBranch)
+
+	if err != nil || gitOutput(t, project, "show", taskBranch+":work.txt") != "first draft" {
+		t.Fatalf("err = %v", err)
+	}
+}

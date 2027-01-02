@@ -23,6 +23,9 @@ const localRefs = "refs/heads/"
 // ErrConflict is the error of a Join that stopped on a conflict. The Run Branch is as it was before the Join.
 var ErrConflict = errors.New("the commits of the Run conflict with the Task Branch")
 
+// ErrRewritten is the error of a Join whose Run Branch no longer holds the commit it began from.
+var ErrRewritten = errors.New("the Run rewrote commits that are on the Task Branch")
+
 // Name gives the Run Branch of a Run, such as orka-runs/32/build-1.
 func Name(runID string) (string, error) {
 	relative, err := run.FilePath(runID, "")
@@ -61,6 +64,9 @@ func Join(projectFolder, runID, taskBranch string) error {
 	if err := checkJoinable(projectFolder, folder, name, taskBranch); err != nil {
 		return err
 	}
+	if err := checkKeepsStart(projectFolder, name); err != nil {
+		return err
+	}
 	before, err := gittrack.Run(projectFolder, "rev-parse", "--verify", localRefs+taskBranch)
 	if err != nil {
 		return err
@@ -91,6 +97,34 @@ func checkJoinable(projectFolder, folder, runBranch, taskBranch string) error {
 		return fmt.Errorf("the Worktree %s does not have the Run Branch %s checked out", folder, runBranch)
 	}
 	return nil
+}
+
+// checkKeepsStart refuses a Run Branch that no longer holds the commit it began from. A rebase would then replay
+// the rewritten commits on top of the commits they replace.
+func checkKeepsStart(projectFolder, runBranch string) error {
+	start, err := startOf(projectFolder, runBranch)
+	if err != nil {
+		return err
+	}
+	shared, err := gittrack.Run(projectFolder, "merge-base", start, localRefs+runBranch)
+	if err != nil {
+		return err
+	}
+	if shared != start {
+		return fmt.Errorf("%w: %s no longer holds %s", ErrRewritten, runBranch, start)
+	}
+	return nil
+}
+
+// startOf gives the commit that a branch was made from, which is the oldest entry of its reflog.
+// git lists the reflog newest first, so the oldest entry is the last line.
+func startOf(projectFolder, branch string) (string, error) {
+	output, err := gittrack.Run(projectFolder, "log", "-g", "--format=%H", localRefs+branch)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(output, "\n")
+	return lines[len(lines)-1], nil
 }
 
 // rebase rebases the branch in the folder onto the commit. If the rebase stops on a conflict, it puts the branch back.
