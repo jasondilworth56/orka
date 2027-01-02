@@ -89,6 +89,8 @@ func Rebase(projectFolder, base string, source settings.Source, owner task.Task)
 	if _, err := gittrack.Run(projectFolder, "merge-base", "--is-ancestor", onto, ref); err == nil {
 		return name, false, nil
 	}
+	// Failing is normal for a Task Branch that origin does not have yet. The leased push protects origin from a stale ref.
+	_ = Fetch(projectFolder, name)
 	if err := checkRebasable(projectFolder, name, onto); err != nil {
 		return name, false, err
 	}
@@ -136,10 +138,12 @@ func checkRebasable(projectFolder, name, onto string) error {
 	return pushLeased(projectFolder, name, checked)
 }
 
-// isRebaseOf reports whether each commit that only the origin commit has matches its own commit, by patch ID, in the local
-// Task Branch or onto.
+// isRebaseOf reports whether each commit that only the origin commit has is one of two kinds. It is a commit whose change
+// matches its own commit, by patch ID, in the local Task Branch or onto. Or it is a clean merge of commits that are
+// local, onto, or accepted before it, such as the merge that the code host makes to update a pull request.
 func isRebaseOf(projectFolder, name, origin, onto string) (bool, error) {
-	missing, err := gittrack.Run(projectFolder, "rev-list", origin, "^"+localRefs+name, "^"+onto)
+	// --reverse lists the parents of a merge before the merge, so each parent is known when orka gets to the merge.
+	missing, err := gittrack.Run(projectFolder, "rev-list", "--topo-order", "--reverse", "--parents", origin, "^"+localRefs+name, "^"+onto)
 	if err != nil {
 		return false, err
 	}
@@ -159,14 +163,55 @@ func isRebaseOf(projectFolder, name, origin, onto string) (bool, error) {
 	for _, id := range keptIDs {
 		kept[id]++
 	}
-	for commit := range strings.Lines(missing) {
-		id, found := missingIDs[strings.TrimSpace(commit)]
-		if !found || kept[id] == 0 {
+	commits := map[string][]string{}
+	var order []string
+	for line := range strings.Lines(missing) {
+		fields := strings.Fields(line)
+		commits[fields[0]] = fields[1:]
+		order = append(order, fields[0])
+	}
+	accepted := map[string]bool{}
+	for _, commit := range order {
+		parents := commits[commit]
+		switch len(parents) {
+		case 1:
+			id, found := missingIDs[commit]
+			if !found || kept[id] == 0 {
+				return false, nil
+			}
+			kept[id]--
+		case 2:
+			if !parentsKnown(parents, commits, accepted) {
+				return false, nil
+			}
+			clean, err := cleanMerge(projectFolder, commit)
+			if err != nil || !clean {
+				return false, err
+			}
+		default:
 			return false, nil
 		}
-		kept[id]--
+		accepted[commit] = true
 	}
 	return true, nil
+}
+
+// parentsKnown reports whether each parent is accepted, or is not one of the commits that only origin has. Such a parent
+// is in the local Task Branch or onto.
+func parentsKnown(parents []string, originOnly map[string][]string, accepted map[string]bool) bool {
+	for _, parent := range parents {
+		if _, isOriginOnly := originOnly[parent]; isOriginOnly && !accepted[parent] {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanMerge reports whether a merge commit has no conflict fix and no other change of its own, so it holds no work.
+func cleanMerge(projectFolder, commit string) (bool, error) {
+	// --no-show-signature: the code host signs its merge commits, and with log.showSignature set git show prints the check of that signature even with --format=.
+	diff, err := gittrack.Run(projectFolder, "show", "--remerge-diff", "--no-show-signature", "--format=", "--no-color", commit)
+	return diff == "", err
 }
 
 // patchIDs gives the patch ID of each commit in the revisions, by commit ID. git gives no patch ID to a commit with no

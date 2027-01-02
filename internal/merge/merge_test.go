@@ -13,6 +13,9 @@ import (
 
 	"github.com/jasondilworth56/orka/internal/github"
 	"github.com/jasondilworth56/orka/internal/merge"
+	"github.com/jasondilworth56/orka/internal/settings"
+	"github.com/jasondilworth56/orka/internal/task"
+	"github.com/jasondilworth56/orka/internal/taskbranch"
 	"github.com/jasondilworth56/orka/internal/testproject"
 	"github.com/jasondilworth56/orka/internal/testtools/fakegithub"
 	"github.com/jasondilworth56/orka/internal/worker"
@@ -197,6 +200,30 @@ func TestAFailedCheckFailsTheMergeWithTheNameOfTheCheck(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "lint (failure)") || current.server.GetPullRequest(pullNumber).Merged {
 		t.Fatalf("Merge error = %v", err)
+	}
+}
+
+// TestATaskBranchThatGitHubUpdatedBeforeACheckFailedCanBeRebasedAndPushed proves the way back from a failed merge: the
+// update of the branch puts a merge commit on origin, and the later rebase accepts it.
+func TestATaskBranchThatGitHubUpdatedBeforeACheckFailedCanBeRebasedAndPushed(t *testing.T) {
+	current := newScene(t, "base.txt", "")
+	current.server.AddPullRequest(fakegithub.PullRequest{Number: pullNumber, Head: taskBranch, Base: "main", FailedCheck: "lint"})
+	if _, err := current.merger.Merge(context.Background()); err == nil || current.requestCount("PUT /repos/owner/project/pulls/3/update-branch") == 0 {
+		t.Fatalf("Merge error = %v, want a failed check after an update of the branch", err)
+	}
+	commitFile(t, current.project, "later.txt", "later\n")
+	testproject.Git(t, current.project, "push", "--quiet", "origin", "main")
+
+	name, moved, err := taskbranch.Rebase(current.project, "main", settings.Source{Kind: "github"}, task.Task{ID: "7"})
+	if err != nil || name != taskBranch || !moved {
+		t.Fatalf("Rebase = %q, %v, %v", name, moved, err)
+	}
+	if err := taskbranch.PushRebased(current.project, name); err != nil {
+		t.Fatal(err)
+	}
+
+	if origin, local := originCommit(t, current.origin, name), originCommit(t, current.project, name); origin != local {
+		t.Fatalf("origin has %s, and the rebased %s is %s", origin, name, local)
 	}
 }
 
