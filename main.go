@@ -41,6 +41,10 @@ func main() {
 // run sends each command, such as "orka report ...", to its function, and otherwise starts orka in the current folder.
 // It returns 0 after Ctrl-C or SIGTERM, and 1 if orka refuses to start.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "--version" {
+		_, _ = fmt.Fprintln(stdout, buildVersion())
+		return 0
+	}
 	if len(args) > 0 && args[0] == "report" {
 		return report(args[1:], stdout, stderr)
 	}
