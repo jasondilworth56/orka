@@ -853,3 +853,62 @@ func readRunPrompt(t *testing.T, project, runID string) string {
 	}
 	return string(content)
 }
+
+// taskWithRewritingRunBranch makes a Task fix whose Done build Run replaced the commit on the Task Branch with a new one on
+// main, as the agent of Task 109 did when it split a commit. A rebase of that Run Branch conflicts. The Task Branch is on origin.
+func taskWithRewritingRunBranch(t *testing.T) (project, origin string) {
+	t.Helper()
+	project = testproject.WithTasks(t, map[string]string{"fix.md": "---\ntitle: Fix\nstate: in progress\n---\n"})
+	testproject.WriteRunRecord(t, project, "fix", "build-1.md", "---\nversion: 1\nworker: claude\nstate: done\noutcome: done\nstarted: 2026-12-28T10:00:00Z\n---\n")
+	repoWithIdentity(t, project)
+	testproject.Git(t, project, "checkout", "--quiet", "-b", "orka/fix")
+	commitSame(t, project, "first")
+	testproject.Git(t, project, "branch", "orka-runs/fix/build-1", "orka/fix")
+	testproject.Git(t, project, "checkout", "--quiet", "orka-runs/fix/build-1")
+	testproject.Git(t, project, "reset", "--quiet", "--hard", "main")
+	commitSame(t, project, "split")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	origin = t.TempDir()
+	testproject.Git(t, origin, "init", "--quiet", "--bare")
+	testproject.Git(t, project, "remote", "add", "origin", origin)
+	testproject.Git(t, project, "push", "--quiet", "origin", "main", "orka/fix")
+	return project, origin
+}
+
+// TestARunBranchThatRewroteTheTaskBranchReplacesItOnOrigin proves the Task 109 case: orka accepts a split of commits on
+// the Task Branch, and pushes the new Task Branch with a lease.
+func TestARunBranchThatRewroteTheTaskBranchReplacesItOnOrigin(t *testing.T) {
+	testproject.FakeRex(t)
+	project, origin := taskWithRewritingRunBranch(t)
+	runTip := gitOutput(project, "rev-parse", "orka-runs/fix/build-1")
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+
+	waitFor(t, events, event.TaskChanged, taskIs("fix", task.Done))
+
+	if gitOutput(project, "rev-parse", "orka/fix") != runTip || gitOutput(origin, "rev-parse", "orka/fix") != runTip {
+		t.Fatal("the Task Branch is not at the tip of the Run Branch, here and on origin")
+	}
+}
+
+// TestARunBranchThatRewroteTheTaskBranchAndLostALaterJoinWaitsAndNamesTheCommit proves that a person sees why the Task
+// stops, and which commit the Run would drop.
+func TestARunBranchThatRewroteTheTaskBranchAndLostALaterJoinWaitsAndNamesTheCommit(t *testing.T) {
+	testproject.FakeRex(t)
+	project, _ := taskWithRewritingRunBranch(t)
+	testproject.Git(t, project, "checkout", "--quiet", "orka/fix")
+	if err := os.WriteFile(filepath.Join(project, "docs.txt"), []byte("docs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testproject.Git(t, project, "add", "docs.txt")
+	testproject.Git(t, project, "commit", "--quiet", "--message", "docs")
+	testproject.Git(t, project, "checkout", "--quiet", "main")
+	laterJoin := gitOutput(project, "rev-parse", "orka/fix")
+	_, events := runningAgentsInRepo(t, project, withAgent(true), "sleep 30")
+
+	failed := waitFor(t, events, event.JoinFailed, anyEvent)
+	waitFor(t, events, event.WaitingChanged, waitingIs("fix", "cannot join"))
+
+	if !strings.Contains(failed.Message, "rewrote commits of the Task Branch") || !strings.Contains(failed.Message, laterJoin) {
+		t.Fatalf("failed = %q", failed.Message)
+	}
+}
