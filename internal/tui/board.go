@@ -26,6 +26,9 @@ import (
 // recentLines is how many of the last Events the board shows under the columns.
 const recentLines = 5
 
+// maxLinkNumber is the largest number that a Run link gets, because a number key is one digit.
+const maxLinkNumber = 9
+
 // columns are the Task States in the order that the board shows them.
 var columns = []task.State{task.Ready, task.InProgress, task.Done, task.NotDone}
 
@@ -64,7 +67,7 @@ type Actions struct {
 	StepOutcomes func(step string) []run.Outcome
 	// Report ends a human Run with an Outcome, as orka report does.
 	Report func(runID string, outcome run.Outcome) error
-	// Open gives an address of a Task to the system opener, such as a browser. The board checks the address first.
+	// Open gives an address of a Task or a Run link to the system opener, such as a browser. The board checks the address first.
 	Open func(address string) error
 }
 
@@ -82,7 +85,7 @@ var boardKeys = []keyHelp{
 	{keys: []string{"enter"}, label: "Enter", does: "shows the detail of the chosen Task"},
 	{keys: []string{"r"}, label: "r", does: "ends a waiting human Run of the chosen Task: then press its number, if asked"},
 	{keys: []string{"o"}, label: "o", does: "opens the chosen Task in its Source"},
-	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r"},
+	{keys: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, label: "1–9", does: "chooses the Run or the Outcome that the board shows after r, or opens the Run link with that number in the detail view"},
 	{keys: []string{"d"}, label: "d d", does: "drains orka: it starts no new Runs"},
 	{keys: []string{"s"}, label: "s", does: "shows the User Settings, or closes them"},
 	{keys: []string{"esc"}, label: "Esc", does: "cancels the choice of a Run or an Outcome, closes this view or the User Settings, or goes back from the detail view"},
@@ -244,8 +247,31 @@ func (board Board) pressInDetail(key string) (Board, tea.Cmd) {
 		board = board.startEnding()
 	case "o":
 		return board.openSelected()
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		return board.openRunLink(key)
 	}
 	return board, nil
+}
+
+// openRunLink gives the Run link with the number key to the system opener.
+// A number with no link does nothing. The notice shows the link, so a person can copy it.
+func (board Board) openRunLink(key string) (Board, tea.Cmd) {
+	current, found := board.selectedTask()
+	if !found {
+		return board, nil
+	}
+	link, chosen := choiceForKey(board.detailLinks(current.ID), key)
+	if !chosen {
+		return board, nil
+	}
+	board.notice = "Opening " + oneLine(link) + "…"
+	return board, board.openCmd(link)
+}
+
+// isHTTPSLink says whether an address is an https address with a host, the only kind of link that the board opens.
+func isHTTPSLink(address string) bool {
+	parsed, err := url.Parse(address)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != ""
 }
 
 // keyStep gives 1 for a key that moves forward, down or right, and -1 for one that moves back.
@@ -301,7 +327,7 @@ func refusalOf(address string) string {
 	if filepath.IsAbs(address) {
 		return ""
 	}
-	if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+	if !isHTTPSLink(address) {
 		return "the address is not an https address or an absolute path"
 	}
 	return ""
@@ -555,7 +581,7 @@ func (board Board) detailView() string {
 	return strings.Join(shownLines, "\n")
 }
 
-// detailLines gives the lines of the detail view of a Task: the Task, then each of its Runs, oldest first.
+// detailLines gives the lines of the detail view of a Task: the Task, then each of its Runs, newest first.
 func (board Board) detailLines(shown task.Task) []string {
 	width := max(board.width, 12)
 	wrapped := func(indent, text string) []string {
@@ -587,6 +613,7 @@ func (board Board) detailLines(shown task.Task) []string {
 		return append(lines, faintStyle.Render("No Runs yet"))
 	}
 	lines = append(lines, headingStyle.Render(fmt.Sprintf("Runs (%d)", len(history))))
+	linkNumber := 0
 	for _, known := range history {
 		result := known.State.String()
 		if known.Outcome != "" {
@@ -601,7 +628,10 @@ func (board Board) detailLines(shown task.Task) []string {
 			lines = append(lines, wrapped("    ", known.Summary)...)
 		}
 		for _, link := range known.Links {
-			lines = append(lines, wrapped("  ", "Link: "+link)...)
+			if isHTTPSLink(link) {
+				linkNumber++
+			}
+			lines = append(lines, wrapped("  ", linkLine(linkNumber, link))...)
 		}
 		for _, asked := range known.Questions {
 			lines = append(lines, wrapped("  ", "? "+asked.Text)...)
@@ -616,6 +646,17 @@ func (board Board) detailLines(shown task.Task) []string {
 		}
 	}
 	return lines
+}
+
+// linkLine gives the line of a Run link with its number key. Only https links have a number, and links past the ninth have none, because no key reaches them.
+func linkLine(number int, link string) string {
+	switch {
+	case !isHTTPSLink(link):
+		return "Link: " + link + " (not https: the board does not open it)"
+	case number > maxLinkNumber:
+		return "Link: " + link
+	}
+	return "Link " + strconv.Itoa(number) + ": " + link
 }
 
 // helpView lists each key of the board with what it does.
@@ -776,7 +817,7 @@ func (board Board) help() string {
 	case board.showingSettings:
 		return "Esc closes the settings · Ctrl-C stops orka"
 	case board.showingDetail:
-		return "↑/↓ scrolls · r ends its waiting human Run · o opens it in its Source · Esc goes back · Ctrl-C stops orka"
+		return "↑/↓ scrolls · r ends its waiting human Run · o opens it in its Source · 1–9 opens a Run link · Esc goes back · Ctrl-C stops orka"
 	case board.confirmingDrain:
 		return "Press d again to drain orka · any other key cancels"
 	case board.draining:
@@ -827,7 +868,21 @@ func (board Board) openRunsOf(taskID string) []run.Run {
 	return runs
 }
 
-// runHistory gives every Run of a Task that the board knows, oldest first: by Started, and then by ID.
+// detailLinks gives the https links of the Runs of a Task, in the order that the detail view numbers them.
+// A Worker writes the links, so the board opens no other kind: a path or another scheme could start a program.
+func (board Board) detailLinks(taskID string) []string {
+	var links []string
+	for _, known := range board.runHistory(taskID) {
+		for _, link := range known.Links {
+			if isHTTPSLink(link) {
+				links = append(links, link)
+			}
+		}
+	}
+	return links
+}
+
+// runHistory gives every Run of a Task that the board knows, newest first: by Started, and then by ID.
 func (board Board) runHistory(taskID string) []run.Run {
 	var runs []run.Run
 	for _, known := range board.runs {
@@ -836,10 +891,10 @@ func (board Board) runHistory(taskID string) []run.Run {
 		}
 	}
 	slices.SortFunc(runs, func(first, second run.Run) int {
-		if order := first.Started.Compare(second.Started); order != 0 {
+		if order := second.Started.Compare(first.Started); order != 0 {
 			return order
 		}
-		return strings.Compare(first.ID, second.ID)
+		return strings.Compare(second.ID, first.ID)
 	})
 	return runs
 }
