@@ -456,7 +456,7 @@ func (githubSource *Source) SetTaskState(current task.Task, state task.State, re
 		if err := githubSource.addLabel(read.Number, labelInWork); err != nil {
 			return err
 		}
-		return githubSource.removeOrkaLabels(read, labelInWork, labelWaiting)
+		return githubSource.removeOrkaLabels(read, append(waitingLabelsOf(read), labelInWork)...)
 	case task.Ready:
 		// The Run that held this Task is over, so the next ListTasks must not count it as open.
 		delete(githubSource.lastOpenRuns, current.ID)
