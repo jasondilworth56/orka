@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,34 @@ func TestTheDetailViewShowsARunThatEndedBeforeOrkaStarted(t *testing.T) {
 	model = pressed(model, keyEnter)
 
 	testproject.AssertContains(t, shown(model), "Runs (1)", "fix/build-1  build by claude · Failed: failed", "Failure: the agent stopped",
-		"Summary:", "Tried a cache.", "It did not fit.", "Link: https://example.com/pull/7")
+		"Summary:", "Tried a cache.", "It did not fit.", "Link 1: https://example.com/pull/7")
+}
+
+// TestTheLinksOfTheNewestRunTakeTheLowestNumbers proves that the numbers count down the view, from the newest Run.
+func TestTheLinksOfTheNewestRunTakeTheLowestNumbers(t *testing.T) {
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
+		runKnown(run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: []string{"https://example.com/a", "https://example.com/b"}, Started: noon}),
+		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Links: []string{"https://example.com/c"}, Started: noon.Add(time.Hour)}),
+	)
+
+	testproject.AssertContains(t, shown(pressed(model, keyEnter)), "Link 1: https://example.com/c", "Link 2: https://example.com/a", "Link 3: https://example.com/b")
+}
+
+// TestTheDetailViewGivesNoNumberToALinkPastTheNinth proves that a tenth link has no number key.
+func TestTheDetailViewGivesNoNumberToALinkPastTheNinth(t *testing.T) {
+	var links []string
+	for index := range 10 {
+		links = append(links, "https://example.com/"+strconv.Itoa(index+1))
+	}
+	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
+		runKnown(run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: links, Started: noon}))
+
+	board := shown(pressed(model, keyEnter))
+
+	testproject.AssertContains(t, board, "Link 9: https://example.com/9", "Link: https://example.com/10")
+	if strings.Contains(board, "Link 10:") {
+		t.Fatalf("board:\n%s", board)
+	}
 }
 
 // TestAQuestionInTheDetailViewShowsItsOptionsAndItsAnswer proves that a person sees what was asked and how it was answered.
@@ -93,8 +121,8 @@ func TestTextFromTheSourceIsEscapedInTheDetailView(t *testing.T) {
 		`s\u202e`, `l\x07`, `q\x1b]52;c;cQ==\x07`, `o\x1b[31m`, `a\x1b[1m`)
 }
 
-// TestTheDetailViewShowsTheRunsOldestFirst proves that the history reads in the order that it happened.
-func TestTheDetailViewShowsTheRunsOldestFirst(t *testing.T) {
+// TestTheDetailViewShowsTheRunsNewestFirst proves that the latest Run is at the top of the history.
+func TestTheDetailViewShowsTheRunsNewestFirst(t *testing.T) {
 	model := fed(t, taskFound(task.Task{ID: "fix", State: task.Done}),
 		runKnown(run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Started: noon.Add(time.Hour)}),
 		runKnown(run.Run{ID: "fix/design-1", TaskID: "fix", Step: "design", State: run.Done, Started: noon}),
@@ -103,7 +131,7 @@ func TestTheDetailViewShowsTheRunsOldestFirst(t *testing.T) {
 	board := shown(pressed(model, keyEnter))
 
 	design, review := strings.Index(board, "fix/design-1"), strings.Index(board, "fix/review-1")
-	if design < 0 || review < design {
+	if review < 0 || design < review {
 		t.Fatalf("board:\n%s", board)
 	}
 }
@@ -127,6 +155,114 @@ func TestTheOKeyInTheDetailViewOpensTheShownTask(t *testing.T) {
 
 	if want := []string{"https://example.com/issues/7"}; !slices.Equal(*opened, want) {
 		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// linkedBoard gives a Board with one Task and the Runs, and the list of addresses that the board gives to the opener.
+func linkedBoard(t *testing.T, runs ...run.Run) (tea.Model, *[]string) {
+	t.Helper()
+	var opened []string
+	actions := nobody
+	actions.Open = func(given string) error {
+		opened = append(opened, given)
+		return nil
+	}
+	events := []event.Event{taskFound(task.Task{ID: "fix", Title: "Fix", State: task.Done})}
+	for _, each := range runs {
+		events = append(events, runKnown(each))
+	}
+	return fedWith(t, actions, events...), &opened
+}
+
+// TestTheNumberKeyInTheDetailViewOpensTheRunLink proves that 1 opens the first link of the Runs.
+func TestTheNumberKeyInTheDetailViewOpensTheRunLink(t *testing.T) {
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done,
+		Links: []string{"https://example.com/pull/7"}, Started: noon})
+
+	pressed(model, keyEnter, keyOne)
+
+	if want := []string{"https://example.com/pull/7"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheNumberKeyOpensTheLinkWithThatNumber proves that 2 opens the second link, even when it belongs to an earlier Run.
+func TestTheNumberKeyOpensTheLinkWithThatNumber(t *testing.T) {
+	model, opened := linkedBoard(t,
+		run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: []string{"https://example.com/a"}, Started: noon},
+		run.Run{ID: "fix/review-1", TaskID: "fix", Step: "review", State: run.Done, Links: []string{"https://example.com/b"}, Started: noon.Add(time.Hour)},
+	)
+
+	pressed(model, keyEnter, keyTwo)
+
+	if want := []string{"https://example.com/a"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestTheNineKeyOpensTheNinthLinkWhenATaskHasTen proves that 9 still opens the ninth link when a tenth link has no number.
+func TestTheNineKeyOpensTheNinthLinkWhenATaskHasTen(t *testing.T) {
+	var links []string
+	for index := range 10 {
+		links = append(links, "https://example.com/"+strconv.Itoa(index+1))
+	}
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Links: links, Started: noon})
+
+	pressed(model, keyEnter, keyNine)
+
+	if want := []string{"https://example.com/9"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestALinkThatIsNotHTTPSShowsWithNoNumberAndNeverReachesTheOpener proves that a Worker cannot make the board open a path or another scheme.
+func TestALinkThatIsNotHTTPSShowsWithNoNumberAndNeverReachesTheOpener(t *testing.T) {
+	unsafe := []string{"http://example.com/pull/7", "file:///etc/passwd", "/usr/bin/true", "-x", "javascript:alert(1)", "https:///no-host"}
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done,
+		Links: append(slices.Clone(unsafe), "https://example.com/pull/8"), Started: noon})
+
+	model = pressed(model, keyEnter, keyTwo, keyOne)
+
+	board := shown(model)
+	for _, link := range unsafe {
+		testproject.AssertContains(t, board, "Link: "+link+" (not https: the board does not open it)")
+	}
+	testproject.AssertContains(t, board, "Link 1: https://example.com/pull/8")
+	if want := []string{"https://example.com/pull/8"}; !slices.Equal(*opened, want) {
+		t.Fatalf("opened = %q, want %q", *opened, want)
+	}
+}
+
+// TestANumberWithNoRunLinkInTheDetailViewDoesNothing proves that a number key with no link to choose opens nothing.
+func TestANumberWithNoRunLinkInTheDetailViewDoesNothing(t *testing.T) {
+	model, opened := linkedBoard(t, run.Run{ID: "fix/build-1", TaskID: "fix", Step: "build", State: run.Done, Started: noon})
+
+	board := shown(pressed(model, keyEnter, keyOne))
+
+	if len(*opened) != 0 || strings.Contains(board, "Opening") {
+		t.Fatalf("opened = %q, board:\n%s", *opened, board)
+	}
+}
+
+// TestTheNumberKeysChooseTheOutcomeNotARunLink proves that while the person picks an Outcome, a number ends the Run and opens nothing.
+func TestTheNumberKeysChooseTheOutcomeNotARunLink(t *testing.T) {
+	var reports []report
+	var opened []string
+	actions := mergeReporter(&reports)
+	actions.Open = func(given string) error {
+		opened = append(opened, given)
+		return nil
+	}
+	model := fedWith(t, actions,
+		taskFound(task.Task{ID: "b", State: task.InProgress}),
+		event.Event{Time: noon, Kind: event.RunFound, Run: run.Run{ID: "b/merge-1", TaskID: "b", Step: "merge", Worker: "human", State: run.Waiting,
+			Links: []string{"https://example.com/pull/7"}}},
+	)
+
+	pressed(model, keyEnter, keyR, keyOne)
+
+	if want := []report{{"b/merge-1", run.OutcomeDone}}; !slices.Equal(reports, want) || len(opened) != 0 {
+		t.Fatalf("reports = %v, opened = %q", reports, opened)
 	}
 }
 
@@ -170,13 +306,13 @@ func TestTheArrowKeysScrollALongDetailViewAndStopAtTheEnds(t *testing.T) {
 			Started: noon.Add(time.Duration(index) * time.Minute)}))
 	}
 	model := pressed(fed(t, events...), keyEnter)
-	testproject.AssertContains(t, shown(model), "fix/build-1 ", "more")
+	testproject.AssertContains(t, shown(model), "fix/build-40 ", "more")
 
 	for range 60 {
 		model = pressed(model, keyDown)
 	}
 	bottom := shown(model)
-	testproject.AssertContains(t, bottom, "fix/build-40 ", "above")
+	testproject.AssertContains(t, bottom, "fix/build-1 ", "above")
 	if strings.Contains(bottom, "more") {
 		t.Fatalf("the bottom of the view says that more lines follow:\n%s", bottom)
 	}
@@ -184,7 +320,7 @@ func TestTheArrowKeysScrollALongDetailViewAndStopAtTheEnds(t *testing.T) {
 	for range 60 {
 		model = pressed(model, keyUp)
 	}
-	testproject.AssertContains(t, shown(model), "fix/build-1 ")
+	testproject.AssertContains(t, shown(model), "fix/build-40 ")
 	if strings.Contains(shown(model), "above") {
 		t.Fatalf("the top of the view says that lines are above:\n%s", shown(model))
 	}
