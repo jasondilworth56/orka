@@ -17,3 +17,14 @@ func TestOrkaVersionPrintsABuildVersionWithoutAnError(t *testing.T) {
 		t.Fatalf("--version printed no version: %q", stdout)
 	}
 }
+
+// TestOrkaVersionAcceptsTheSingleDashSpellingAndOtherFlags proves that -version and --version --plain print a version.
+func TestOrkaVersionAcceptsTheSingleDashSpellingAndOtherFlags(t *testing.T) {
+	for _, args := range [][]string{{"-version"}, {"--version", "--plain"}} {
+		stdout, stderr, code := runOrka(t, t.TempDir(), nil, args...)
+
+		if code != 0 || stderr != "" || strings.TrimSpace(stdout) == "" {
+			t.Fatalf("%v = %q, %q, %d", args, stdout, stderr, code)
+		}
+	}
+}

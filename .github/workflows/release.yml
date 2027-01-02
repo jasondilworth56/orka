@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: go install works on a clean machine
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout: the runner must get orka only through the module proxy, as a person does.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Install the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        # The proxy can take some minutes to see a new tag, so the command tries again.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            go install "github.com/jasondilworth56/orka@${TAG}" && exit 0
+            sleep 60
+          done
+          exit 1
+      - name: The version is the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$(orka --version)" = "${TAG}"

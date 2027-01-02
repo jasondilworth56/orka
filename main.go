@@ -41,10 +41,6 @@ func main() {
 // run sends each command, such as "orka report ...", to its function, and otherwise starts orka in the current folder.
 // It returns 0 after Ctrl-C or SIGTERM, and 1 if orka refuses to start.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 1 && args[0] == "--version" {
-		_, _ = fmt.Fprintln(stdout, buildVersion())
-		return 0
-	}
 	if len(args) > 0 && args[0] == "report" {
 		return report(args[1:], stdout, stderr)
 	}
@@ -73,8 +69,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// The flag package prints the bad flag as it is, so refuse prints the error escaped.
 	flags.SetOutput(io.Discard)
 	plain := flags.Bool("plain", false, "print a plain line for each Event in place of the board")
+	showVersion := flags.Bool("version", false, "print the version of orka and stop")
 	if err := flags.Parse(args); err != nil {
 		return refuse(stderr, err)
+	}
+	if *showVersion {
+		_, _ = fmt.Fprintln(stdout, buildVersion())
+		return 0
 	}
 	if flags.NArg() > 0 {
 		return refuse(stderr, errors.New("orka takes no arguments"))
