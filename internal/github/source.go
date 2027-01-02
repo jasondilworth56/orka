@@ -21,7 +21,7 @@ import (
 const (
 	labelPrefix    = "orka:"
 	labelInWork    = "orka:in progress"
-	labelWaiting   = "orka:waiting: human"
+	waitingPrefix  = "orka:waiting: "
 	labelSkip      = "orka:skip"
 	notDonePrefix  = "orka:not done: "
 	priorityPrefix = "priority: "
@@ -316,7 +316,7 @@ func marker(read issue) string {
 	var orkaLabels []string
 	for _, each := range read.Labels {
 		// The Waiting Label is only for people to see, so orka's own change to it must not block orka's next write.
-		if hasPrefixFold(each.Name, labelPrefix) && !strings.EqualFold(each.Name, labelWaiting) {
+		if hasPrefixFold(each.Name, labelPrefix) && !hasPrefixFold(each.Name, waitingPrefix) {
 			orkaLabels = append(orkaLabels, strings.ToLower(each.Name))
 		}
 	}
@@ -389,12 +389,24 @@ func (githubSource *Source) tidyClosedLabels() {
 		if read.State != "closed" {
 			continue
 		}
-		for _, name := range []string{labelInWork, labelWaiting} {
-			if hasLabel(read, name) {
-				_ = githubSource.removeLabel(read.Number, name)
-			}
+		if hasLabel(read, labelInWork) {
+			_ = githubSource.removeLabel(read.Number, labelInWork)
+		}
+		for _, name := range waitingLabelsOf(read) {
+			_ = githubSource.removeLabel(read.Number, name)
 		}
 	}
+}
+
+// waitingLabelsOf gives the names of the Waiting Labels of the issue, in any letter case.
+func waitingLabelsOf(read issue) []string {
+	var names []string
+	for _, each := range read.Labels {
+		if hasPrefixFold(each.Name, waitingPrefix) {
+			names = append(names, each.Name)
+		}
+	}
+	return names
 }
 
 // TaskBody gives the body of the issue.
@@ -471,19 +483,28 @@ func (githubSource *Source) SetTaskState(current task.Task, state task.State, re
 	return fmt.Errorf("unknown Task State %q", state)
 }
 
-// SetWaiting adds or removes the Waiting Label.
-func (githubSource *Source) SetWaiting(taskID string, waiting bool) error {
+// SetWaiting gives the issue the Waiting Label of the reason, and removes any other Waiting Label it has.
+// An empty reason removes them all.
+func (githubSource *Source) SetWaiting(taskID string, reason task.Wait) error {
 	read, err := githubSource.readIssue(taskID)
 	if err != nil {
 		return err
 	}
-	switch {
-	case waiting && !hasLabel(read, labelWaiting):
-		return githubSource.addLabel(read.Number, labelWaiting)
-	case !waiting && hasLabel(read, labelWaiting):
-		return githubSource.removeLabel(read.Number, labelWaiting)
+	wanted := ""
+	if reason != task.NoWait {
+		wanted = waitingPrefix + string(reason)
 	}
-	return nil
+	for _, name := range waitingLabelsOf(read) {
+		if !strings.EqualFold(name, wanted) {
+			if err := githubSource.removeLabel(read.Number, name); err != nil {
+				return err
+			}
+		}
+	}
+	if wanted == "" || hasLabel(read, wanted) {
+		return nil
+	}
+	return githubSource.addLabel(read.Number, wanted)
 }
 
 // addLabel adds one label. GitHub makes the label if the repo does not have it.

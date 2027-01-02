@@ -421,16 +421,31 @@ func TestSetWaitingAddsAndRemovesTheWaitingLabel(t *testing.T) {
 	server, opened := openFake(t)
 	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress"}})
 
-	if err := opened.SetWaiting("1", true); err != nil {
+	if err := opened.SetWaiting("1", task.WaitHuman); err != nil {
 		t.Fatal(err)
 	}
 	if labels := server.GetIssue(1).Labels; len(labels) != 2 || labels[1] != "orka:waiting: human" {
 		t.Fatalf("labels = %v", labels)
 	}
-	if err := opened.SetWaiting("1", false); err != nil {
+	if err := opened.SetWaiting("1", task.NoWait); err != nil {
 		t.Fatal(err)
 	}
 	if labels := server.GetIssue(1).Labels; len(labels) != 1 {
+		t.Fatalf("labels = %v", labels)
+	}
+}
+
+// TestSetWaitingReplacesTheWaitingLabelOfAnotherReason proves that a Task shows one reason at a time.
+func TestSetWaitingReplacesTheWaitingLabelOfAnotherReason(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress", "orka:waiting: human"}})
+
+	if err := opened.SetWaiting("1", task.WaitCannotRebase); err != nil {
+		t.Fatal(err)
+	}
+
+	labels := server.GetIssue(1).Labels
+	if len(labels) != 2 || labels[1] != "orka:waiting: cannot rebase" {
 		t.Fatalf("labels = %v", labels)
 	}
 }
@@ -514,7 +529,22 @@ func TestTheWaitingLabelDoesNotBlockTheNextWrite(t *testing.T) {
 	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress", "orka:waiting: human"}})
 	tasks := listTasks(t, opened)
 
-	if err := opened.SetWaiting("1", false); err != nil {
+	if err := opened.SetWaiting("1", task.NoWait); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := opened.SetTaskState(tasks["1"], task.Done, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAWaitingLabelWithAReasonDoesNotBlockTheNextWrite proves that the marker ignores every Waiting Label, not only the human one.
+func TestAWaitingLabelWithAReasonDoesNotBlockTheNextWrite(t *testing.T) {
+	server, opened := openFake(t)
+	server.AddIssue(fakegithub.Issue{Number: 1, Labels: []string{"orka:in progress", "orka:waiting: human"}})
+	tasks := listTasks(t, opened)
+
+	if err := opened.SetWaiting("1", task.WaitCannotRebase); err != nil {
 		t.Fatal(err)
 	}
 

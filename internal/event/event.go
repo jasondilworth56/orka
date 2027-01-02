@@ -43,6 +43,8 @@ const (
 	// RebaseFailed is for a Task Branch that orka could not rebase on the Base Branch, and that no rebase Run can take.
 	// Its Task waits until a person deals with it.
 	RebaseFailed Kind = "rebase failed"
+	// WaitingChanged is for a Task whose Waiting Label changed. Its Message is the reason, or empty when the mark went.
+	WaitingChanged Kind = "waiting changed"
 
 	// BranchKept is for a Run Branch or Task Branch that nothing needs any more, but that orka did not delete,
 	// such as one with commits that are not joined. A person decides what to do with it.

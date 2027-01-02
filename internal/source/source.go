@@ -46,6 +46,6 @@ type Source interface {
 	// CreateTask makes a new Task in Ready. A parentID makes it a child of that Task, which then holds no work of its own.
 	// An empty parentID makes a Task with no parent.
 	CreateTask(title, body, parentID string) (task.Task, error)
-	// SetWaiting adds or removes the Waiting Label of a Task.
-	SetWaiting(taskID string, waiting bool) error
+	// SetWaiting gives the Waiting Label of a Task the reason, or removes it when the reason is empty.
+	SetWaiting(taskID string, reason task.Wait) error
 }

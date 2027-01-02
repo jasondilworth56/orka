@@ -101,7 +101,9 @@ type Board struct {
 	actions    Actions
 	tasks      map[string]task.Task
 	// runs holds each Run that an Event named, also the ended Runs, so the detail view can show the history of a Task.
-	runs     map[string]run.Run
+	runs map[string]run.Run
+	// waits holds the Waiting Label reason of each Task that has one, from the WaitingChanged Events.
+	waits    map[string]task.Wait
 	recent   []string
 	stopping bool
 	// draining is true once the loop says that a drain started.
@@ -133,7 +135,7 @@ type Board struct {
 // New gives a Board that reads events, calls stop when the person presses Ctrl-C, calls startDrain when the person
 // confirms a drain, and lets the person end human Runs.
 func New(events <-chan event.Event, stop, startDrain func(), actions Actions) Board {
-	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, runs: map[string]run.Run{}, width: 100, height: 30}
+	return Board{events: events, stop: stop, startDrain: startDrain, actions: actions, tasks: map[string]task.Task{}, runs: map[string]run.Run{}, waits: map[string]task.Wait{}, width: 100, height: 30}
 }
 
 // Init starts the wait for the first Event.
@@ -450,12 +452,20 @@ func nearestInColumn(ids []string, id string) string {
 
 // apply changes the Tasks and Runs that an Event names, and adds its line to the recent lines.
 // A RunKnown Event adds no line, so the history of the project does not fill the recent lines at start.
+// A WaitingChanged Event adds no line either, because the problem that caused it already has one.
 func (board Board) apply(received event.Event) Board {
 	board.tasks = maps.Clone(board.tasks)
 	board.runs = maps.Clone(board.runs)
+	board.waits = maps.Clone(board.waits)
 	switch received.Kind {
 	case event.TaskFound, event.TaskChanged:
 		board.tasks[received.Task.ID] = received.Task
+	case event.WaitingChanged:
+		if received.Message == "" {
+			delete(board.waits, received.Task.ID)
+		} else {
+			board.waits[received.Task.ID] = task.Wait(received.Message)
+		}
 	case event.TaskGone:
 		if gone, listed := board.tasks[received.Task.ID]; listed && board.selected == gone.ID {
 			board.selected = nearestInColumn(board.taskIDsIn(gone.State), gone.ID)
@@ -465,6 +475,7 @@ func (board Board) apply(received event.Event) Board {
 			}
 		}
 		delete(board.tasks, received.Task.ID)
+		delete(board.waits, received.Task.ID)
 		maps.DeleteFunc(board.runs, func(_ string, known run.Run) bool { return known.TaskID == received.Task.ID })
 	case event.DrainStarted:
 		board.draining = true
@@ -474,7 +485,7 @@ func (board Board) apply(received event.Event) Board {
 		event.QuestionAsked, event.QuestionAnswered:
 		board.runs[received.Run.ID] = received.Run
 	}
-	if received.Kind == event.RunKnown {
+	if received.Kind == event.RunKnown || received.Kind == event.WaitingChanged {
 		return board
 	}
 	board.recent = append(board.recent, printer.Line(received))
@@ -751,6 +762,9 @@ func (board Board) card(shown task.Task, width int, selected bool) []string {
 	lines := []string{line(lipgloss.NewStyle().Bold(true).Render(safetext.Escape(shown.ID)) + " " + safetext.Escape(shown.Title))}
 	if shown.NotDoneReason != "" {
 		lines = append(lines, line(faintStyle.Render(safetext.Escape(shown.NotDoneReason))))
+	}
+	if waits := board.waits[shown.ID]; waits != task.NoWait {
+		lines = append(lines, line(warnStyle.Render("waits: "+safetext.Escape(string(waits)))))
 	}
 	for _, open := range board.openRunsOf(shown.ID) {
 		dot := lipgloss.NewStyle().Foreground(lipgloss.Color(runColours[open.State])).Render("●")

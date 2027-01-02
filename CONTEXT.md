@@ -103,7 +103,7 @@ A mark on a Not Done Task that says why it stopped, such as punted, split or fai
 _Avoid_: resolution, close reason
 
 **Waiting Label**:
-A mark on an In Progress Task that says what it waits for, such as a human. It comes from the states of the Task's open Runs.
+A mark on an In Progress Task that says what it waits for, such as a human, or a problem that orka found and cannot repair alone, such as a Task Branch that it cannot rebase. It comes from the states of the Task's open Runs, or from that problem. A Task has one Waiting Label at a time, and orka's problem wins over a human.
 _Avoid_: blocker, flag
 
 **Run State**:

@@ -1046,6 +1046,7 @@ func TestALabelConditionThatIsNotAnOrdinaryLabelIsRefused(t *testing.T) {
 		"control character": {`"a\tb"`, "steps[1].only_with_label: a label has no control characters"},
 		"in progress label": {"Orka:In Progress", `orka writes this label itself, so use another label`},
 		"waiting label":     {`"orka:waiting: human"`, `orka writes this label itself, so use another label`},
+		"waiting reason":    {`"orka:waiting: cannot rebase"`, `orka writes this label itself, so use another label`},
 		"skip label":        {"orka:skip", `orka writes this label itself, so use another label`},
 		"not done label":    {`"orka:not done: punted"`, `orka writes this label itself, so use another label`},
 	}

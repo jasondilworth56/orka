@@ -220,7 +220,7 @@ func taskID(fileName string) string {
 }
 
 // SetWaiting does nothing: a Task file has no Waiting Label.
-func (markdownSource *Source) SetWaiting(string, bool) error {
+func (markdownSource *Source) SetWaiting(string, task.Wait) error {
 	return nil
 }
 

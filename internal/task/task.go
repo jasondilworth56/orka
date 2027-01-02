@@ -42,6 +42,16 @@ const (
 	NoMode Mode = ""
 )
 
+// Wait is the reason on the Waiting Label of an In Progress Task. NoWait is no reason, so the label goes.
+type Wait string
+
+const (
+	NoWait           Wait = ""
+	WaitHuman        Wait = "human"
+	WaitCannotRebase Wait = "cannot rebase"
+	WaitCannotJoin   Wait = "cannot join"
+)
+
 // Task is one piece of work that must go from not done to done.
 type Task struct {
 	ID            string

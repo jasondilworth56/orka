@@ -753,10 +753,11 @@ func checkOutcomes(index int, outcomes StepOutcomes) []error {
 }
 
 // orkaLabels are the labels that the GitHub Source writes. A person does not put them on a Task, so a Step cannot wait for one.
-var orkaLabels = []string{"orka:in progress", "orka:waiting: human", "orka:skip"}
+var orkaLabels = []string{"orka:in progress", "orka:skip"}
 
 const (
 	orkaNotDonePrefix = "orka:not done:"
+	orkaWaitingPrefix = "orka:waiting:"
 	// maxLabelLength is the longest name that GitHub gives a label.
 	maxLabelLength = 50
 )
@@ -793,7 +794,7 @@ func checkOnlyWithLabel(index int, step Step) []error {
 // isOrkaLabel reports whether the GitHub Source writes the label, in any letter case, as GitHub compares labels.
 func isOrkaLabel(label string) bool {
 	lower := strings.ToLower(label)
-	return slices.Contains(orkaLabels, lower) || strings.HasPrefix(lower, orkaNotDonePrefix)
+	return slices.Contains(orkaLabels, lower) || strings.HasPrefix(lower, orkaNotDonePrefix) || strings.HasPrefix(lower, orkaWaitingPrefix)
 }
 
 // checkTriage checks that a triage Step is the only Step with no needs, so each other Step needs it.
