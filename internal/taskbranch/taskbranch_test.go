@@ -665,6 +665,36 @@ func TestRebaseAcceptsACleanMergeOfTheBaseBranchThatOriginHas(t *testing.T) {
 	}
 }
 
+// TestRebaseAcceptsASignedCleanMergeWhenTheGitConfigShowsSignatures proves that a signature line in the output of git show does not make a clean merge look like a change.
+func TestRebaseAcceptsASignedCleanMergeWhenTheGitConfigShowsSignatures(t *testing.T) {
+	project, origin, name := originWithTaskBranch(t)
+	testproject.Git(t, project, "config", "log.showSignature", "true")
+	signOnOrigin(t, origin, name, mergeOnOrigin(t, origin, name, "origin/main"))
+	commitFile(t, project, "main", "later.txt", "later")
+	testproject.Git(t, project, "push", "--quiet", "origin", "main")
+
+	rebased, moved, err := taskbranch.Rebase(project, "main", githubSource, task.Task{ID: "7"})
+
+	if err != nil || rebased != name || !moved {
+		t.Fatalf("Rebase = %q, %v, %v", rebased, moved, err)
+	}
+}
+
+// signOnOrigin gives the commit a signature header that no key can check, as the code host signs its merge commits,
+// and moves the Task Branch of origin to the signed commit.
+func signOnOrigin(t *testing.T, origin, name, commit string) {
+	t.Helper()
+	header := "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEEfake\n =abcd\n -----END PGP SIGNATURE-----\n"
+	unsigned := gitList(t, origin, "cat-file", "commit", commit)
+	headers, message, _ := strings.Cut(unsigned, "\n\n")
+	file := filepath.Join(t.TempDir(), "signed-commit")
+	if err := os.WriteFile(file, []byte(headers+"\n"+header+"\n"+message+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signed := gitList(t, origin, "hash-object", "-t", "commit", "-w", file)
+	testproject.Git(t, origin, "update-ref", "refs/heads/"+name, signed)
+}
+
 // TestRebaseRefusesAMergeCommitOnOriginThatHasAConflictFix proves that a merge with a fix can hold work, so it stops the rebase.
 func TestRebaseRefusesAMergeCommitOnOriginThatHasAConflictFix(t *testing.T) {
 	project, origin, name := originWithTaskBranch(t)

@@ -209,7 +209,8 @@ func parentsKnown(parents []string, originOnly map[string][]string, accepted map
 
 // cleanMerge reports whether a merge commit has no conflict fix and no other change of its own, so it holds no work.
 func cleanMerge(projectFolder, commit string) (bool, error) {
-	diff, err := gittrack.Run(projectFolder, "show", "--remerge-diff", "--format=", "--no-color", commit)
+	// --no-show-signature: the code host signs its merge commits, and with log.showSignature set git show prints the check of that signature even with --format=.
+	diff, err := gittrack.Run(projectFolder, "show", "--remerge-diff", "--no-show-signature", "--format=", "--no-color", commit)
 	return diff == "", err
 }
 
