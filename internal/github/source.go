@@ -453,7 +453,10 @@ func (githubSource *Source) SetTaskState(current task.Task, state task.State, re
 				return err
 			}
 		}
-		return githubSource.addLabel(read.Number, labelInWork)
+		if err := githubSource.addLabel(read.Number, labelInWork); err != nil {
+			return err
+		}
+		return githubSource.removeOrkaLabels(read, append(waitingLabelsOf(read), labelInWork)...)
 	case task.Ready:
 		// The Run that held this Task is over, so the next ListTasks must not count it as open.
 		delete(githubSource.lastOpenRuns, current.ID)
@@ -522,10 +525,11 @@ func (githubSource *Source) removeLabel(number int, name string) error {
 	return err
 }
 
-// removeOrkaLabels removes every orka label of the issue except keep. Labels that people set stay.
-func (githubSource *Source) removeOrkaLabels(read issue, keep string) error {
+// removeOrkaLabels removes every orka label of the issue except the labels in keep. Labels that people set stay.
+func (githubSource *Source) removeOrkaLabels(read issue, keep ...string) error {
 	for _, each := range read.Labels {
-		if hasPrefixFold(each.Name, labelPrefix) && !strings.EqualFold(each.Name, keep) {
+		kept := slices.ContainsFunc(keep, func(name string) bool { return strings.EqualFold(each.Name, name) })
+		if hasPrefixFold(each.Name, labelPrefix) && !kept {
 			if err := githubSource.removeLabel(read.Number, each.Name); err != nil {
 				return err
 			}
